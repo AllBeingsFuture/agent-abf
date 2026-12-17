@@ -1,0 +1,28 @@
+.taskTerminal {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.taskTerminal > .row {
+  padding: 8px 14px;
+  color: var(--grey);
+  font-size: 12px;
+}
+.taskTerminal > .row span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminalSurface {
+  min-height: 0;
+  flex: 1;
+  padding: 12px 6px 10px 12px;
+  background: #171a21;
+  overflow: hidden;
+  user-select: text;
+}
+.terminalSurface .xterm {
+  height: 100%;
+}

@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'react'
+import { ArrowLeft, File, Folder, FolderOpen, RefreshCw, Save, Search } from 'lucide-react'
+import type { Task } from '../desktop/shared'
+import './files.css'
+
+type Listing = { rows: { path: string; folder: boolean }[]; truncated: boolean; skipped: number }
+type Content =
+  | { type: 'text'; text: string; version: string }
+  | { type: 'image'; src: string }
+  | { type: 'external' }
+type Draft = { original: string; text: string; version: string }
+const drafts = new Map<string, Draft>()
+
+export function Files({ t, action, artifacts }: {
+  t: Task
+  action: (op: string, extra?: any) => Promise<any>
+  artifacts: boolean
+}) {
+  const [folder, setFolder] = useState('')
+  const [listing, setListing] = useState<Listing | null>(null)
+  const [search, setSearch] = useState('')
+  const [file, setFile] = useState('')
+  const [content, setContent] = useState<Content | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [reload, setReload] = useState(0)
+  const key = t.id + '/' + file
+  const [draft, setDraft] = useState('')
+  const dirty = content?.type === 'text' && draft !== content.text
+  useEffect(() => {
+    let cancelled = false
+    setListing(null)
+    setLoading(true)
+    action(artifacts ? 'fileArtifacts' : 'fileList', { path: folder }).then((data) => {
+      if (cancelled) return
+      setListing(data)
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [folder, artifacts, t.cwd, reload])
+
+  function navigate(path: string) {
+    setSearch('')
+    setFolder(path)
+  }
+  async function view(path: string) {
+    const unsaved = drafts.get(t.id + '/' + path)
+    setLoading(true)
+    const next: Content | null = unsaved
+      ? { type: 'text', text: unsaved.original, version: unsaved.version }
+      : await action('fileRead', { path })
+    setLoading(false)
+    if (!next) return
+    setContent(next)
+    setFile(path)
+    if (next.type === 'text') setDraft(unsaved?.text ?? next.text)
+  }
+  async function save() {
+    if (!dirty || loading || content?.type !== 'text') return
+    setLoading(true)
+    const result = await action('fileSave', { path: file, text: draft, version: content.version })
+    if (result) {
+      drafts.delete(key)
+      setContent({ type: 'text', text: draft, version: result.version })
+    }
+    setLoading(false)
+  }
+  const rows = listing?.rows.filter(({ path }) => path.toLowerCase().includes(search.toLowerCase()))
+  const title = file || folder || (artifacts ? '工作区产物' : '工作目录')
+  return (
+    <div className="workspaceFiles">
+      <div className="row fileBar">
+        {(folder || file) && (
+          <button title="返回列表" disabled={loading} onClick={() => {
+            if (file) {
+              setFile('')
+              setContent(null)
+            } else navigate(folder.split('/').slice(0, -1).join('/'))
+          }}><ArrowLeft size={16} /></button>
+        )}
+        <strong title={title}>{title}</strong>
+        <span className="spacer" />
+        {file ? <>
+          <button title="在访达中显示" onClick={() => action('revealFile', { path: file })}>
+            <FolderOpen size={16} />
+          </button>
+          {dirty && <button disabled={loading} onClick={() => {
+            drafts.delete(key)
+            if (content?.type === 'text') setDraft(content.text)
+            void view(file)
+          }}>放弃修改并重新加载</button>}
+          {content?.type === 'text' && (
+            <button className="primary" disabled={!dirty || loading} onClick={save}>
+              <Save size={14} />保存
+            </button>
+          )}
+        </> : <>
+          <label className="row"><Search size={14} />
+            <input placeholder="筛选文件" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </label>
+          <button title="刷新列表" disabled={loading} onClick={() => setReload(reload + 1)}>
+            <RefreshCw size={15} />
+          </button>
+        </>}
+      </div>
+      {content?.type === 'text' ? <>
+        <textarea spellCheck={false} readOnly={loading} aria-label={file}
+          value={draft} onChange={(e) => {
+            const text = content.text.includes('\r\n')
+              ? e.target.value.replace(/\n/g, '\r\n') : e.target.value
+            setDraft(text)
+            if (text === content.text) drafts.delete(key)
+            else drafts.set(key, { original: content.text, text, version: content.version })
+          }}
+          onKeyDown={(e) => {
+            if (e.metaKey && e.key === 's') {
+              e.preventDefault()
+              void save()
+            }
+          }} />
+        <div className="hint">{dirty ? '未保存 · 退出应用后草稿会丢失 · ⌘S 保存' : 'UTF-8 · ⌘S 保存'}</div>
+      </> : content?.type === 'image' ? (
+        <img src={content.src} alt={file} />
+      ) : content?.type === 'external' ? (
+        <div className="blank">
+          大于 1 MB 或不支持预览的文件，请在访达中查看。
+          <button className="secondary" onClick={() => action('revealFile', { path: file })}>在访达中显示</button>
+        </div>
+      ) : (
+        <div className="scroll">
+          {artifacts && <div className="hint">汇总此工作区的文档、图片、音视频和压缩包，包含已有文件。</div>}
+          {rows?.map(({ path, folder: isDir }) => (
+            <button className="fileRow" key={path} disabled={loading} title={path}
+              onClick={() => isDir ? navigate(path) : view(path)}>
+              {isDir ? <Folder size={16} /> : <File size={16} />}
+              <span>{artifacts ? path : path.split('/').at(-1)}</span>
+              {drafts.has(t.id + '/' + path) && <small>未保存</small>}
+            </button>
+          ))}
+          {!rows?.length && (
+            <div className="blank">{loading ? '读取中…' : !listing ? '读取失败，请刷新' : '暂无匹配文件'}</div>
+          )}
+          {(listing?.truncated || !!listing?.skipped) && <div className="hint">仅显示部分结果，已跳过超出上限或无法读取的目录和文件。</div>}
+        </div>
+      )}
+    </div>
+  )
+}

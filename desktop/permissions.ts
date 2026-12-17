@@ -1,0 +1,22 @@
+import type { Task } from './shared.js'
+
+export const defaultTaskMode = 'agent-full-access'
+export const codexModes = {
+  'agent-full-access': { name: '完全访问', detail: '可联网并读写工作目录外的文件，执行命令无需审批。仅用于可信任务。' },
+  agent: { name: '自动审核', detail: '允许工作区写入，由 Codex 自动审核额外权限请求。' },
+  'workspace-write': { name: '工作区访问', detail: '允许工作区写入，联网或写入其他目录时请求授权。' },
+  'read-only': { name: '只读', detail: '修改文件或联网前请求授权。' },
+}
+export type CodexMode = keyof typeof codexModes
+export function isCodexMode(value: unknown): value is CodexMode {
+  return typeof value === 'string' && Object.hasOwn(codexModes, value)
+}
+
+export function initialCodexMode(task: Pick<Task, 'role' | 'controls' | 'session' | 'workflow'>): CodexMode {
+  if (task.role !== 'worker') return 'read-only'
+  const previous = task.controls?.find(c => c.kind === 'mode')?.value
+  if (isCodexMode(previous)) return previous
+  // Older sessions without mode metadata must not inherit a broader project default.
+  if (task.session || previous) return 'workspace-write'
+  return task.workflow?.codexMode ?? 'workspace-write'
+}

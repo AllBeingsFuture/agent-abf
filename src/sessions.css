@@ -1,0 +1,69 @@
+.sessions .search, .sessions .search input, .sessionRow input {
+  flex: 1;
+  min-width: 0;
+}
+.sessions > .row {
+  margin: 16px 0;
+}
+.sessionRow {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sessionRow button, .sessionRow input {
+  padding: 8px;
+  border-radius: 8px;
+}
+.sessionRow input {
+  border: 1px solid var(--blue);
+}
+.sessionRow button:enabled:hover {
+  background: var(--hover);
+}
+.sessionRow .sessionName {
+  flex: 1;
+  flex-direction: column;
+  align-items: start;
+  gap: 4px;
+  min-width: 0;
+  opacity: 1;
+}
+.sessionName > * {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.sessionName span {
+  color: var(--grey);
+  font-size: 12px;
+}
+.sessionRow .deleteSession {
+  color: var(--red);
+}
+.sessionRow button[aria-pressed="true"] {
+  color: var(--blue);
+}
+.newChat {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+}
+.newChat .composer {
+  width: min(520px, 100%);
+  background: var(--white);
+}
+.newChat .aselect {
+  max-width: 70%;
+}
+.newChat .aselect select {
+  min-width: 0;
+}
+.recent .sessionPin {
+  color: var(--blue);
+  flex: none;
+}
+.sidebar .chatLabel {
+  display: block;
+  padding: 8px 11px 2px;
+  color: var(--sub);
+  font-size: 11px;
+}

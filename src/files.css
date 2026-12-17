@@ -1,0 +1,64 @@
+.workspaceFiles {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.workspaceFiles .fileBar {
+  padding: 10px 6px;
+  min-height: 53px;
+  border-bottom: 1px solid var(--thin);
+}
+.workspaceFiles .fileBar strong,
+.workspaceFiles .fileRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspaceFiles label {
+  color: var(--grey);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--side);
+}
+.workspaceFiles input {
+  width: 98px;
+  color: var(--text);
+}
+.workspaceFiles .hint {
+  padding: 10px;
+}
+.workspaceFiles .fileRow {
+  justify-content: start;
+  width: 100%;
+  border-radius: 7px;
+  padding: 9px;
+}
+.workspaceFiles .fileRow:hover {
+  background: var(--hover);
+}
+.workspaceFiles svg {
+  flex: none;
+}
+.workspaceFiles .fileRow svg {
+  color: var(--grey);
+}
+.workspaceFiles .fileRow small {
+  color: var(--amber);
+}
+.workspaceFiles textarea {
+  flex: 1;
+  resize: none;
+  white-space: pre;
+  padding: 14px 8px;
+  tab-size: 2;
+  font: 13px/1.65 ui-monospace, Menlo, monospace;
+}
+.workspaceFiles img {
+  min-height: 0;
+  object-fit: contain;
+  margin: auto;
+  max-width: 100%;
+}

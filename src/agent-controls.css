@@ -1,0 +1,40 @@
+.agentControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+.agentControls:empty {
+  display: none;
+}
+.agentControls label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--grey);
+}
+.agentControls select {
+  width: 100%;
+  min-width: 0;
+  height: 31px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 5px;
+  text-overflow: ellipsis;
+}
+.handoffNotice {
+  color: var(--grey);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.handoffNotice .row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.handoffNotice button {
+  padding: 0 9px;
+}

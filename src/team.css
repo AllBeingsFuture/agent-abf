@@ -1,0 +1,24 @@
+.teamPanel,.teamBack {
+  margin: 10px auto 0;
+  width: min(760px,calc(100% - 44px));
+  color: var(--grey);
+  font-size: 12px;
+  flex: none;
+}
+.teamPanel {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-height: 27vh;
+  overflow: auto;
+  background: var(--bg);
+}
+.teamPanel summary { cursor: pointer; padding: 6px 0; font-weight: 550; }
+.teamMember,.teamForm { display: flex; align-items:center; gap:12px; }
+.teamMember button:first-child { flex:1; min-width:0; justify-content:start; }
+.teamMember button,.teamAdd,.teamForm { padding: 6px 0; }
+.teamMember strong { text-overflow:ellipsis; overflow:hidden; color:var(--text); margin-right:auto; }
+.teamAdd,.teamForm button { color: var(--blue); }
+.teamForm input { flex:1; min-width:0; padding: 6px; background:var(--white); border-radius:6px; }
+.teamEntry { border-top:1px solid var(--line); padding:6px 0; overflow-wrap:anywhere; }
+.teamEntry div { color:var(--text); white-space:pre-wrap; }

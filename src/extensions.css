@@ -1,0 +1,23 @@
+.extensions .extItem {
+  justify-content: space-between;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.extensions .extItem input {
+  flex: 1;
+  min-width: 0;
+}
+.extensions .form textarea {
+  height: 235px;
+  font-family: ui-monospace, Menlo, monospace;
+  resize: vertical;
+}
+.extensions strong {
+  display: block;
+  margin-top: 18px;
+  font-size: 13px;
+}
+.extensions p {
+  overflow-wrap: anywhere;
+}

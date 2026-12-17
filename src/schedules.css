@@ -1,0 +1,28 @@
+.scheduleFields {
+  display: grid;
+  grid-template-columns: 2fr 1.6fr 1fr 1fr;
+  gap: 12px;
+}
+.scheduleFields :is(label, select, input) {
+  min-width: 0;
+  width: 100%;
+}
+.scheduleTitle {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.schedules summary {
+  cursor: pointer;
+  color: var(--grey);
+  font-size: 12px;
+}
+.schedules details .row {
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+.schedules details button {
+  color: var(--blue);
+}
+@media (max-width: 900px) {
+  .scheduleFields { grid-template-columns: 1fr 1fr; }
+}
