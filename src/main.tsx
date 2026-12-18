@@ -663,7 +663,7 @@ function NewTask({
     s(false)
   }
   return (
-    <div className="veil" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="veil">
       <div className="modal form taskForm" {...media.props}>
         <div className="row">
           <h2>{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>

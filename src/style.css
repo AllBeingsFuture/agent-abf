@@ -845,6 +845,11 @@ h3 {
 .empty p {
   font-size: 14px;
 }
+.veil,
+.taskForm,
+.taskForm button {
+  -webkit-app-region: no-drag;
+}
 .veil {
   position: fixed;
   inset: 0;
