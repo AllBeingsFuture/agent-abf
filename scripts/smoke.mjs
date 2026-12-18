@@ -54,17 +54,56 @@ try {
     exe: process.execPath,
     args: [resolve('tests/fake.mjs')],
   })
-  await page.locator('header .primary').click()
-  await page.locator('.modal .secondary').click()
-  await page.waitForSelector('.modal .roleGrid select')
+  const newTask = page.locator('header .primary')
+  const taskForm = page.locator('.taskForm')
+  const prompt = taskForm.locator('.prompt')
+  await newTask.click()
+  await taskForm.locator('.secondary').click()
+  await taskForm.locator('.roleGrid select').first().waitFor()
+  const taskDraft = 'Keep this draft until I close the dialog'
+  await prompt.fill(taskDraft)
+  const form = await taskForm.boundingBox()
+  const middle = form.y + form.height / 2
+  for (const [area, x, y] of [
+    ['backdrop', form.x / 2, middle],
+    ['side padding', form.x + 10, middle],
+    ['top padding', form.x + form.width / 2, form.y + 10],
+  ]) {
+    await page.mouse.click(x, y)
+    assert.ok(await taskForm.isVisible(), `Clicking the ${area} should keep New Task open`)
+    assert.equal(await prompt.inputValue(), taskDraft, `Clicking the ${area} should preserve the draft`)
+  }
+
+  // At the compact 1030 × 650 startup size the X overlaps the draggable window header.
+  const button = await taskForm.getByRole('button', { name: '关闭', exact: true }).boundingBox()
+  const x = button.x + button.width / 2
+  const y = button.y + button.height / 2
+  // Playwright can deliver pointer events even where Electron would drag the window.
+  const hit = await page.evaluate(({ x, y }) => {
+    const layers = document.elementsFromPoint(x, y)
+    return {
+      overHeader: layers.some(el => el.matches('header')),
+      region: layers.map(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'))
+        .find(value => value === 'drag' || value === 'no-drag'),
+    }
+  }, { x, y })
+  assert.ok(hit.overHeader, 'New Task close button should overlap the window header')
+  assert.notEqual(hit.region, 'drag', 'The X must receive clicks instead of dragging the window')
+  await page.mouse.click(x, y)
+  await taskForm.waitFor({ state: 'hidden' })
+
+  await newTask.click()
+  await taskForm.locator('.roleGrid select').first().waitFor()
   await page.getByRole('button', { name: '多 Agent 协作', exact: true }).click()
   assert.equal(await page.locator('.roleGrid select').count(), 2)
   await page.getByRole('button', { name: '单 Agent 执行', exact: true }).click()
   await page.locator('.modal .aselect select').selectOption({ label: '本地测试' })
-  await page.locator('.modal .prompt').fill('permission-test')
+  await prompt.fill('permission-test')
   assert.equal(await page.locator('.modal .aselect select option:checked').textContent(), '本地测试')
   await page.locator('.modal .primary').click()
+  await taskForm.waitFor({ state: 'hidden' })
   const active = await page.evaluate(() => window.relay.call('state'))
+  assert.equal(active.tasks.length, 1)
   assert.equal(active.tasks[0].agent, active.agents.find(a => a.name === '本地测试').id)
   await page.locator('.permission').getByText('Allow', { exact: true }).click()
   await page.waitForSelector('.messages article')
