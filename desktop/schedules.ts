@@ -81,6 +81,11 @@ export function editSchedule(state: State, d: Partial<Schedule> & { action: stri
   return item.id
 }
 
+function recordRun(item: Schedule, run: Run) {
+  item.history.unshift(run)
+  item.history.length = Math.min(item.history.length, 20)
+}
+
 export async function tickSchedules(engine: Scheduler, now = Date.now()) {
   if (engine.quitting || !engine.state.schedules?.length) return
   const zone = localZone()
@@ -94,14 +99,21 @@ export async function tickSchedules(engine: Scheduler, now = Date.now()) {
       continue
     }
     if (now < item.next) continue
+    if (now - item.next >= 60_000) {
+      recordRun(item, { at: item.next, note: '错过执行时间，已跳过' })
+      // Skip stale runs while keeping an occurrence in the current minute eligible.
+      item.next = nextRun(item, now - 60_000)
+      if (now < item.next) {
+        engine.save()
+        continue
+      }
+    }
     // Advance before dispatch so overlapping ticks and restarts cannot duplicate a run.
     const run: Run = { at: item.next }
     item.next = nextRun(item, now)
-    item.history.unshift(run)
-    item.history.length = Math.min(item.history.length, 20)
+    recordRun(item, run)
     const previous = engine.state.tasks.find(t => t.id === item.lastTask)
-    if (now - run.at >= 60_000) run.note = '错过执行时间，已跳过'
-    else if (previous && !['done', 'review', 'failed'].includes(previous.phase)) {
+    if (previous && !['done', 'review', 'failed'].includes(previous.phase)) {
       run.note = '上次任务尚未结束，已跳过'
     } else {
       run.note = '正在创建任务'

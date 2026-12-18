@@ -76,12 +76,21 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   t.branch = branch
 }
 export async function diff(t: Task) {
-  if (!t.branch) return ''
+  const { patch, truncated } = await diffSnapshot(t, 'preview')
+  return patch + (truncated ? '\n… 差异过长，已截断。' : '')
+}
+export async function diffSnapshot(t: Task, purpose: 'preview' | 'review') {
+  if (!t.branch) return { patch: '', truncated: false }
   const output = [await git(t.cwd, 'diff', '--no-ext-diff', '--no-textconv', t.start, '--')]
   const paths = (await git(t.cwd, 'ls-files', '--others', '--exclude-standard', '-z'))
     .split('\0')
     .filter(Boolean)
-  for (const path of paths.slice(0, 50)) {
+  const fileLimit = 50
+  const charLimit = 350000
+  let truncated = paths.length > fileLimit
+  if (truncated && purpose === 'review') return { patch: '', truncated }
+  let length = output[0].length
+  for (const path of paths.slice(0, fileLimit)) {
     const { stdout } = await exec(
       'git',
       [
@@ -96,15 +105,20 @@ export async function diff(t: Task) {
         path,
       ],
       { cwd: t.cwd, maxBuffer: 256000, timeout: 5000 },
-    ).catch((e: any) => ({ stdout: e.stdout || '未跟踪文件 ' + path }))
+    ).catch((e: any) => {
+      // git diff --no-index exits with 1 for a normal difference.
+      if (e.code !== 1 || !e.stdout) truncated = true
+      return { stdout: e.stdout || '未跟踪文件 ' + path }
+    })
     output.push(stdout)
-    if (output.join('').length > 350000) break
+    length += stdout.length + 1
+    if (length > charLimit) {
+      truncated = true
+      break
+    }
   }
   const patch = output.join('\n').trim()
-  return (
-    patch.slice(0, 350000) +
-    (patch.length > 350000 || paths.length > 50 ? '\n… 差异过长，已截断。' : '')
-  )
+  return { patch: patch.slice(0, charLimit), truncated: truncated || patch.length > charLimit }
 }
 export async function deliver(t: Task, p: Project, op: string) {
   if (!t.branch || t.role !== 'worker') throw Error('仅工作分支支持交付。')

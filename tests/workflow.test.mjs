@@ -40,6 +40,49 @@ async function settle(e) {
   assert.equal(e.jobs.size, 0)
 }
 
+test('auto-review skips truncated diffs and still accepts complete diffs', async (ctx) => {
+  const dir = mkdtempSync(join(tmpdir(), 'abf-review-'))
+  const path = join(dir, 'repo')
+  mkdirSync(path)
+  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  ctx.after(() => {
+    e.shutdown()
+    e.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await git(path, 'init', '-b', 'main')
+  const start = await git(path, 'write-tree')
+  e.state.projects.push({ id: 'p', path, name: 'test', base: '' })
+  const worker = e.create('p', 'codex', 'check', 'check', 'worker', { autoReview: true })
+  Object.assign(worker, { cwd: path, branch: 'main', start })
+  let reviews = 0
+  let addDuringReview = false
+  e.connect = async t => ({ send: async () => {
+    if (t.role === 'reviewer') {
+      reviews++
+      if (addDuringReview) writeFileSync(join(path, '50.txt'), 'added during review')
+    }
+    t.messages.push({ role: 'agent', text: t.role === 'reviewer' ? '{"issues":[]}' : 'ok' })
+  } })
+  writeFileSync(join(path, '0.txt'), 'first')
+  e.pump()
+  await settle(e)
+  assert.equal(reviews, 1)
+  assert.match(worker.messages.at(-1).text, /未发现问题/)
+  for (let i = 1; i < 50; i++) writeFileSync(join(path, i + '.txt'), 'new')
+  addDuringReview = true
+  await e.command('send', { id: worker.id, text: 'exactly 50 files' })
+  await settle(e)
+  assert.equal(reviews, 2)
+  assert.match(worker.messages.at(-1).text, /自动审查未完成/)
+  assert.match(await e.command('diff', { id: worker.id }), /已截断/)
+  await e.command('send', { id: worker.id, text: 'more files' })
+  await settle(e)
+  assert.equal(worker.phase, 'review')
+  assert.equal(reviews, 2)
+  assert.match(worker.messages.at(-1).text, /手动检查/)
+})
+
 test('independent planner, executor, bounded review and language-neutral summary', async (ctx) => {
   const { e, project, prompts } = await setup(ctx)
   const workflow = {

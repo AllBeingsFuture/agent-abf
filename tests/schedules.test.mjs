@@ -39,6 +39,18 @@ test('weekday dispatch uses the selected executor, skips weekends and blocks ove
   assert.equal(item.history[0].task,'2')
 })
 
+test('a missed Friday does not suppress the current Monday run or cause a duplicate', async () => {
+  const {engine,state,item} = setup()
+  const missed = item.next
+  const monday = new Date(2026,11,21,9).getTime()
+  await Promise.all([tickSchedules(engine,monday+5000),tickSchedules(engine,monday+59000)])
+  assert.equal(state.tasks.length,1)
+  assert.deepEqual(item.history[0],{at:monday,task:'1'})
+  assert.equal(item.history[1].at,missed)
+  assert.match(item.history[1].note,/错过/)
+  assert.equal(item.next,new Date(2026,11,22,9).getTime())
+})
+
 test('missed and paused runs never catch up, editing preserves pause and history', async () => {
   const {engine,state,item,id} = setup()
   await tickSchedules(engine,item.next+60_000)

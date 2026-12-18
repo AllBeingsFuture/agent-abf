@@ -15,7 +15,7 @@ import { dirname, join, isAbsolute } from 'node:path'
 import { mkdirSync, existsSync, accessSync, constants } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
-import { project, workspace, diff, deliver, pull } from './git.js'
+import { project, workspace, diff, diffSnapshot, deliver, pull } from './git.js'
 import type { Workflow, State, Task, Agent, PlanStep, Phase } from './shared.js'
 
 export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
@@ -326,13 +326,13 @@ export class Engine {
     this.idle.set(id, setTimeout(() => this.release(id), 300000).unref())
   }
   private async startReview(worker: Task) {
-    const patch = await diff(worker)
+    const { patch, truncated } = await diffSnapshot(worker, 'review')
     if (!active(worker.phase)) return
-    if (!patch || patch.length > 60000) {
+    if (truncated || !patch || patch.length > 60000) {
       worker.phase = 'review'
       worker.messages.push({
         role: 'system',
-        text: patch ? '差异超过自动审查范围，请手动检查。' : '没有文件改动，已跳过自动审查。',
+        text: truncated || patch ? '差异超过自动审查范围或不完整，请手动检查。' : '没有文件改动，已跳过自动审查。',
       })
       return
     }
@@ -494,9 +494,9 @@ export class Engine {
         if (t.role === 'reviewer' && t.origin) {
           const worker = this.task(t.origin)
           if (worker.autoReviewId === t.id) {
-            const current = await diff(worker)
+            const { patch: current, truncated } = await diffSnapshot(worker, 'review')
             if (!active(t.phase)) return
-            if (!current || !t.pending.endsWith('\n代码差异：\n' + current))
+            if (truncated || !current || !t.pending.endsWith('\n代码差异：\n' + current))
               throw Error('工作区已变更，已停止自动修复，请重新审查。')
           }
         }
@@ -898,6 +898,8 @@ export class Engine {
             throw Error('请先处理未发送的图片或排队消息，再切换 Agent。')
           const next = this.agent(d.agent)
           if (t.agent === next.id) return
+          // Preserve this worker's mode without changing the workflow shared by its siblings.
+          if (t.agent === 'codex') t.workflow = { ...t.workflow, codexMode: initialCodexMode(t) }
           this.release(t.id)
           for (const m of t.messages) if (m.role === 'agent') m.agent ??= t.agent
           t.handoff = t.messages

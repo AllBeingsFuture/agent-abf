@@ -50,6 +50,7 @@ test('advertised ACP controls and one-turn handoff preserve the workspace and at
   assert.equal(t.model, 'b')
   assert.equal(t.controls.find(c => c.kind === 'reasoning').value, 'high')
   assert.equal(t.controls.find(c => c.kind === 'mode').value, 'agent')
+  await e.command('config', { id, key: 'mode', value: 'read-only' })
   await e.command('handoff', { id, agent: 'claude' })
   assert.equal(t.session, undefined)
   assert.equal(t.controls, undefined)
@@ -63,6 +64,10 @@ test('advertised ACP controls and one-turn handoff preserve the workspace and at
   await e.command('send', { id, text: 'next' })
   await finish()
   assert.doesNotMatch(t.messages.at(-1).text, /original-text/)
+  await e.command('handoff', { id, agent: 'codex' })
+  await e.command('send', { id, text: 'back to Codex' })
+  await finish()
+  assert.equal(t.controls.find(c => c.kind === 'mode').value, 'read-only')
 })
 
 test('unadvertised controls stay hidden and legacy modes work independently of model groups', async () => {
