@@ -261,7 +261,7 @@ function Board({
           <FolderPlus size={15}/>项目组
         </button>}
         {(!!projects.length || !!groups?.length) && <label className="filter boardScope">
-          <Folder size={14} /><span>{group?.name ?? (scope ? names.get(scope) : '全部项目')}</span><ChevronDown size={13} />
+          <Folder size={18} /><span>{group?.name ?? (scope ? names.get(scope) : '全部项目')}</span><ChevronDown size={14} />
           <select aria-label="看板范围" value={scope ?? ''} onChange={e => setScope(e.target.value)}>
             <option value="">全部项目</option>
             {!!groups?.length && <optgroup label="项目组">
@@ -271,7 +271,7 @@ function Board({
           </select>
         </label>}
         <div className="search">
-          <Search size={15} />
+          <Search size={18} />
           <input
             id="search"
             placeholder="搜索任务"
@@ -287,9 +287,9 @@ function Board({
           )}
         </div>
         <div className={'filter ' + (filter ? 'chosen' : '')}>
-          <Filter size={14} />
+          <Filter size={18} />
           {filter ? agents.find((a) => a.id === filter)?.name : '全部 Agent'}
-          <ChevronDown size={13} />
+          <ChevronDown size={14} />
           <select title="筛选 Agent" value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="">全部 Agent</option>
             {agents.map((a) => (
@@ -301,10 +301,10 @@ function Board({
         </div>
         <div className="views">
           <button title="看板" className={!list ? 'on' : ''} onClick={() => { setList(false); localStorage.boardView = 'cards' }}>
-            <Columns3 size={16} />
+            <Columns3 size={18} />
           </button>
           <button title="列表" className={list ? 'on' : ''} onClick={() => { setList(true); localStorage.boardView = 'list' }}>
-            <List size={17} />
+            <List size={18} />
           </button>
         </div>
       </div>
@@ -1978,7 +1978,7 @@ function App() {
       <main>
         <header className="drag">
           <button title="切换侧栏" className="collapse" onClick={() => fold(!small)}>
-            <PanelLeft size={17} />
+            <PanelLeft size={18} />
           </button>
           <span className="vert" />
           {independent ? <MessageSquare size={15} /> : <Folder size={15} />}
@@ -1993,18 +1993,18 @@ function App() {
                 : page === 'notices' ? '通知中心' : page === 'usage' ? '用量统计' : side.find((x) => x[0] === page)?.[1]}
           </span>
           <div className="spacer" />
-          <button className="theme" title="命令面板 ⇧⌘P" onClick={() => setPalette(true)}><Command size={16} /></button>
-          <button className="theme" title="用量统计" onClick={() => nav('usage')}><ChartColumn size={17} /></button>
+          <button className="theme" title="命令面板 ⇧⌘P" onClick={() => setPalette(true)}><Command size={18} /></button>
+          <button className="theme" title="用量统计" onClick={() => nav('usage')}><ChartColumn size={18} /></button>
           <button className="theme noticeBell" title="通知中心" aria-label={'通知中心，' + unread.length + ' 条未读'}
             onClick={() => nav('notices')}>
-            <Bell size={17} />{!!unread.length && <b>{unread.length > 99 ? '99+' : unread.length}</b>}
+            <Bell size={18} />{!!unread.length && <b>{unread.length > 99 ? '99+' : unread.length}</b>}
           </button>
           <button
             className="theme"
             title="切换外观"
             onClick={() => mode(theme === 'light' ? 'dark' : 'light')}
           >
-            {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
+            {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
           </button>
           <button className="primary" onClick={() => show(true)}>
             <Plus />

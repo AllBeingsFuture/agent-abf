@@ -7,13 +7,13 @@
   --side: #f1f3f8;
   --white: #fff;
   --text: #202533;
-  --grey: #647085;
-  --sub: #7b8598;
-  --line: #e1e5ec;
+  --grey: #495568;
+  --sub: #5e6a80;
+  --line: #d3d9e4;
   --thin: #edf0f5;
   --active: #e2e6fd;
-  --blue: #4855de;
-  --primary: #515ded;
+  --blue: #3846cd;
+  --primary: #4654dc;
   --shadow: 0 1px 2px #21375b09, 0 2px 5px #29376004;
   --hover: #e9ecf3;
   --note: #edf0ff;
@@ -39,9 +39,9 @@
   --side: #191c23;
   --white: #20242c;
   --text: #e7eaf4;
-  --grey: #adb6c8;
-  --sub: #929eb5;
-  --line: #303642;
+  --grey: #bec7d9;
+  --sub: #a1adc2;
+  --line: #3c4351;
   --thin: #2c323d;
   --hover: #2c313c;
   --active: #303859;
@@ -193,12 +193,13 @@ nav button {
   gap: 11px;
   border-radius: 8px;
   color: var(--grey);
-  font-weight: 520;
+  font-size: 14px;
+  font-weight: 500;
   min-width: 0;
 }
 nav button > svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 nav button:hover,
 .theme:hover,
@@ -223,7 +224,7 @@ em,
   padding: 2px 6px;
   font-style: normal;
   line-height: 1.45;
-  font-weight: 520;
+  font-weight: 500;
 }
 em {
   margin-left: auto;
@@ -232,8 +233,8 @@ em {
 }
 .sidetitle {
   margin: 27px 11px 9px;
-  font-size: 11px;
-  font-weight: 560;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.4px;
   color: var(--sub);
   display: flex;
@@ -411,7 +412,7 @@ header {
   flex: none;
   color: var(--grey);
   gap: 11px;
-  font-size: 12px;
+  font-weight: 500;
 }
 header strong {
   color: var(--text);
@@ -445,7 +446,7 @@ header strong {
   border: 1px solid var(--line);
   padding: 0 12px;
   font-size: 12px;
-  font-weight: 510;
+  font-weight: 500;
   background: var(--white);
   box-shadow: var(--shadow);
 }
@@ -475,6 +476,15 @@ header strong {
 .tabs svg {
   width: 15px;
   height: 15px;
+}
+header .primary,
+.empty .primary {
+  font-size: 13px;
+}
+header .primary svg,
+.empty .primary svg {
+  width: 18px;
+  height: 18px;
 }
 kbd {
   font:
@@ -537,7 +547,7 @@ h3 {
 .search {
   color: var(--grey);
   position: relative;
-  font-weight: 450;
+  font-size: 13px;
   padding: 0 11px;
 }
 .filter select {
@@ -553,6 +563,9 @@ h3 {
 .search input {
   width: 100px;
   color: var(--text);
+}
+.search input::placeholder {
+  color: var(--sub);
 }
 .search:focus-within {
   border-color: var(--blue);
@@ -829,6 +842,9 @@ h3 {
 .empty h2 {
   color: var(--text);
 }
+.empty p {
+  font-size: 14px;
+}
 .veil {
   position: fixed;
   inset: 0;
@@ -855,7 +871,7 @@ h3 {
 }
 .form label {
   font-size: 12px;
-  font-weight: 520;
+  font-weight: 500;
 }
 .form label:not(.inline) {
   display: grid;
