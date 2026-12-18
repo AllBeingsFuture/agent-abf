@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { screenshotPrompt } from './prompts'
 import { DevServer } from './DevServer'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
@@ -111,7 +112,7 @@ export function Markup({ shot, cancel, onAnnotate }: {
     try {
       const blob = await new Promise<Blob | null>(resolve => canvas.current!.toBlob(resolve))
       if (!canvas.current) return
-      if (!blob) throw Error('无法生成截图，请重试。')
+      if (!blob) throw Error(ui('无法生成截图，请重试。'))
       await onAnnotate(
         screenshotPrompt(page, width, height, box),
         new File([blob], 'preview.png', { type: 'image/png' }),
@@ -124,14 +125,14 @@ export function Markup({ shot, cancel, onAnnotate }: {
   }
   return <>
     <div className="row previewBar">
-      <span className="spacer">拖动框选，可重新绘制</span>
-      <button className="secondary" disabled={busy} onClick={cancel}>取消</button>
+      <span className="spacer">{ui('拖动框选，可重新绘制')}</span>
+      <button className="secondary" disabled={busy} onClick={cancel}>{ui('取消')}</button>
       <button className="primary" onClick={attach}
-        disabled={busy || !box || box.width < 6 || box.height < 6}>添加到对话</button>
+        disabled={busy || !box || box.width < 6 || box.height < 6}>{ui('添加到对话')}</button>
     </div>
     {error && <div role="alert">{error}</div>}
     <div className="previewStage previewMarkup">
-      <canvas ref={canvas} width={image.width} height={image.height} aria-label="拖动框选截图"
+      <canvas ref={canvas} width={image.width} height={image.height} aria-label={ui('拖动框选截图')}
         onPointerDown={e => {
           if (busy || !e.isPrimary || e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -238,18 +239,18 @@ export function Preview({ t, onAnnotate }: { t: Task; onAnnotate: Annotate }) {
   }
 
   return (
-    <section className="localPreview" aria-label="本地网页预览">
+    <section className="localPreview" aria-label={ui('本地网页预览')}>
       {shot ? <Markup shot={shot} cancel={() => setShot(undefined)} onAnnotate={onAnnotate} /> : <>
         <div className="row previewBar">
-          <button title="后退" disabled={busy || !state?.canGoBack} onClick={() => run('back')}>
+          <button title={ui('后退')} disabled={busy || !state?.canGoBack} onClick={() => run('back')}>
             <ArrowLeft />
           </button>
-          <button title="前进" disabled={busy || !state?.canGoForward} onClick={() => run('forward')}>
+          <button title={ui('前进')} disabled={busy || !state?.canGoForward} onClick={() => run('forward')}>
             <ArrowRight />
           </button>
           <div className="row previewAddress">
             {state?.loading ? <LoaderCircle className="spin" /> : <Globe />}
-            <input aria-label="本地地址" title={state?.title || address} value={address}
+            <input aria-label={ui('本地地址')} title={state?.title || address} value={address}
               spellCheck={false} onChange={e => setDraft(e.target.value)}
               onFocus={e => e.currentTarget.select()}
               onKeyDown={e => {
@@ -262,56 +263,56 @@ export function Preview({ t, onAnnotate }: { t: Task; onAnnotate: Annotate }) {
                 }
                 if (e.key === 'Enter' && !busy) void open()
               }} />
-            <button title={reload ? '刷新' : '打开'} disabled={busy || !address.trim()} onClick={open}>
+            <button title={reload ? ui('刷新') : ui('打开')} disabled={busy || !address.trim()} onClick={open}>
               {reload ? <RefreshCw /> : <ArrowRight />}
             </button>
           </div>
-          <button title={state?.popped ? '嵌回后可框选' : '框选截图'} onClick={capture}
-            disabled={busy || !ready || state?.popped}><Scan />框选</button>
-          <button title={state?.popped ? '嵌回' : '独立窗口'} disabled={busy || !url}
+          <button title={state?.popped ? ui('嵌回后可框选') : ui('框选截图')} onClick={capture}
+            disabled={busy || !ready || state?.popped}><Scan />{ui('框选')}</button>
+          <button title={state?.popped ? ui('嵌回') : ui('独立窗口')} disabled={busy || !url}
             onClick={() => run('popout')}>{state?.popped ? <PanelTop /> : <SquareArrowOutUpRight />}</button>
-          {url && !!state?.peers.length && <select title="并排预览" aria-label="并排预览" value=""
+          {url && !!state?.peers.length && <select title={ui('并排预览')} aria-label={ui('并排预览')} value=""
             disabled={busy} onChange={e => run('compare', { other: e.target.value })}>
-            <option disabled value="">并排</option>
+            <option disabled value="">{ui('并排')}</option>
             {state.peers.map(p => <option key={p.id} value={p.id}>AG-{p.seq} · {p.title}</option>)}
           </select>}
-          <button title="开发者工具" disabled={busy || !url} onClick={() => run('devtools')}><Braces /></button>
-          <button title="关闭预览" disabled={busy || !url} onClick={() => run('close')}><X /></button>
+          <button title={ui('开发者工具')} disabled={busy || !url} onClick={() => run('devtools')}><Braces /></button>
+          <button title={ui('关闭预览')} disabled={busy || !url} onClick={() => run('close')}><X /></button>
         </div>
         {(error || state?.error) && <div role="alert">{error || state?.error}</div>}
         <DevServer t={t} url={url} onOpen={url => run('open', { url })} onClose={() => run('state')} />
         <div className="previewStage" ref={stage}>
           {state?.popped ? <div className="previewEmpty">
             <SquareArrowOutUpRight size={25} />
-            <strong>预览已在独立窗口打开</strong>
-            <button className="secondary" disabled={busy} onClick={() => run('popout')}>嵌回预览</button>
+            <strong>{ui('预览已在独立窗口打开')}</strong>
+            <button className="secondary" disabled={busy} onClick={() => run('popout')}>{ui('嵌回预览')}</button>
           </div> : !url && <div className="previewEmpty">
             <Globe size={30} />
-            <strong>预览本地网页</strong>
-            <span>启动开发服务器后，输入 localhost 或 127.0.0.1 地址并按回车。</span>
-            <span>框选页面中的问题，即可把标注截图添加到对话。</span>
+            <strong>{ui('预览本地网页')}</strong>
+            <span>{ui('启动开发服务器后，输入 localhost 或 127.0.0.1 地址并按回车。')}</span>
+            <span>{ui('框选页面中的问题，即可把标注截图添加到对话。')}</span>
           </div>}
         </div>
         {panel === 'profile' && <div className="previewProfiles">
-          <span>临时档案仅本任务可用。命名档案可跨任务共享登录状态。切换档案会关闭页面并撤销 AI 授权。</span>
+          <span>{ui('临时档案仅本任务可用。命名档案可跨任务共享登录状态。切换档案会关闭页面并撤销 AI 授权。')}</span>
           <div className="row">
-            <select aria-label="浏览器档案" value={state?.profile || ''} disabled={busy}
+            <select aria-label={ui('浏览器档案')} value={state?.profile || ''} disabled={busy}
               onChange={e => run('profile', { name: e.target.value })}>
-              <option value="">临时档案</option>
+              <option value="">{ui('临时档案')}</option>
               {state?.profiles.map(name => <option key={name}>{name}</option>)}
             </select>
             <button className="secondary" disabled={busy || !state?.profile}
-              onClick={() => run('deleteProfile', { name: state?.profile })}>删除档案</button>
+              onClick={() => run('deleteProfile', { name: state?.profile })}>{ui('删除档案')}</button>
           </div>
           <form className="row" onSubmit={e => {
             e.preventDefault()
             const name = profileName.trim()
-            if (state?.profiles.includes(name)) setError('该档案已存在，请从列表中选择。')
+            if (state?.profiles.includes(name)) setError(ui('该档案已存在，请从列表中选择。'))
             else if (!busy && name) void run('profile', { name })
           }}>
             <input value={profileName} onChange={e => setProfileName(e.target.value)} maxLength={32}
-              aria-label="新档案名称" placeholder="新档案名称" />
-            <button className="primary" disabled={busy || !profileName.trim()}>创建并使用</button>
+              aria-label={ui('新档案名称')} placeholder={ui('新档案名称')} />
+            <button className="primary" disabled={busy || !profileName.trim()}>{ui('创建并使用')}</button>
           </form>
         </div>}
         {(panel === 'console' || panel === 'network') && <div className="previewLogs">
@@ -319,35 +320,35 @@ export function Preview({ t, onAnnotate }: { t: Task; onAnnotate: Annotate }) {
             {panel === 'network' ? <>
               <button disabled={busy || !url} aria-pressed={!!seconds}
                 onClick={() => run('network', { enabled: !seconds })}>
-                {seconds ? '停止记录 · ' + seconds + ' 秒' : '开始记录 60 秒'}
+                {seconds ? ui('停止记录 · ') + seconds + ui(' 秒') : ui('开始记录 60 秒')}
               </button>
-              <span>仅记录请求元数据</span>
-            </> : <span>页面控制台</span>}
+              <span>{ui('仅记录请求元数据')}</span>
+            </> : <span>{ui('页面控制台')}</span>}
             <span className="spacer" />
             <button disabled={busy || (!state?.console.length && !state?.network.length)}
-              onClick={() => run('clear')}>清空两项记录</button>
+              onClick={() => run('clear')}>{ui('清空两项记录')}</button>
           </div>
           <div className="scroll" key={panel}>
             {logs?.length ? logs.map((line, i) => <div key={i}>{line}</div>) :
-              panel === 'network' ? '暂无请求记录' : '暂无控制台消息'}
+              panel === 'network' ? ui('暂无请求记录') : ui('暂无控制台消息')}
           </div>
         </div>}
         <div className="row previewTools">
-          <button title="浏览器档案" aria-expanded={panel === 'profile'}
+          <button title={ui('浏览器档案')} aria-expanded={panel === 'profile'}
             onClick={() => toggle('profile')}><CircleUserRound />
-            <span>{state?.profile || '临时'}</span><ChevronUp /></button>
+            <span>{state?.profile || ui('临时')}</span><ChevronUp /></button>
           {t.role === 'worker' && t.phase !== 'done' && <button aria-pressed={!!state?.allowed}
-            title={state?.allowed ? '停止 AI 访问当前预览' : '允许 AI 从下一条指令起读取页面、截图和操作网页'}
+            title={state?.allowed ? ui('停止 AI 访问当前预览') : ui('允许 AI 从下一条指令起读取页面、截图和操作网页')}
             disabled={busy || (!state?.allowed && !ready)}
             onClick={() => run('allow', { enabled: !state?.allowed })}>
-            <Bot />{state?.allowed ? 'AI 已开启' : '允许 AI'}
+            <Bot />{state?.allowed ? ui('AI 已开启') : ui('允许 AI')}
           </button>}
           <div className="spacer" />
           <button aria-expanded={panel === 'console'} onClick={() => toggle('console')}>
-            <SquareTerminal />控制台{state?.console.length ? ' ' + state.console.length : ''}
+            <SquareTerminal />{ui('控制台')}{state?.console.length ? ' ' + state.console.length : ''}
           </button>
           <button aria-expanded={panel === 'network'} onClick={() => toggle('network')}>
-            <Network />网络{seconds ? ' · ' + seconds + 's' : ''}
+            <Network />{ui('网络')}{seconds ? ' · ' + seconds + 's' : ''}
           </button>
         </div>
       </>}

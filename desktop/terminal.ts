@@ -8,7 +8,7 @@ import type { Task } from './shared.js'
 const bridge = `
 STDOUT.sync = true
 STDOUT.binmode
-reader, writer, pid = PTY.spawn('/bin/zsh', '-il')
+reader, writer, pid = PTY.spawn(File.executable?('/bin/zsh') ? '/bin/zsh' : '/bin/bash', '-il')
 begin
   reader.winsize = ARGV.map(&:to_i)
   Thread.new do
@@ -75,6 +75,7 @@ function size(d: any) {
 
 function start(t: Task, d: any) {
   if (!isAbsolute(t.cwd) || t.archived) throw Error('任务工作目录不可用。')
+  if (process.platform === 'win32') throw Error('The integrated terminal is unavailable on Windows.')
   const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
   const child = spawn('/usr/bin/ruby', [
     '--disable-gems', '-rpty', '-rio/console', '-rjson', '-e', bridge, ...size(d).map(String),

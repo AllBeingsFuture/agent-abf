@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { useRef, useState, type HTMLAttributes } from 'react'
 import { X } from 'lucide-react'
 import type { DraftImage } from '../desktop/shared'
@@ -19,13 +20,13 @@ function encode(canvas: HTMLCanvasElement): DraftImage {
     if (pixels[i] !== 255) { transparent = true; break }
   }
   const data = canvas.toDataURL(transparent ? 'image/png' : 'image/jpeg', 0.93).split(',')[1]
-  if (data.length > 12000000) throw Error('图片过大，请缩小尺寸后重试。')
+  if (data.length > 12000000) throw Error(ui('图片过大，请缩小尺寸后重试。'))
   return { preview: thumb.toDataURL('image/jpeg', 0.75), data }
 }
 
 async function prepare(file: File): Promise<DraftImage> {
   if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > 20 * 1024 * 1024)
-    throw Error('请选择不超过 20 MB 的 PNG、JPEG、WebP 或 GIF 图片。')
+    throw Error(ui('请选择不超过 20 MB 的 PNG、JPEG、WebP 或 GIF 图片。'))
   const bitmap = await createImageBitmap(file)
   try {
     const canvas = document.createElement('canvas')
@@ -48,7 +49,7 @@ export function useImages(toast: (s: string) => void, initial: DraftImage[] = []
   async function add(files: File[]) {
     if (!files.length) return false
     if (pending.current || images.length + files.length > 4) {
-      toast(pending.current ? '请等待图片处理完成。' : '每条消息最多添加 4 张图片。')
+      toast(pending.current ? ui('请等待图片处理完成。') : ui('每条消息最多添加 4 张图片。'))
       return false
     }
     pending.current = true
@@ -59,7 +60,7 @@ export function useImages(toast: (s: string) => void, initial: DraftImage[] = []
       update((current) => [...current, ...batch])
       return true
     } catch (err) {
-      toast(err instanceof DOMException ? '无法读取图片。' : (err as Error).message)
+      toast(err instanceof DOMException ? ui('无法读取图片。') : (err as Error).message)
       return false
     } finally {
       pending.current = false
@@ -101,15 +102,15 @@ export function useImages(toast: (s: string) => void, initial: DraftImage[] = []
         <div className="draftImages">
           {images.map((image, index) => (
             <div className="draftThumb" key={index}>
-              <button type="button" title="编辑图片" aria-label={'编辑图片 ' + (index + 1)}
+              <button type="button" title={ui('编辑图片')} aria-label={ui('编辑图片 ') + (index + 1)}
                 onClick={() => edit(image)}><img src={image.preview} alt="" /></button>
-              <button type="button" className="removeImage" aria-label={'移除图片 ' + (index + 1)}
+              <button type="button" className="removeImage" aria-label={ui('移除图片 ') + (index + 1)}
               onClick={() => update((all) => all.filter((i) => i !== image))}>
                 <X size={15} />
               </button>
             </div>
           ))}
-          {loading && <span>正在处理图片…</span>}
+          {loading && <span>{ui('正在处理图片…')}</span>}
         </div>
       )}
     </>

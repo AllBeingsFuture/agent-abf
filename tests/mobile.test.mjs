@@ -47,6 +47,10 @@ test('mobile grants are separate, scope task ID, reject stale requests and archi
   const info = await mobile(engine, { action: 'start', id: 'one', reply: true })
   assert.equal((await invoke(info, { action: 'reply', id: 'two', text: 'hi' })).status, 204)
   assert.deepEqual(calls, [['send', { id: 'one', text: 'hi' }]])
+  task.folded = true
+  assert.equal((await invoke(info, { action: 'reply', text: 'blocked' })).status, 410)
+  assert.equal(calls.length, 1)
+  task.folded = false
   task.phase = 'waiting'
   const accept = { action: 'approve', key: 'q', choice: 'once' }
   assert.equal((await invoke(info, accept)).status, 403)

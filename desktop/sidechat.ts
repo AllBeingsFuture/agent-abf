@@ -140,6 +140,7 @@ export async function sidechat(e: Engine, d: Request): Promise<SideState> {
   if (t.archived || e.quitting || e.cleaning.has(t.id)) throw Error('侧聊不可用。')
   if (d.action === 'stop') closeSidechat(e, t.id)
   if (d.action === 'state' || d.action === 'stop') return read(e, t.id)
+  if (t.folded) throw Error('侧聊不可用。')
   if (jobs(e).has(t.id)) throw Error('侧聊正在进行中。')
   if (d.action === 'clear') {
     closeSidechat(e, t.id, true)

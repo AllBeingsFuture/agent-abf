@@ -1,3 +1,4 @@
+import { ui, uiLabel, locale } from './i18n'
 import { useEffect, useState } from 'react'
 import { Activity, ChevronLeft, ChevronRight, CircleDot, GitPullRequest, Github, LoaderCircle, RefreshCw, Search, X } from 'lucide-react'
 import type { Project, Task } from '../desktop/shared'
@@ -17,10 +18,10 @@ const filters: Record<Kind, Record<string,string>> = {
   run: { all: '全部状态', failure: '失败', success: '通过', in_progress: '进行中', queued: '排队中', cancelled: '已取消' },
 }
 const outcome: Record<string,string> = { passed: 'CI 通过', pending: 'CI 等待中', failed: 'CI 失败', none: '暂无检查',
-  ...filters.run, timed_out: '超时', skipped: '已跳过', action_required: '待处理' }
+  ...filters.run, timed_out: '超时', skipped: '已跳过', action_required: '待处理操作' }
 const err = (e: any) => String(e?.message || e).replace(/^.*Error: /, '')
 const idOf = (row: Row) => 'id' in row ? row.id : row.number
-const stamp = (value: string) => new Date(value).toLocaleString('zh-CN', {
+const stamp = (value: string) => new Date(value).toLocaleString(locale(), {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 })
 type Props = {
@@ -53,21 +54,21 @@ export function GitHub(props: Props & { allTasks: Task[] }) {
     <div className="row ghTop">
       <Github size={21} />
       <h2>GitHub</h2>
-      {!tracked && projects.length > 0 && <select aria-label="GitHub 项目" value={project?.id}
+      {!tracked && projects.length > 0 && <select aria-label={ui('GitHub 项目')} value={project?.id}
         onChange={e => onOpen(e.target.value)}>
         {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>}
       {!tracked && <span className="ghRepoName" title={repo}>{repo}</span>}
       <span className="spacer" />
       <button className="secondary trackedButton" aria-pressed={tracked} onClick={() => setTracked(!tracked)}>
-        <GitPullRequest />{tracked ? '返回仓库' : '跨项目 PR'}
+        <GitPullRequest />{tracked ? ui('返回仓库') : ui('跨项目 PR')}
       </button>
       <GitHubRepos onOpen={onOpen} />
     </div>
     {tracked ? <TrackedPulls projects={projects} tasks={props.allTasks} open={props.open} />
-      : !project ? <div className="ghEmpty">请打开本地 Git 仓库，或从 GitHub 克隆项目。</div>
-      : !repo ? <div className="ghEmpty">{error || '正在读取仓库…'}
-        {error && <button className="secondary" onClick={retry}>重新检测</button>}</div>
+      : !project ? <div className="ghEmpty">{ui('请打开本地 Git 仓库，或从 GitHub 克隆项目。')}</div>
+      : !repo ? <div className="ghEmpty">{error || ui('正在读取仓库…')}
+        {error && <button className="secondary" onClick={retry}>{ui('重新检测')}</button>}</div>
       : <>
         <div className="tabs ghTabs">
           {tabs.map(([key, title, Icon]) => <button key={key} className={kind === key ? 'active' : ''}
@@ -130,47 +131,47 @@ function Browser({ project, repo, kind, onDraft, tasks, open }:
   const label = kind === 'pull' ? 'PR' : 'Issue'
   return <>
     <div className="row ghBar">
-      <select aria-label="筛选状态" value={filter} onChange={e => { setFilter(e.target.value); reset() }}>
-        {Object.entries(filters[kind]).map(([key,text]) => <option key={key} value={key}>{text}</option>)}
+      <select aria-label={ui('筛选状态')} value={filter} onChange={e => { setFilter(e.target.value); reset() }}>
+        {Object.entries(filters[kind]).map(([key,text]) => <option key={key} value={key}>{uiLabel(text)}</option>)}
       </select>
       {kind !== 'run' && <form className="search" onSubmit={e => { e.preventDefault(); search(input.trim()); reset() }}>
-        <button title="搜索" type="submit"><Search size={14} /></button>
-        <input placeholder="输入标题或 #编号，回车搜索" value={input} maxLength={150}
+        <button title={ui('搜索')} type="submit"><Search size={14} /></button>
+        <input placeholder={ui('输入标题或 #编号，回车搜索')} value={input} maxLength={150}
           onChange={e => type(e.target.value)} />
-        {(input || query) && <button type="button" title="清除搜索" onClick={() => { type(''); search(''); reset() }}>
+        {(input || query) && <button type="button" title={ui('清除搜索')} onClick={() => { type(''); search(''); reset() }}>
           <X size={13} /></button>}
       </form>}
-      {total !== undefined && <span>{total} 条</span>}
+      {total !== undefined && <span>{total} {ui('条')}</span>}
       <span className="spacer" />
-      {!!time && <span>上次同步 {new Date(time).toLocaleTimeString('zh-CN')}</span>}
-      <button title="刷新 GitHub" onClick={reload} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/></button>
+      {!!time && <span>{ui('上次同步')} {new Date(time).toLocaleTimeString(locale())}</span>}
+      <button title={ui('刷新 GitHub')} onClick={reload} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/></button>
     </div>
-    {error && <div role="alert" className="ghProblem">{result && '刷新失败，保留上次结果。'}{error}</div>}
+    {error && <div role="alert" className="ghProblem">{result && ui('刷新失败，保留上次结果。')}{error}</div>}
     <div className="ghSplit">
       <div className="ghLeft">
         <div className="ghRows" key={page + filter + query}>
           {items.map(row => <RowButton key={idOf(row)} row={row} active={idOf(row) === selected}
             kind={kind} onClick={() => select(idOf(row))}/>)}
           {!items.length && <div className="ghEmpty">{loading ? <LoaderCircle size={19} className="spin"/> :
-            error ? <button onClick={reload}>重试</button> : emptyOpen ? <>
-              暂无开放的 {label}
-              <button className="secondary" onClick={() => { setFilter('all'); reset() }}>查看全部 {label}</button>
-            </> : '没有符合条件的记录'}</div>}
+            error ? <button onClick={reload}>{ui('重试')}</button> : emptyOpen ? <>
+              {ui('暂无开放的')} {label}
+              <button className="secondary" onClick={() => { setFilter('all'); reset() }}>{ui('查看全部')} {label}</button>
+            </> : ui('没有符合条件的记录')}</div>}
         </div>
         <div className="row ghPager">
-          <button title="上一页" disabled={loading || page === 1} onClick={() => reset(history.slice(0,-1))}><ChevronLeft size={15}/></button>
-          第 {page} 页
-          <button title="下一页" disabled={loading || !result?.hasMore}
+          <button title={ui('上一页')} disabled={loading || page === 1} onClick={() => reset(history.slice(0,-1))}><ChevronLeft size={15}/></button>
+          {ui('第')} {page} {ui('页')}
+          <button title={ui('下一页')} disabled={loading || !result?.hasMore}
             onClick={() => result && reset([...history, 'cursor' in result ? result.cursor! : String(page)])}><ChevronRight size={15}/></button>
         </div>
       </div>
       <div className="ghRight">
-        {linked.length > 0 && <div className="row ghLinks">关联任务
+        {linked.length > 0 && <div className="row ghLinks">{ui('关联任务')}
           {linked.map(t => <button key={t.id} onClick={() => open(t)}>AG-{t.seq}</button>)}</div>}
         {current && selected ? <GitHubDetail project={project.id} repo={repo} kind={kind} number={selected}
           refresh={refresh} onChange={reload} onDraft={onDraft} /> :
-          <div className="ghEmpty">{loading ? '正在同步 GitHub…' : items.length ? '选择左侧记录查看详情'
-            : error ? '同步失败' : result ? '已连接 ' + repo : null}</div>}
+          <div className="ghEmpty">{loading ? ui('正在同步 GitHub…') : items.length ? ui('选择左侧记录查看详情')
+            : error ? ui('同步失败') : result ? ui('已连接 ') + repo : null}</div>}
       </div>
     </div>
   </>
@@ -180,11 +181,11 @@ function RowButton({ row, active, kind, onClick }: { row: Row; active: boolean; 
   const run = 'id' in row
   const state = run ? row.conclusion || row.status : row.ci
   const meta = run ? row.workflow + ' · ' + row.branch :
-    [row.draft ? '草稿' : filters[kind][row.state.toLowerCase()], row.conflict && '冲突',
-      row.review === 'CHANGES_REQUESTED' && '要求修改', row.author && '@' + row.author, row.labels[0]].filter(Boolean).join(' · ')
+    [row.draft ? ui('草稿') : uiLabel(filters[kind][row.state.toLowerCase()] ?? row.state), row.conflict && ui('冲突'),
+      row.review === 'CHANGES_REQUESTED' && ui('要求修改'), row.author && '@' + row.author, row.labels[0]].filter(Boolean).join(' · ')
   return <button className="ghRow" title={row.title} aria-pressed={active} onClick={onClick}>
     <span className="row"><strong>#{row.number}</strong>
-      {state && <span className={'ghMark gh-' + state}>{outcome[state] || state}</span>}
+      {state && <span className={'ghMark gh-' + state}>{uiLabel(outcome[state] || state)}</span>}
       <span className="spacer"/>{stamp(row.updatedAt)}</span>
     <b>{row.title}</b>
     <span className="ghMeta">{meta}</span>
@@ -202,9 +203,9 @@ export function TaskGitHub({ t, project, append }: { t: Task; project: Project; 
     const timer = window.setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]')) reload() }, 120000)
     return () => clearInterval(timer)
   }, [])
-  if (!repo || !current) return <div className="ghEmpty">{error || '正在读取仓库…'}</div>
+  if (!repo || !current) return <div className="ghEmpty">{error || ui('正在读取仓库…')}</div>
   if (!current.url.toLowerCase().startsWith('https://github.com/' + repo.toLowerCase() + '/'))
-    return <div className="ghEmpty">任务和项目的 GitHub 仓库不一致，请核对 origin。</div>
+    return <div className="ghEmpty">{ui('任务和项目的 GitHub 仓库不一致，请核对 origin。')}</div>
   return <>
     <div className="row ghTaskBar">
       {t.github?.kind === 'issue' && t.pr && <>
@@ -213,9 +214,9 @@ export function TaskGitHub({ t, project, append }: { t: Task; project: Project; 
       </>}
       <span className="ghRepoName">{repo}</span>
       <span className="spacer" />
-      <button title="刷新 GitHub" onClick={reload}><RefreshCw size={14}/></button>
+      <button title={ui('刷新 GitHub')} onClick={reload}><RefreshCw size={14}/></button>
     </div>
-    {stale && <div className="ghProblem" role="alert">远端提交已变化。请从 GitHub 页面重新导入最新快照。</div>}
+    {stale && <div className="ghProblem" role="alert">{ui('远端提交已变化。请从 GitHub 页面重新导入最新快照。')}</div>}
     <GitHubDetail project={project.id} repo={repo} kind={current.kind} number={current.number}
       refresh={refresh} onDraft={draft => {
         if (t.github?.sha && t.github.sha !== draft.source.sha) return warn(true)

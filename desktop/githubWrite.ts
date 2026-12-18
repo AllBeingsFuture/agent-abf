@@ -1,3 +1,4 @@
+import { nativeText } from './nativeLanguage.js'
 import { execFile } from 'node:child_process'
 import { macPath } from './discovery.js'
 import { githubRepo } from './issues.js'
@@ -31,29 +32,29 @@ export function githubConfirmation(d: any): { message: string; detail: string } 
   const lines = ['https://github.com/' + d.repo + (pull ? '/pull/' : '/issues/') + d.number]
   if (pull) {
     if (!valid(d.sha, /^[a-f0-9]{40}$/)) throw Error('请刷新 PR 并确认目标提交。')
-    lines.push('目标提交 ' + d.sha)
+    lines.push(nativeText('目标提交 ') + d.sha)
   }
   if (['merge', 'enqueue', 'dequeue'].includes(d.action)) {
     if (!valid(d.base, /^[^\s]{1,255}$/) || controls.test(d.base)) throw Error('请确认目标分支。')
-    lines.push('合入分支 ' + d.base)
-    if (d.action === 'enqueue') lines.push('条件满足后 GitHub 将自动合并此 PR。')
+    lines.push(nativeText('合入分支 ') + d.base)
+    if (d.action === 'enqueue') lines.push(nativeText('条件满足后 GitHub 将自动合并此 PR。'))
   }
   if (d.action === 'merge') {
     if (!['MERGE', 'SQUASH', 'REBASE'].includes(d.method)) throw Error('请选择合并方式。')
-    lines.push('合并方式 ' + d.method)
+    lines.push(nativeText('合并方式 ') + d.method)
   } else if (d.action === 'review') {
-    lines.push('审查者 @' + reviewers(d.reviewers).join('、@'))
+    lines.push(nativeText('审查者 @') + reviewers(d.reviewers).join(nativeText('、@')))
   } else if (d.action === 'resolve') {
     if (!valid(d.thread, /^[\w=+/-]{1,160}$/)) throw Error('无效的讨论编号。')
-    lines.push('审查讨论 ' + d.thread)
+    lines.push(nativeText('审查讨论 ') + d.thread)
   } else if (d.action === 'comment') {
     const body = d.body
     if (typeof body !== 'string' || !body.trim() || body.length > 60000 || controls.test(body))
       throw Error('评论不能为空，最多 60000 个字符，不能包含控制符。')
-    lines.push('评论内容（共 ' + body.length + ' 字符）',
-      body.length > 600 ? body.slice(0, 400) + '\n… 中间已省略 …\n' + body.slice(-160) : body)
+    lines.push(nativeText('评论内容（共 ') + body.length + nativeText(' 字符）'),
+      body.length > 600 ? body.slice(0, 400) + '\n' + nativeText('… 中间已省略 …') + '\n' + body.slice(-160) : body)
   }
-  return { message: '确认在 GitHub ' + label + '？', detail: lines.join('\n') }
+  return { message: nativeText('确认在 GitHub ') + nativeText(label) + nativeText('？'), detail: lines.join('\n') }
 }
 
 // Keep comment text and other untrusted values out of argv, shell and GraphQL source.

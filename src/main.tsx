@@ -1,3 +1,4 @@
+import { ui, uiLabel, setLanguage, useLanguage } from './i18n'
 import { drafts } from './prompts'
 import { Competition, Contestants, TeamTemplates } from './Competition'
 import type { Contender } from '../desktop/shared'
@@ -83,6 +84,8 @@ import {
   ImagePlus,
   Paperclip,
   Lightbulb,
+  Languages,
+  Sunset,
   ListChecks,
   FileText,
   Search,
@@ -139,17 +142,17 @@ async function call(op: string, d?: any) {
 function ago(time: number) {
   const m = Math.floor((Date.now() - time) / 60000)
   return m < 1
-    ? '刚刚'
+    ? ui('刚刚')
     : m < 60
-      ? m + ' 分钟前'
+      ? m + ui(' 分钟前')
       : m < 1440
-        ? Math.floor(m / 60) + ' 小时前'
-        : Math.floor(m / 1440) + ' 天前'
+        ? Math.floor(m / 60) + ui(' 小时前')
+        : Math.floor(m / 1440) + ui(' 天前')
 }
 function Brand() {
   return (
     <svg width="29" height="29" viewBox="0 0 32 32" fill="none">
-      <rect width="32" height="32" rx="9" fill="#5159ed" />
+      <rect width="32" height="32" rx="9" fill="var(--brand)" />
       <path d="M6 20 14 7h6l-8 13zM13 25l8-13h6l-8 13z" fill="white" />
     </svg>
   )
@@ -187,7 +190,7 @@ function AgentName({ id }: { id: string }) {
 }
 function Tag({ t }: { t: Task }) {
   const status = taskStatus(t)
-  return <span className={'tag c' + status.lane}>{status.label}</span>
+  return <span className={'tag c' + status.lane}>{uiLabel(status.label)}</span>
 }
 function AgentSelect({ value, set }: { value: string; set: (id: string) => void }) {
   const agents = store((s) => s.state.agents)
@@ -246,7 +249,7 @@ function Board({
     (t) =>
       (!filter || t.agent === filter) &&
       [t.title, names.get(t.project), t.branch, 'AG-' + t.seq, 'AG-' + String(t.seq).padStart(3, '0'),
-        t.pr && '#' + t.pr.number, phases[t.phase], status(t).label]
+        t.pr && '#' + t.pr.number, uiLabel(phases[t.phase]), uiLabel(status(t).label)]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -254,17 +257,17 @@ function Board({
   return (
     <>
       <div className="heading">
-        <h1>任务看板</h1>
+        <h1>{ui('任务看板')}</h1>
         <span className="total">{shown.length}</span>
         <div className="spacer" />
-        {repositories.length >= 2 && <button className="newGroup" title="新建项目组" onClick={() => manage('new')}>
-          <FolderPlus size={15}/>项目组
+        {repositories.length >= 2 && <button className="newGroup" title={ui('新建项目组')} onClick={() => manage('new')}>
+          <FolderPlus size={15}/>{ui('项目组')}
         </button>}
         {(!!projects.length || !!groups?.length) && <label className="filter boardScope">
-          <Folder size={18} /><span>{group?.name ?? (scope ? names.get(scope) : '全部项目')}</span><ChevronDown size={14} />
-          <select aria-label="看板范围" value={scope ?? ''} onChange={e => setScope(e.target.value)}>
-            <option value="">全部项目</option>
-            {!!groups?.length && <optgroup label="项目组">
+          <Folder size={18} /><span>{group?.name ?? (scope ? names.get(scope) : ui('全部项目'))}</span><ChevronDown size={14} />
+          <select aria-label={ui('看板范围')} value={scope ?? ''} onChange={e => setScope(e.target.value)}>
+            <option value="">{ui('全部项目')}</option>
+            {!!groups?.length && <optgroup label={ui('项目组')}>
               {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </optgroup>}
             {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -274,7 +277,7 @@ function Board({
           <Search size={18} />
           <input
             id="search"
-            placeholder="搜索任务"
+            placeholder={ui('搜索任务')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -288,10 +291,10 @@ function Board({
         </div>
         <div className={'filter ' + (filter ? 'chosen' : '')}>
           <Filter size={18} />
-          {filter ? agents.find((a) => a.id === filter)?.name : '全部 Agent'}
+          {filter ? agents.find((a) => a.id === filter)?.name : ui('全部 Agent')}
           <ChevronDown size={14} />
-          <select title="筛选 Agent" value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="">全部 Agent</option>
+          <select title={ui('筛选 Agent')} value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="">{ui('全部 Agent')}</option>
             {agents.map((a) => (
               <option value={a.id} key={a.id}>
                 {a.name}
@@ -300,10 +303,10 @@ function Board({
           </select>
         </div>
         <div className="views">
-          <button title="看板" className={!list ? 'on' : ''} onClick={() => { setList(false); localStorage.boardView = 'cards' }}>
+          <button title={ui('看板')} className={!list ? 'on' : ''} onClick={() => { setList(false); localStorage.boardView = 'cards' }}>
             <Columns3 size={18} />
           </button>
-          <button title="列表" className={list ? 'on' : ''} onClick={() => { setList(true); localStorage.boardView = 'list' }}>
+          <button title={ui('列表')} className={list ? 'on' : ''} onClick={() => { setList(true); localStorage.boardView = 'list' }}>
             <List size={18} />
           </button>
         </div>
@@ -312,26 +315,26 @@ function Board({
         projects={projects} scope={scope} agents={agents} select={setScope} close={() => manage(undefined)}/>}
       {group && <div className="row groupStrip">
         <span className="spacer">{members.map(p => p.name).join(' · ')}
-          {members.length < group.projects.length && ' · 部分仓库不可用'}</span>
-        <button onClick={() => manage('edit')}>编辑项目组</button>
-        <button disabled={members.length < 2} onClick={() => manage('dispatch')}>跨仓库分派</button>
+          {members.length < group.projects.length && ui(' · 部分仓库不可用')}</span>
+        <button onClick={() => manage('edit')}>{ui('编辑项目组')}</button>
+        <button disabled={members.length < 2} onClick={() => manage('dispatch')}>{ui('跨仓库分派')}</button>
       </div>}
       {!!shown.length && <BoardOverview key={scope ?? 'all'} names={single ? undefined : names}
         {...{ shown, tasks, status, report, open }} />}
       {!tasks.length ? (
         <div className="empty">
           <Workflow size={36} />
-          <h2>从一个需求开始</h2>
-          <p>选择一个 Agent，或让主助手拆分任务并行开发。</p>
+          <h2>{ui('从一个需求开始')}</h2>
+          <p>{ui('选择一个 Agent，或让主助手拆分任务并行开发。')}</p>
           <button className="primary" onClick={create}>
             <Plus />
-            新建任务
+            {ui('新建任务')}
           </button>
         </div>
       ) : !shown.length ? (
         <div className="empty">
           <Search />
-          <p>没有匹配的任务</p>
+          <p>{ui('没有匹配的任务')}</p>
           <button
             className="secondary"
             onClick={() => {
@@ -339,7 +342,7 @@ function Board({
               setQuery('')
             }}
           >
-            清除筛选
+            {ui('清除筛选')}
           </button>
         </div>
       ) : (
@@ -353,7 +356,7 @@ function Board({
                   <span className={'ico c' + i}>
                     <Icon size={16} />
                   </span>
-                  {label}
+                  {uiLabel(label)}
                   <span className="count">{ts.length}</span>
                 </div>
                 {ts.map((t) => (
@@ -361,7 +364,7 @@ function Board({
                     <div className="cardtop">
                       <span className="mono">AG-{String(t.seq).padStart(3, '0')}</span>
                       {t.role !== 'worker' && (
-                        <span className="mini">{t.role === 'lead' ? '主助手' : '审查者'}</span>
+                        <span className="mini">{t.role === 'lead' ? ui('主助手') : ui('审查者')}</span>
                       )}
                       <span className="spacer" />
                       <span className="age">{ago(t.updated)}</span>
@@ -388,8 +391,8 @@ function Board({
                       ) : (
                         <GitMerge />
                       )}
-                      <span title={t.error || t.approvals[0]?.title || t.extra || status(t).label}>
-                        {status(t).label}
+                      <span title={t.error || t.approvals[0]?.title || t.extra || uiLabel(status(t).label)}>
+                        {uiLabel(status(t).label)}
                         {t.pr && ' · PR #' + t.pr.number}
                         {(t.error || t.approvals[0]?.title || t.extra) && ' · ' + (t.error || t.approvals[0]?.title || t.extra)}
                       </span>
@@ -400,12 +403,12 @@ function Board({
                       <span className="spacer" />
                       <span className="branch" title={t.branch}>
                         <GitBranch size={12} />
-                        <span>{t.branch || '本地'}</span>
+                        <span>{t.branch || ui('本地')}</span>
                       </span>
                     </div>
                   </button>
                 ))}
-                {!ts.length && <div className="blank">暂无任务</div>}
+                {!ts.length && <div className="blank">{ui('暂无任务')}</div>}
               </section>
             )
           })}
@@ -424,9 +427,9 @@ async function scan() {
 function LocalStatus({ cli }: { cli: LocalCli }) {
   return (
     <div className="cliStatus">
-      <span>本机 CLI · {cli.version ? 'v' + cli.version : '版本未知'}</span>
+      <span>{ui('本机 CLI ·')} {cli.version ? 'v' + cli.version : ui('版本未知')}</span>
       <span className={'auth-' + cli.auth}>
-        {{ in: '已登录', out: '未登录', external: '无需登录', unknown: '登录状态未知' }[cli.auth]}
+        {{ in: ui('已登录'), out: ui('未登录'), external: ui('无需登录'), unknown: ui('登录状态未知') }[cli.auth]}
       </span>
       <code>{cli.path}</code>
     </div>
@@ -439,8 +442,8 @@ function Setup({ a, cli }: { a: Agent; cli?: LocalCli }) {
   const [error, setError] = useState('')
   const [expanded, expand] = useState(false)
   const hideLogin = cli?.auth === 'in' || cli?.auth === 'external'
-  const status = cli ? { in: '已登录', out: '未登录', external: '无需登录', unknown: '登录状态未知' }[cli.auth]
-    : a.exe ? '自定义' : scanning ? '检测中…' : items ? '未检测到本机 CLI' : '检测失败'
+  const status = cli ? { in: ui('已登录'), out: ui('未登录'), external: ui('无需登录'), unknown: ui('登录状态未知') }[cli.auth]
+    : a.exe ? ui('自定义') : scanning ? ui('检测中…') : items ? ui('未检测到本机 CLI') : ui('检测失败')
   async function run(action: 'login' | 'probe', method = 'chat-gpt') {
     setBusy(action)
     setError('')
@@ -470,42 +473,42 @@ function Setup({ a, cli }: { a: Agent; cli?: LocalCli }) {
           {cli?.version && <span className="muted">v{cli.version}</span>}
         </button>
         {busy === 'login' ? (
-          <span className="row muted"><LoaderCircle size={14} className="spin" />等待授权…</span>
+          <span className="row muted"><LoaderCircle size={14} className="spin" />{ui('等待授权…')}</span>
         ) : (
           <span className={'loginState auth-' + cli?.auth}>{status}</span>
         )}
         {!a.exe && !hideLogin && !scanning && busy !== 'login' && (
-          <button className="secondary" disabled={!!busy} onClick={() => run('login')}>登录</button>
+          <button className="secondary" disabled={!!busy} onClick={() => run('login')}>{ui('登录')}</button>
         )}
-        <button className="agentExpand" aria-label={a.name + ' 详情'} aria-expanded={expanded}
+        <button className="agentExpand" aria-label={a.name + ui(' 详情')} aria-expanded={expanded}
           onClick={() => expand(!expanded)}>
           {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         </button>
       </div>
       {expanded && (
         <div className="agentDetail">
-          {cli?.auth === 'external' && <p>当前服务商无需登录 OpenAI 账号。中转服务的授权由本机配置管理。</p>}
-          {cli && <p className="mono">本机 CLI　{cli.path}</p>}
-          <p className="mono">适配器　{a.exe || '@agentclientprotocol/' +
+          {cli?.auth === 'external' && <p>{ui('当前服务商无需登录 OpenAI 账号。中转服务的授权由本机配置管理。')}</p>}
+          {cli && <p className="mono">{ui('本机 CLI')}　{cli.path}</p>}
+          <p className="mono">{ui('适配器')}　{a.exe || '@agentclientprotocol/' +
             (a.id === 'claude' ? 'claude-agent-acp' : 'codex-acp')}{info?.version && ' · ' + info.version}</p>
           <div className="row">
             <button className="secondary" disabled={!!busy} onClick={() => run('probe')}>
               {busy === 'probe' ? <LoaderCircle className="spin" /> : <Activity />}
-              {busy === 'probe' ? '检测中…' : '检测连接'}
+              {busy === 'probe' ? ui('检测中…') : ui('检测连接')}
             </button>
-            {info && <span className="ok"><Check size={14} />连接正常{info.load && ' · 支持恢复会话'}</span>}
+            {info && <span className="ok"><Check size={14} />{ui('连接正常')}{info.load && ui(' · 支持恢复会话')}</span>}
             {a.exe && !hideLogin && info?.auth.filter(x => /chat-gpt|oauth|browser/i.test(x.id)).map(x => (
               <button className="secondary" key={x.id} disabled={!!busy} onClick={() => run('login', x.id)}>
-                登录 {x.name}
+                {ui('登录')} {x.name}
               </button>
             ))}
             <span className="spacer" />
-            {a.exe && <button title="删除 Agent" onClick={() => call('remove', { id: a.id })}><Trash2 size={16} /></button>}
+            {a.exe && <button title={ui('删除 Agent')} onClick={() => call('remove', { id: a.id })}><Trash2 size={16} /></button>}
           </div>
-          {info && <div className="agentCapabilities" aria-label="ACP 能力">
+          {info && <div className="agentCapabilities" aria-label={ui('ACP 能力')}>
             {Object.entries({ 图片输入: info.images, 即时补充: info.steering, 导入历史: info.history,
               系统提示: info.systemPrompt }).map(([name, supported]) =>
-              <span key={name} className={supported ? 'ok' : 'muted'}>{name} · {supported ? '支持' : '未声明'}</span>)}
+              <span key={name} className={supported ? 'ok' : 'muted'}>{uiLabel(name)} · {supported ? ui('支持') : ui('未声明')}</span>)}
           </div>}
         </div>
       )}
@@ -524,38 +527,38 @@ function Agents() {
   return (
     <div className="agentSettings">
       <div className="row">
-        <strong>已添加的 Agent · {agents.length}</strong>
+        <strong>{ui('已添加的 Agent ·')} {agents.length}</strong>
         <span className="spacer" />
         <button className="secondary" disabled={scanning} onClick={scan}>
           <RefreshCw className={scanning ? 'spin' : ''} />
-          {scanning ? '检测中…' : '刷新检测'}
+          {scanning ? ui('检测中…') : ui('刷新检测')}
         </button>
         <button className="primary" onClick={() => s(!show)}>
           {show ? <X /> : <Plus />}
-          {show ? '取消' : '添加 Agent'}
+          {show ? ui('取消') : ui('添加 Agent')}
         </button>
       </div>
       {show && (
         <div className="setup form" ref={form}>
           <label>
-            名称
-            <input value={name} placeholder="例如 Gemini CLI" onChange={(e) => n(e.target.value)} />
+            {ui('名称')}
+            <input value={name} placeholder={ui('例如 Gemini CLI')} onChange={(e) => n(e.target.value)} />
           </label>
           <label>
-            Agent 启动文件（需支持 ACP）
+            {ui('Agent 启动文件（需支持 ACP）')}
             <div className="row">
               <input
                 value={exe}
-                placeholder="/绝对路径/agent"
+                placeholder={ui('/绝对路径/agent')}
                 onChange={(e) => x(e.target.value)}
               />
               <button className="secondary" onClick={async () => x((await call('pick')) || exe)}>
-                选择
+                {ui('选择')}
               </button>
             </div>
           </label>
           <label>
-            启动参数，每行一个，请勿填写密钥
+            {ui('启动参数，每行一个，请勿填写密钥')}
             <textarea value={args} onChange={(e) => g(e.target.value)} placeholder="--acp" />
           </label>
           <button
@@ -571,7 +574,7 @@ function Agents() {
               }
             }}
           >
-            保存
+            {ui('保存')}
           </button>
         </div>
       )}
@@ -584,7 +587,7 @@ function Agents() {
         <div className="setup" key={c.id}>
           <div className="row">
             <strong>{c.name}</strong>
-            <span className="mini">本机发现</span>
+            <span className="mini">{ui('本机发现')}</span>
             <div className="spacer" />
             {c.args && <button className="secondary" onClick={() => {
               n(c.name)
@@ -592,11 +595,11 @@ function Agents() {
               g(c.args!.join('\n'))
               s(true)
               requestAnimationFrame(() => form.current?.scrollIntoView({ block: 'nearest' }))
-            }}>添加 Agent</button>}
+            }}>{ui('添加 Agent')}</button>}
           </div>
           <LocalStatus cli={c} />
-          <div className="hint">{c.unverified ? '仅匹配到文件名，可能是同名工具。请先核实程序来源，再添加并检测连接。' :
-            c.args ? '请确认当前版本支持 ACP，添加后检测连接。' : '需另行添加兼容的 ACP 适配器。'}</div>
+          <div className="hint">{c.unverified ? ui('仅匹配到文件名，可能是同名工具。请先核实程序来源，再添加并检测连接。') :
+            c.args ? ui('请确认当前版本支持 ACP，添加后检测连接。') : ui('需另行添加兼容的 ACP 适配器。')}</div>
         </div>
       ))}
     </div>
@@ -666,17 +669,16 @@ function NewTask({
     <div className="veil" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="modal form taskForm" {...media.props}>
         <div className="row">
-          <h2>{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>
+          <h2>{draft ? ui('新建任务 · ') + draft.title : ui('新建任务')}</h2>
           <span className="spacer" />
-          <button onClick={close} title="关闭">
+          <button onClick={close} title={ui('关闭')}>
             <X size={18} />
           </button>
         </div>
         {draft ? <div className="ghImport">
-          {draft.source.repo} · {draft.source.sha ? '检出提交 ' + draft.source.sha.slice(0, 10) + ' 的独立快照，仅供本地处理' : '从项目本地分支创建工作区'}。
-          请先核对外部代码、描述及日志，确认可信后再启动 Agent。
+          {draft.source.repo} · {draft.source.sha ? ui('检出提交 ') + draft.source.sha.slice(0, 10) + ui(' 的独立快照，仅供本地处理') : ui('从项目本地分支创建工作区')}{ui('。 请先核对外部代码、描述及日志，确认可信后再启动 Agent。')}
         </div> : <><label>
-          本地项目
+          {ui('本地项目')}
           <div className="row">
             {!!projects.length && (
               <select value={id} onChange={(e) => selectProject(e.target.value)}>
@@ -695,16 +697,16 @@ function NewTask({
               }}
             >
               <FolderPlus />
-              打开文件夹
+              {ui('打开文件夹')}
             </button>
           </div>
         </label>
         {repo?.base ? <BranchPicker key={repo.id} project={repo} workflow={workflow} update={update}/> : repo ? (
           <div className="hint">
-            普通文件夹 · 并行任务共用同一目录，请避免同时修改同一文件。
+            {ui('普通文件夹 · 并行任务共用同一目录，请避免同时修改同一文件。')}
           </div>
         ) : (
-          <div className="hint">请选择可信的本地项目。普通文件夹也支持多 Agent 协作。</div>
+          <div className="hint">{ui('请选择可信的本地项目。普通文件夹也支持多 Agent 协作。')}</div>
         )}
         <div className="modes">
           {[true, false].map((v) => (
@@ -715,11 +717,11 @@ function NewTask({
               onClick={() => { b(v); setRace(false); setSteps(undefined) }}
             >
               {v ? <Users /> : <SquareTerminal />}
-              {v ? '多 Agent 协作' : '单 Agent 执行'}
+              {v ? ui('多 Agent 协作') : ui('单 Agent 执行')}
             </button>
           ))}
           {repo?.base && <button className={competing ? 'sel' : ''} onClick={() => { setRace(true); setSteps(undefined) }}>
-            <Trophy/>多模型竞技
+            <Trophy/>{ui('多模型竞技')}
           </button>}
         </div></>}
         <textarea
@@ -727,14 +729,14 @@ function NewTask({
           className="prompt"
           value={text}
           onChange={(e) => x(e.target.value)}
-          placeholder="描述你希望完成的工作…"
+          placeholder={ui('描述你希望完成的工作…')}
           onKeyDown={(e) => {
             if (e.metaKey && e.key === 'Enter') void submit()
           }}
         />
         {media.thumbnails}
         <div className="row taskTools">
-          <button onClick={media.pick}><ImagePlus size={15}/>添加图片</button>
+          <button onClick={media.pick}><ImagePlus size={15}/>{ui('添加图片')}</button>
           {!draft && repo?.base && <Issues key={repo.id} project={repo} call={call}
             onImport={value => x(draft => draft ? draft + '\n\n' + value : value)} />}
         </div>
@@ -742,53 +744,53 @@ function NewTask({
         {multi && !competing && <TeamTemplates key={id} project={id} agents={agents}
           executor={workflow.executor || agent} steps={steps} update={setSteps}/>}
         {repo && <div className="roleGrid">
-          {multi && <label>{competing ? '独立评审' : template ? '协调与汇总' : '制定计划'}
+          {multi && <label>{competing ? ui('独立评审') : template ? ui('协调与汇总') : ui('制定计划')}
             <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
           </label>}
-          {!custom && <label>执行任务
+          {!custom && <label>{ui('执行任务')}
             {multi ? <select value={workflow.executor || ''} onChange={e => update({ executor: e.target.value, model: '' })}>
-              <option value="">由规划 AI 分配</option>
+              <option value="">{ui('由规划 AI 分配')}</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
           </label>}
-          {repo?.base && <label>审查改动
+          {repo?.base && <label>{ui('审查改动')}
             <select value={workflow.reviewer || ''} onChange={e => update({ reviewer: e.target.value, reviewerModel: '' })}>
-              <option value="">跟随执行者</option>
+              <option value="">{ui('跟随执行者')}</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>}
         </div>}
-        {repo && usesCodex && <label>Codex 执行权限
+        {repo && usesCodex && <label>{ui('Codex 执行权限')}
           <select value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
-            {Object.entries(codexModes).map(([id, mode]) => <option key={id} value={id}>{mode.name}</option>)}
+            {Object.entries(codexModes).map(([id, mode]) => <option key={id} value={id}>{uiLabel(mode.name)}</option>)}
           </select>
-          <span className="hint">{codexModes[codexMode].detail}</span>
+          <span className="hint">{uiLabel(codexModes[codexMode].detail)}</span>
         </label>}
         {(multi || repo?.base) && <div className="row wrap taskChecks">
           {multi && !competing && <label className="inline">
-            <input type="checkbox" checked={manual} onChange={e => m(e.target.checked)} />分派前确认计划
+            <input type="checkbox" checked={manual} onChange={e => m(e.target.checked)} />{ui('分派前确认计划')}
           </label>}
           {repo?.base && <label className="inline"><input type="checkbox" checked={!!workflow.autoReview}
-            onChange={e => update({ autoReview: e.target.checked })} />自动审查</label>}
-          {workflow.autoReview && <label className="inline">自动修复
+            onChange={e => update({ autoReview: e.target.checked })} />{ui('自动审查')}</label>}
+          {workflow.autoReview && <label className="inline">{ui('自动修复')}
             <select value={workflow.maxFixes ?? 1} onChange={e => update({ maxFixes: Number(e.target.value) })}>
-              {[0,1,2,3].map(n => <option key={n} value={n}>{n} 次</option>)}
+              {[0,1,2,3].map(n => <option key={n} value={n}>{n} {ui('次')}</option>)}
             </select>
           </label>}
         </div>}
         {repo && <AutomationSettings workflow={workflow} update={update} git={!!repo.base} />}
         {repo && !draft && <details className="taskDefaults">
-          <summary>项目规则与默认配置{workflow.setupCommand?.trim() && ' · 将运行初始化命令'}</summary>
+          <summary>{ui('项目规则与默认配置')}{workflow.setupCommand?.trim() && ui(' · 将运行初始化命令')}</summary>
           <RoleDefaults workflow={workflow} update={update} git={!!repo.base} />
           <button className="secondary" onClick={async () => {
-            if (await call('workflow', { project: id, workflow }) !== null) toast('已保存当前项目的默认配置')
-          }}>保存为项目默认配置</button>
+            if (await call('workflow', { project: id, workflow }) !== null) toast(ui('已保存当前项目的默认配置'))
+          }}>{ui('保存为项目默认配置')}</button>
         </details>}
         <div className="row taskFooter">
-          <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。' : '仅在点击开始后发送。'}</div>
+          <div className="hint">{multi ? ui('任务和上下文可能发给多家模型服务。') : ui('仅在点击开始后发送。')}</div>
           <span className="spacer" />
           <button className="primary" disabled={!repo || !text.trim() || busy || media.loading} onClick={submit}>
-            开始任务 <span>⌘ ↵</span>
+            {ui('开始任务')} <span>⌘ ↵</span>
           </button>
         </div>
       </div>
@@ -802,7 +804,7 @@ function Plan({ t }: { t: Task }) {
   }
   return (
     <div className="setup form">
-      <h3>确认分工</h3>
+      <h3>{ui('确认分工')}</h3>
       {steps.map((s, i) => (
         <div key={i}>
           <div className="row">
@@ -812,12 +814,12 @@ function Plan({ t }: { t: Task }) {
             <span className="spacer" />
             <AgentSelect value={s.agent} set={(agent) => edit(i, { agent })} />
           </div>
-          {s.after && <p>依赖任务 {s.after}</p>}
+          {s.after && <p>{ui('依赖任务')} {s.after}</p>}
           <textarea value={s.brief} onChange={(e) => edit(i, { brief: e.target.value })} />
         </div>
       ))}
       <button className="primary" onClick={() => call('launch', { id: t.id, steps })}>
-        启动 {steps.length} 项任务
+        {ui('启动')} {steps.length} {ui('项任务')}
       </button>
     </div>
   )
@@ -861,17 +863,17 @@ function UsageBar({ t }: { t: Task }) {
   const fraction = ctx && ctx.size > 0 ? ctx.used / ctx.size : undefined
   const percent = (value?: number) => value == null ? '—' : Math.round(value * 100) + '%'
   return (
-    <div className="usageBar" role="group" aria-label="会话用量">
-      <span title="本轮平均输出速度，含工具执行和等待时间">
+    <div className="usageBar" role="group" aria-label={ui('会话用量')}>
+      <span title={ui('本轮平均输出速度，含工具执行和等待时间')}>
         <Activity size={13} /> {tokensPerSecond?.toFixed(1) ?? '—'} tok/s
       </span>
-      <span title={ctx ? `上下文已用 ${ctx.used} / ${ctx.size || '—'} tokens` : '等待 Agent 上报上下文用量'}>
+      <span title={ctx ? ui('上下文已用 ') + ctx.used + ' / ' + (ctx.size || '—') + ' tokens' : ui('等待 Agent 上报上下文用量')}>
         <Database size={13} />
         {ctx ? tokenCount.format(ctx.used) : '—'} / {ctx?.size ? tokenCount.format(ctx.size) : '—'} tok
       </span>
-      <span title="本轮从缓存读取的输入 token 占全部输入的比例">缓存命中 {percent(cacheHit)}</span>
-      <span title="上下文窗口使用率">
-        上下文 {percent(fraction)}
+      <span title={ui('本轮从缓存读取的输入 token 占全部输入的比例')}>{ui('缓存命中')} {percent(cacheHit)}</span>
+      <span title={ui('上下文窗口使用率')}>
+        {ui('上下文')} {percent(fraction)}
       </span>
     </div>
   )
@@ -892,8 +894,8 @@ function ToolGroup({ tools }: { tools: Task['messages'] }) {
     <details className="toolGroup">
       <summary>
         <SquareTerminal size={14} />
-        {commands ? (running ? '正在运行命令' : '运行了命令') : tools.length + ' 次工具调用'}
-        {failed > 0 && <span className="toolError">{failed} 次失败</span>}
+        {commands ? (running ? ui('正在运行命令') : ui('运行了命令')) : tools.length + ui(' 次工具调用')}
+        {failed > 0 && <span className="toolError">{failed} {ui('次失败')}</span>}
         <ChevronRight size={14} />
       </summary>
       <div className="toolList">
@@ -902,16 +904,16 @@ function ToolGroup({ tools }: { tools: Task['messages'] }) {
             <summary>
               <SquareTerminal size={14} />
               <span className={status === '失败' ? 'toolError' : ''}>
-                {status === '完成' ? (shell ? '已运行' : '已完成') : status}
+                {status === '完成' ? (shell ? ui('已运行') : ui('已完成')) : status && uiLabel(status)}
               </span>
               <span className="toolTitle">{title}</span>
               <ChevronRight size={14} />
             </summary>
             <div className="toolPanel">
-              <div>{shell ? 'Shell' : '工具详情'}</div>
+              <div>{shell ? 'Shell' : ui('工具详情')}</div>
               <pre>{shell && '$ '}{title}{output && <span>{'\n'}{output}</span>}</pre>
               {status && <div className={status === '失败' ? 'toolError' : ''}>
-                {status === '完成' ? <><Check size={14} />成功</> : status}
+                {status === '完成' ? <><Check size={14} />{ui('成功')}</> : status && uiLabel(status)}
               </div>}
             </div>
           </details>
@@ -989,7 +991,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
       </React.Suspense>)
     } else if (m.compact) {
       rows.push(<details key={i} className="agentPlan">
-        <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || 'Agent 未提供摘要。'}</div>
+        <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || ui('Agent 未提供摘要。')}</div>
       </details>)
     } else if (m.role === 'tool') {
       const start = i
@@ -1001,12 +1003,12 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
       rows.push(<div key={i} className="replyTurn">
         <Reply agent={m.agent || t.agent} text={m.text} live={live && m === last} />
         {(!live || m !== last) && <div className="replyActions">
-          <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
-            .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
-          <button title="引用回复" onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
+          <button title={ui('复制回复')} onClick={() => void navigator.clipboard.writeText(m.text)
+            .then(() => toast(ui('已复制回复')), () => toast(ui('无法复制，请手动选择文本。')))}><Copy size={13} /></button>
+          <button title={ui('引用回复')} onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
             <Quote size={13} />
           </button>
-          {fork && <button title="从这条回复分支" onClick={() => fork(index)}><GitFork size={13} />分支</button>}
+          {fork && <button title={ui('从这条回复分支')} onClick={() => fork(index)}><GitFork size={13} />{ui('分支')}</button>}
         </div>}
       </div>)
     } else {
@@ -1015,13 +1017,13 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
         <div key={i} className={m.role}>
           {!!m.images?.length && (
             <div className="sentImages">
-              {m.images.map((image) => <img key={image.id} src={image.preview} alt="附图" />)}
+              {m.images.map((image) => <img key={image.id} src={image.preview} alt={ui('附图')} />)}
             </div>
           )}
-          {m.steered && <small className="steered">本轮补充</small>}
+          {m.steered && <small className="steered">{ui('本轮补充')}</small>}
           {m.text}
-          {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
-            onClick={() => rewind(point)}>回退到此轮之前</button>}
+          {rewind && point && <button className="rewindButton" title={ui('回到此轮之前，工作区文件保持原样')}
+            onClick={() => rewind(point)}>{ui('回退到此轮之前')}</button>}
         </div>,
       )
     }
@@ -1046,11 +1048,11 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
             follow.current = false
             pause(true)
             earlier(historyPageSize)
-          }}>显示更早的消息 · 还有 {start} 条</button>}
+          }}>{ui('显示更早的消息 · 还有')} {start} {ui('条')}</button>}
           {rows}
           {live && last?.role !== 'agent' && (
             <div className="thinking" role="status">
-              {last?.role === 'tool' ? '正在处理' : '正在思考'}
+              {last?.role === 'tool' ? ui('正在处理') : ui('正在思考')}
               <i /><i /><i />
             </div>
           )}
@@ -1058,7 +1060,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
         </div>
       </div>
       {paused && (
-        <button className="jumpLatest" onClick={jump} title="回到最新消息">
+        <button className="jumpLatest" onClick={jump} title={ui('回到最新消息')}>
           <ArrowDown size={16} />
         </button>
       )}
@@ -1082,24 +1084,24 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   }
   return (
     <>
-      <button className="addTool" popoverTarget="composerTools" aria-label="添加" title="添加">
+      <button className="addTool" popoverTarget="composerTools" aria-label={ui('添加')} title={ui('添加')}>
         <Plus size={19} />
       </button>
-      <div id="composerTools" ref={menu} popover="auto" aria-label="添加">
-        <strong>添加</strong>
+      <div id="composerTools" ref={menu} popover="auto" aria-label={ui('添加')}>
+        <strong>{ui('添加')}</strong>
         <button onClick={() => { menu.current?.hidePopover(); pick() }}>
-          <ImagePlus size={17} />添加图片<span>也可粘贴或拖入</span>
+          <ImagePlus size={17} />{ui('添加图片')}<span>{ui('也可粘贴或拖入')}</span>
         </button>
         <button onClick={pickReferences}>
-          <Paperclip size={17} />文件和文件夹<span>插入本地路径</span>
+          <Paperclip size={17} />{ui('文件和文件夹')}<span>{ui('插入本地路径')}</span>
         </button>
-        <strong>快捷指令</strong>
+        <strong>{ui('快捷指令')}</strong>
         {quickPrompts.map(({ icon: Icon, label, prompt }) => (
           <button key={label} onClick={() => {
             menu.current?.hidePopover()
             append(prompt)
           }}>
-            <Icon size={17} />{label}
+            <Icon size={17} />{uiLabel(label)}
           </button>
         ))}
       </div>
@@ -1189,7 +1191,7 @@ function Detail({
   const canSteer = !!t.steerTurn && t.phase === 'running' && !origin && !t.approvals.length &&
     !attachments.images.length && !text.trim().startsWith('/') && text.trim().length <= 24000
   async function send(steer = false) {
-    if (!hasDraft || (busy && !canQueue) || attachments.loading || submitting || configuring) return
+    if (t.folded || !hasDraft || (busy && !canQueue) || attachments.loading || submitting || configuring) return
     if (steer && !canSteer) return
     setSubmitting(true)
     const draftVersion = saved.current.version
@@ -1207,23 +1209,23 @@ function Detail({
   return (
     <>
       <div className="heading detailhead">
-        <button title="返回看板" onClick={back}>
+        <button title={ui('返回看板')} onClick={back}>
           <ArrowLeft size={19} />
         </button>
         <span className="mono">AG-{t.seq}</span>
         <h2>{t.title}</h2>
         <Tag t={t} />
         <span className="spacer" />
-        {tab === 'chat' && <button title="查找对话 ⌘F" aria-pressed={finding} onClick={() => find(!finding)}>
+        {tab === 'chat' && <button title={ui('查找对话 ⌘F')} aria-pressed={finding} onClick={() => find(!finding)}>
           <Search size={16} />
         </button>}
         {t.cwd && (
           <button className="secondary" onClick={() => action('reveal')}>
             <FolderOpen />
-            工作目录
+            {ui('工作目录')}
           </button>
         )}
-        <button title={inspect ? '收起任务详情' : '展开任务详情'} aria-expanded={inspect} onClick={() => {
+        <button title={inspect ? ui('收起任务详情') : ui('展开任务详情')} aria-expanded={inspect} onClick={() => {
           localStorage.inspector = inspect ? 'hidden' : 'visible'
           setInspect(!inspect)
         }}><PanelRight size={18} /></button>
@@ -1233,22 +1235,22 @@ function Detail({
           <div className="tabs">
             <button className={tab === 'chat' ? 'active' : ''} onClick={() => change('chat')}>
               <MessageSquare />
-              对话
+              {ui('对话')}
             </button>
             {githubProject && <button className={tab === 'github' ? 'active' : ''} onClick={() => change('github')}>
               <Github />{t.pr ? 'PR #' + t.pr.number : t.github?.kind === 'issue' ? 'Issue #' + t.github.number : 'CI'}
             </button>}
-            {t.cwd && ([['files','文件'],['terminal','终端'],['preview','预览'],['artifacts','产物']]).map(([key,label]) =>
+            {t.cwd && ([['files',ui('文件')],['terminal',ui('终端')],['preview',ui('预览')],['artifacts',ui('产物')]]).map(([key,label]) =>
               <button key={key} className={tab === key ? 'active' : ''} onClick={() => change(key)}>{label}</button>)}
             {t.cwd && t.role === 'worker' && <button className={tab === 'device' ? 'active' : ''}
-              onClick={() => change('device')}>设备</button>}
+              onClick={() => change('device')}>{ui('设备')}</button>}
             {t.cwd && t.branch && (
               <button
                 className={tab === 'changes' ? 'active' : ''}
                 onClick={() => change('changes')}
               >
                 <FileCode2 />
-                文件改动
+                {ui('文件改动')}
               </button>
             )}
             <span className="spacer" />
@@ -1258,7 +1260,7 @@ function Detail({
           ) : tab === 'files' || tab === 'artifacts' ? (
             <Files key={tab} t={t} action={action} artifacts={tab === 'artifacts'}
               quote={value => {
-                if (text.length + value.length + 2 > 256000) { toast('草稿过长，请缩短选区或先处理现有草稿。'); return }
+                if (text.length + value.length + 2 > 256000) { toast(ui('草稿过长，请缩短选区或先处理现有草稿。')); return }
                 append(value); change('chat'); requestAnimationFrame(() => input.current?.focus())
               }} />
           ) : tab === 'terminal' ? (
@@ -1278,21 +1280,21 @@ function Detail({
               {t.competition ? <Competition t={t} state={state} open={open} call={call} />
                 : <Team t={t} state={state} open={open} call={call} />}
               <Conversation t={t} append={append} finding={finding} closeFind={() => find(false)}
-                rewind={t.phase !== 'review' || t.followups?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
+                rewind={t.phase !== 'review' || t.followups?.length || submitting || configuring || t.rewindPending ? undefined : async point => {
                   const version = saved.current.version
                   if (await configure('rewind', { ...point, updated: t.updated })) {
                     if (!hasDraft && version === saved.current.version) {
                       set(t.messages[point.index].text)
                       input.current?.focus()
                     }
-                    toast('会话已回退，原消息保存在本地回退记录中。')
+                    toast(ui('会话已回退，原消息保存在本地回退记录中。'))
                   }
                 }}
-                fork={busy || t.phase === 'plan' || t.folded ? undefined : setForkIndex}>
+                fork={busy || t.phase === 'plan' ? undefined : setForkIndex}>
                 <AgentHints task={t} insert={!busy && t.phase !== 'plan' && t.role !== 'reviewer' ? append : undefined}/>
                 {t.phase === 'plan' && <Plan t={t} />}
                 {t.approvals.map((q) => q.fields ? (
-                  <React.Suspense key={q.id} fallback={<p>正在载入问题…</p>}>
+                  <React.Suspense key={q.id} fallback={<p>{ui('正在载入问题…')}</p>}>
                     <Question request={q} submit={answer => action('answer', { key: q.id, ...answer })}/>
                   </React.Suspense>
                 ) : (
@@ -1313,7 +1315,7 @@ function Detail({
                         className="secondary"
                         onClick={() => action('permission', { key: q.id })}
                       >
-                        取消请求
+                        {ui('取消请求')}
                       </button>
                     </div>
                   </div>
@@ -1327,8 +1329,8 @@ function Detail({
                 }} />}
               <div className="composer" {...attachments.props}>
                 {origin && <div className="row previewAccess">
-                  <Bot size={15} /><span>AI 可操作 {origin}</span>
-                  <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
+                  <Bot size={15} /><span>{ui('AI 可操作')} {origin}</span>
+                  <button onClick={() => action('preview', { action: 'allow', enabled: false })}>{ui('关闭授权')}</button>
                 </div>}
                 <Queue items={t.followups ?? []} action={action} />
                 {attachments.thumbnails}
@@ -1341,10 +1343,10 @@ function Detail({
                   onSelect={e => references.track(e.currentTarget)}
                   aria-activedescendant={references.index >= 0 ? 'reference-' + references.index :
                     commands.index < 0 ? undefined : 'agent-command-' + commands.index}
-                  title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(' · ')}
+                  title={[t.cwd && ui('输入 @ 引用工作区文件和技能'), t.commands?.length && ui('输入 / 查看可用的 Agent 指令')].filter(Boolean).join(' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
-                  placeholder={canSteer ? '回车排队，⌘ ↵ 补充本轮要求…' : t.role === 'lead' && t.phase === 'team' ? '向主助手提问或调整分工…' : busy && canQueue ? '按回车排队，当前任务结束后依次发送…' : '发送后续指令…'}
+                  placeholder={canSteer ? ui('回车排队，⌘ ↵ 补充本轮要求…') : t.role === 'lead' && t.phase === 'team' ? ui('向主助手提问或调整分工…') : busy && canQueue ? ui('按回车排队，当前任务结束后依次发送…') : ui('发送后续指令…')}
                   onKeyDown={(e) => {
                     if (references.key(e) || commands.key(e)) return
                     if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
@@ -1358,18 +1360,18 @@ function Detail({
                   <div className="spacer" />
                   <ModelPicker task={t} disabled={busy || submitting || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
-                  {canSteer && hasDraft && <button className="steer" title="立即补充到本轮 ⌘ ↵"
-                    disabled={submitting || configuring || attachments.loading} onClick={() => void send(true)}>补充本轮</button>}
+                  {canSteer && hasDraft && <button className="steer" title={ui('立即补充到本轮 ⌘ ↵')}
+                    disabled={submitting || configuring || attachments.loading} onClick={() => void send(true)}>{ui('补充本轮')}</button>}
                   {busy ? (
                     <button className="secondary" onClick={() => action('stop')}>
                       <Square />
-                      停止
+                      {ui('停止')}
                     </button>
                   ) : null}
                   {(!busy || (canQueue && hasDraft)) && (
                     <button
                       className="primary send"
-                      title={busy && t.phase !== 'team' ? '加入队列' : '发送'}
+                      title={busy && t.phase !== 'team' ? ui('加入队列') : ui('发送')}
                       disabled={!hasDraft || attachments.loading || submitting || configuring}
                       onClick={() => void send()}
                     >
@@ -1384,18 +1386,18 @@ function Detail({
         </div>
         <aside className="inspector" hidden={!inspect}>
           <div className="tabs inspectorTabs">
-            <button className={side === 'details' ? 'active' : ''} onClick={() => setSide('details')}>任务详情</button>
+            <button className={side === 'details' ? 'active' : ''} onClick={() => setSide('details')}>{ui('任务详情')}</button>
             {canReview && <button className={side === 'reviews' ? 'active' : ''} onClick={() => setSide('reviews')}>
-              审查{reviews.length ? ' ' + reviews.length : ''}
+              {ui('审查')}{reviews.length ? ' ' + reviews.length : ''}
             </button>}
-            <button className={side === 'chat' ? 'active' : ''} onClick={() => setSide('chat')}>侧聊</button>
+            <button className={side === 'chat' ? 'active' : ''} onClick={() => setSide('chat')}>{ui('侧聊')}</button>
           </div>
           {side === 'chat' ? <SideChat t={t} state={state} onInsert={value => { append(value); change('chat') }} /> :
             side === 'reviews' && canReview ? <ReviewPanel task={t} agents={state.agents} reviews={reviews}
               busy={busy || configuring || submitting} action={configure} open={open}
-              insert={value => { append(value); change('chat'); toast('审查意见已加入草稿') }} /> : <>
+              insert={value => { append(value); change('chat'); toast(ui('审查意见已加入草稿')) }} /> : <>
           <ProjectMemory t={t} />
-          <p>执行 Agent</p>
+          <p>{ui('执行 Agent')}</p>
           <AgentName id={t.agent} />
           <AgentControls t={t} agents={state.agents} action={configure} busy={busy || submitting || configuring} />
           <AgentProgress task={t} />
@@ -1404,30 +1406,30 @@ function Detail({
           {t.branch && t.cwd && t.phase === 'done' && t.role === 'worker' &&
             <button className="secondary finish" onClick={async () => {
               if (await action('cleanupTree') !== false) change('chat')
-            }}>清理工作区</button>}
-          <p>工作分支</p>
+            }}>{ui('清理工作区')}</button>}
+          <p>{ui('工作分支')}</p>
           <div className="row mono">
             <GitBranch size={15} />
-            <span className="branchTarget">{t.branch || '本地目录'}</span>
+            <span className="branchTarget">{t.branch || ui('本地目录')}</span>
           </div>
-          {t.base && !snapshot && <div className="hint branchTarget">目标 {t.base} · 起点 {t.start.slice(0, 8)}</div>}
+          {t.base && !snapshot && <div className="hint branchTarget">{ui('目标')} {t.base} {ui('· 起点')} {t.start.slice(0, 8)}</div>}
           {t.phase === 'paused' || t.phase === 'failed' ? (
             <div className="stack">
               <button className="primary" onClick={() => action('resume')}>
                 <Play />
-                {t.mobilePending ? '确认并启动手机任务' : '继续任务'}
+                {t.mobilePending ? ui('确认并启动手机任务') : ui('继续任务')}
               </button>
               {t.session && (
                 <button className="secondary" onClick={() => action('fresh')}>
-                  新会话继续
+                  {ui('新会话继续')}
                 </button>
               )}
             </div>
           ) : null}
-          {t.after && t.phase === 'queued' && <p>等待前置任务完成并提交改动。</p>}
+          {t.after && t.phase === 'queued' && <p>{ui('等待前置任务完成并提交改动。')}</p>}
           {related.length > 0 && (
             <>
-              <p>关联会话{t.batch && ' · ' + t.batch.group}</p>
+              <p>{ui('关联会话')}{t.batch && ' · ' + t.batch.group}</p>
               {related.map((c) => (
                 <button className="child" key={c.id} onClick={() => open(c)}>
                   <span>{c.title}</span>
@@ -1440,21 +1442,21 @@ function Detail({
             <div className="stack">
               {t.proposalBase && <div className="hint">
                 {state.tasks.find(c => c.id === t.parent)?.competition?.winner === t.id
-                  ? '已选定此方案' : '竞技候选方案，交付前请在主对话中核对选择。'}
+                  ? ui('已选定此方案') : ui('竞技候选方案，交付前请在主对话中核对选择。')}
               </div>}
-              <h3>审查与交付</h3>
+              <h3>{ui('审查与交付')}</h3>
               <button className="secondary" onClick={() => setSide('reviews')}>
                 <ShieldCheck />
-                审查设置与记录
+                {ui('审查设置与记录')}
               </button>
               <button className="secondary" onClick={() => action('commit')}>
                 <Check />
-                提交工作区改动
+                {ui('提交工作区改动')}
               </button>
-              {snapshot ? <div className="hint">基于{t.github ? ' GitHub ' : '本地'}快照 {snapshot.slice(0, 8)}，本地提交不会更新源分支。</div> : <>
+              {snapshot ? <div className="hint">{ui('基于')}{t.github ? ' GitHub ' : ui('本地')}{ui('快照')} {snapshot.slice(0, 8)}{ui('，本地提交不会更新源分支。')}</div> : <>
               <button className="secondary" onClick={() => action('merge')}>
                 <GitMerge />
-                合并到本地
+                {ui('合并到本地')}
               </button>
               {!t.legacyImport && t.prTracking !== 'watch' && <button
                 className="secondary"
@@ -1462,11 +1464,11 @@ function Detail({
                 onClick={() => action('publish')}
               >
                 <GitPullRequest />
-                {t.pr ? '推送更新' : '推送并创建 PR'}
+                {t.pr ? ui('推送更新') : ui('推送并创建 PR')}
               </button>}</>}
               {!t.legacyImport && !state.gh && (
                 <div className="hint">
-                  安装 GitHub CLI 并完成登录后重启应用，可启用 PR 功能。
+                  {ui('安装 GitHub CLI 并完成登录后重启应用，可启用 PR 功能。')}
                 </div>
               )}
               {!t.legacyImport && !snapshot && (state.gh || t.pr) && <PullTracking key={t.pr?.url || 'none'} t={t} action={action}/>}
@@ -1482,9 +1484,9 @@ function Detail({
                     </button>
                   </div>
                   <pre>{t.pr.checks + '\n' + t.pr.review}</pre>
-                  {t.prTracking === 'watch' && <div className="hint">仅跟踪状态。不会推送到这个 PR、自动修复或随合并结束任务。</div>}
+                  {t.prTracking === 'watch' && <div className="hint">{ui('仅跟踪状态。不会推送到这个 PR、自动修复或随合并结束任务。')}</div>}
                   {t.github?.sha && t.github.sha !== t.pr.headRefOid &&
-                    <div className="hint">远端提交已经变化，请从 GitHub 页面重新导入最新快照。</div>}
+                    <div className="hint">{ui('远端提交已经变化，请从 GitHub 页面重新导入最新快照。')}</div>}
                   {t.prTracking !== 'watch' && <button
                     className="secondary"
                     disabled={!!t.github?.sha && t.github.sha !== t.pr.headRefOid}
@@ -1495,7 +1497,7 @@ function Detail({
                       })
                     }
                   >
-                    交回 Agent 处理
+                    {ui('交回 Agent 处理')}
                   </button>}
                 </>
               )}
@@ -1504,7 +1506,7 @@ function Detail({
           {!busy && t.phase !== 'done' && (
             <button className="secondary finish" onClick={() => action('done')}>
               <CircleCheck />
-              标记完成
+              {ui('标记完成')}
             </button>
           )}
           </>}
@@ -1532,11 +1534,11 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   }
   return (
     <div className="page newChat">
-      <h1>新聊天</h1>
-      <p>无需打开项目，每个会话使用独立的本地工作目录。</p>
+      <h1>{ui('新聊天')}</h1>
+      <p>{ui('无需打开项目，每个会话使用独立的本地工作目录。')}</p>
       <div className="composer" {...attachments.props}>
         {attachments.thumbnails}
-        <textarea autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
+        <textarea autoFocus placeholder={ui('输入消息…')} value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
             if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
@@ -1546,9 +1548,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={value => setDraft(text => (text ? text + '\n' : '') + value + '\n')} />
           <AgentSelect value={agent} set={setAgent} />
-          <label className="inline"><input type="checkbox" checked={team} onChange={e => setTeam(e.target.checked)} />多 Agent 协作</label>
+          <label className="inline"><input type="checkbox" checked={team} onChange={e => setTeam(e.target.checked)} />{ui('多 Agent 协作')}</label>
           <div className="spacer" />
-          <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>
+          <button className="primary send" title={ui('发送')} onClick={send} disabled={!ready || sending}>
             <ArrowUp />
           </button>
         </div>
@@ -1589,7 +1591,7 @@ function SidebarSessions({ tasks, current, open, create, chat }: {
     const frame = requestAnimationFrame(() => selectedRow.current?.scrollIntoView({ block: 'nearest' }))
     return () => cancelAnimationFrame(frame)
   }, [current])
-  const visible = tasks.filter(t => !t.folded).sort(recentFirst)
+  const visible = [...tasks].sort(recentFirst)
   const limit = Math.max(5, visible.filter(t => t.pinned).length)
   function row(t: Task) {
     return (
@@ -1597,7 +1599,7 @@ function SidebarSessions({ tasks, current, open, create, chat }: {
         <button ref={t.id === current ? selectedRow : undefined} className={t.id === current ? 'selected' : ''} title={t.title} onClick={() => open(t)}>
           {t.pinned ? <SessionPin className="sessionPin" /> : chat && <Mark id={t.agent} />}
           <span>{t.title}</span>
-          {t.phase === 'running' && <i className="runningDot" title="执行中" />}
+          {t.phase === 'running' && <i className="runningDot" title={ui('执行中')} />}
         </button>
         <SessionMenu task={t} />
       </div>
@@ -1605,11 +1607,11 @@ function SidebarSessions({ tasks, current, open, create, chat }: {
   }
   return (
     <div className="recent">
-      {!tasks.length && create && <button className="startProject" onClick={create}><Plus />新建任务</button>}
+      {!tasks.length && create && <button className="startProject" onClick={create}><Plus />{ui('新建任务')}</button>}
       {visible.filter((t, i) => all || i < limit || t.id === current).map(row)}
       {visible.length > limit && (
         <button className="moreSessions" onClick={() => setAll(!all)}>
-          {all ? '收起列表' : '查看全部 ' + visible.length + ' 条会话'}
+          {all ? ui('收起列表') : ui('查看全部 ') + visible.length + ui(' 条会话')}
         </button>
       )}
     </div>
@@ -1623,15 +1625,15 @@ function SessionMenu({ task }: { task: Task }) {
     void call('session', { id: task.id, action })
   }
   return <>
-    <button className="sessionMore" aria-label={'管理会话 ' + task.title}
+    <button className="sessionMore" aria-label={ui('管理会话 ') + task.title}
       popoverTarget={'session-' + task.id}
       onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
       <Ellipsis />
     </button>
     <div className="projectMenu" id={'session-' + task.id} popover="auto" ref={menu}>
-      <button onClick={() => change('pin')}><SessionPin />{task.pinned ? '取消置顶' : '置顶会话'}</button>
+      <button onClick={() => change('pin')}><SessionPin />{task.pinned ? ui('取消置顶') : ui('置顶会话')}</button>
       <button onClick={() => change('fold')}>
-        <Archive />归档会话
+        <Archive />{ui('归档会话')}
       </button>
     </div>
   </>
@@ -1669,7 +1671,7 @@ function SidebarProject({
     if (action === 'remove') {
       localStorage.removeItem(key)
       if (active) choose('')
-      toast('项目已移除，会话已归档，本地文件已保留。')
+      toast(ui('项目已移除，会话已归档，本地文件已保留。'))
     }
   }
   return (
@@ -1677,7 +1679,7 @@ function SidebarProject({
       <div className={active && (!current || !expanded) ? 'project selected' : 'project'}>
         <button className="projectToggle"
           aria-expanded={expanded}
-          aria-label={(expanded ? '收起' : '展开') + project.name + '的会话'}
+          aria-label={(expanded ? ui('收起{project}的会话') : ui('展开{project}的会话')).replace('{project}', () => project.name)}
           onClick={() => expand(!expanded)}>
           {expanded ? <FolderOpen /> : <Folder />}
           {expanded ? <ChevronDown /> : <ChevronRight />}
@@ -1689,10 +1691,10 @@ function SidebarProject({
           }} onKeyDown={e => {
             if (e.key === 'Escape') { e.stopPropagation(); edit(false) }
           }}>
-            <input name="projectName" aria-label="项目名称" autoFocus required maxLength={80}
+            <input name="projectName" aria-label={ui('项目名称')} autoFocus required maxLength={80}
               defaultValue={project.name} onFocus={e => e.target.select()} />
-            <button title="保存名称"><Check /></button>
-            <button type="button" title="取消重命名" onClick={() => edit(false)}><X /></button>
+            <button title={ui('保存名称')}><Check /></button>
+            <button type="button" title={ui('取消重命名')} onClick={() => edit(false)}><X /></button>
           </form>
         ) : <>
           <button className="projectName" onClick={() => choose(project.id)}
@@ -1701,29 +1703,29 @@ function SidebarProject({
             {project.pinned && <SessionPin size={12} />}
           </button>
           {!expanded && tasks.some(t => t.phase === 'waiting')
-            ? <em title="等待授权">{tasks.filter(t => t.phase === 'waiting').length}</em>
-            : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
-          <button className="projectMore" aria-label={'管理项目 ' + project.name}
-            title="管理项目" popoverTarget={'project-' + project.id}
+            ? <em title={ui('等待授权')}>{tasks.filter(t => t.phase === 'waiting').length}</em>
+            : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title={ui('执行中')} />}
+          <button className="projectMore" aria-label={ui('管理项目 ') + project.name}
+            title={ui('管理项目')} popoverTarget={'project-' + project.id}
             onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
             <Ellipsis />
           </button>
           <div className="projectMenu" id={'project-' + project.id} popover="auto" ref={menu}>
             <button onClick={() => { menu.current?.hidePopover(); create() }}>
-              <Plus />新建任务
+              <Plus />{ui('新建任务')}
             </button>
             <button onClick={() => manage('pin')}>
-              <SessionPin />{project.pinned ? '取消置顶' : '置顶项目'}
+              <SessionPin />{project.pinned ? ui('取消置顶') : ui('置顶项目')}
             </button>
             <button onClick={() => { menu.current?.hidePopover(); edit(true) }}>
-              <Pencil />重命名
+              <Pencil />{ui('重命名')}
             </button>
             {archiveCount > 0 && <button onClick={() => { menu.current?.hidePopover(); showArchive() }}>
-              <Archive />已归档会话<em>{archiveCount}</em>
+              <Archive />{ui('已归档会话')}<em>{archiveCount}</em>
             </button>}
-            <button onClick={() => manage('hide')}><EyeOff />从侧栏隐藏</button>
-            <button title="归档所有会话，保留本地文件" onClick={() => manage('remove')}>
-              <FolderMinus />移除项目
+            <button onClick={() => manage('hide')}><EyeOff />{ui('从侧栏隐藏')}</button>
+            <button title={ui('归档所有会话，保留本地文件')} onClick={() => manage('remove')}>
+              <FolderMinus />{ui('移除项目')}
             </button>
           </div>
         </>}
@@ -1735,7 +1737,17 @@ function SidebarProject({
   )
 }
 
+const themes = ['light', 'dark', 'warm'] as const
+type Theme = typeof themes[number]
+const themeLabels = { light: '浅色', dark: '深色', warm: '暖色' } as const
+const themeIcons = { light: Sun, dark: Moon, warm: Sunset }
+
 function App() {
+  const language = useLanguage()
+  const [theme, setTheme] = useState<Theme>(() => themes.find(t => t === localStorage.theme) ?? 'light')
+  const nextTheme = themes[(themes.indexOf(theme) + 1) % themes.length]
+  const NextThemeIcon = themeIcons[nextTheme]
+  const cycleTheme = () => setTheme(nextTheme)
   const [palette, setPalette] = useState(false)
   const [boardScope, setBoardScope] = useState(localStorage.boardScope || 'project')
   const [clickedNotice, setClickedNotice] = useState('')
@@ -1748,8 +1760,7 @@ function App() {
     [modal, show] = useState<boolean | GitHubDraft>(false),
     [filter, setFilter] = useState(''),
     [query, setQuery] = useState(''),
-    [small, fold] = useState(false),
-    [theme, mode] = useState(localStorage.theme || 'light')
+    [small, fold] = useState(false)
   const [archiveProject, setArchiveProject] = useState('')
   const archiveDialog = useRef<HTMLDialogElement>(null)
   function showArchive(id: string) {
@@ -1798,7 +1809,10 @@ function App() {
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   })
-  useEffect(() => {
+  React.useLayoutEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
+  React.useLayoutEffect(() => {
     localStorage.theme = theme
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
@@ -1809,19 +1823,25 @@ function App() {
   const counts = new Map<string, number>()
   const byProject = new Map<string, Task[]>()
   for (const t of state.tasks) {
-    if (t.archived || t.folded) counts.set(t.project, (counts.get(t.project) ?? 0) + 1)
-    if (t.archived) continue
+    if (t.archived || t.folded) {
+      counts.set(t.project, (counts.get(t.project) ?? 0) + 1)
+      continue
+    }
     const group = byProject.get(t.project)
     if (group) group.push(t)
     else byProject.set(t.project, [t])
   }
   const tasks = project ? (byProject.get(project.id) ?? []) : []
   const chats = byProject.get('chat') ?? []
-  const projectTasks = projects.flatMap(p => byProject.get(p.id) ?? []).filter(t => !t.folded)
-  const visibleTasks = [...projectTasks, ...chats.filter(t => !t.folded)]
+  const projectTasks = projects.flatMap(p => byProject.get(p.id) ?? [])
+  const visibleTasks = [...projectTasks, ...chats]
   const visibleIds = new Set(visibleTasks.map(t => t.id))
   const unread = state.notices?.filter(n => !n.read && visibleIds.has(n.task)) ?? []
   const selectedTask = tasks.find((t) => t.id === task) ?? chats.find(t => t.id === task)
+  // Clear only an archived selection. A newly created task may still be awaiting its first snapshot.
+  useEffect(() => {
+    if (task && state.tasks.some(t => t.id === task && (t.archived || t.folded))) view('')
+  }, [task, state.tasks])
   const independent = selectedTask?.project === 'chat' || page === 'chat'
   function nav(p: string) {
     go(p)
@@ -1849,22 +1869,16 @@ function App() {
   }
   const pending = visibleTasks.filter(t => taskStatus(t).lane === 0)
   const side = [
-    ['chat', '新聊天', MessageSquare],
-    ['sessions', '全部会话', Search],
-    ['board', '任务看板', Columns3],
+    ['chat', ui('新聊天'), MessageSquare],
+    ['sessions', ui('全部会话'), Search],
+    ['board', ui('任务看板'), Columns3],
     ['github', 'GitHub', Github],
-    ['inbox', '待处理', Inbox],
-    ['schedules', '自动化', Clock3],
+    ['inbox', ui('待处理'), Inbox],
+    ['schedules', ui('自动化'), Clock3],
   ] as const
   const open = (t: Task) => {
-    if (t.folded && state.projects.some(p => p.id === t.project && p.removed)) {
-      void call('session', { id: t.id, action: 'restore' }).then(ok => {
-        if (ok) { choose(t.project); view(t.id) }
-      })
-      return
-    }
-    if (t.archived) {
-      toast('请在「全部会话」的归档中恢复此会话。')
+    if (t.archived || t.folded) {
+      toast(ui('请在「全部会话」的归档中恢复此会话。'))
       return
     }
     if (t.project !== 'chat' && t.project !== project?.id) {
@@ -1878,7 +1892,7 @@ function App() {
     if (!clickedNotice || !ready) return
     setClickedNotice('')
     if (modal || document.querySelector('dialog[open]')) {
-      toast('有新的任务提醒，请在通知中心查看。')
+      toast(ui('有新的任务提醒，请在通知中心查看。'))
       return
     }
     const note = state.notices?.find(n => n.id === clickedNotice)
@@ -1918,8 +1932,8 @@ function App() {
           ))}
         </nav>
         <div className="sidetitle">
-          项目
-          <button title="打开项目" onClick={add}>
+          {language === 'en' ? ui('项目列表') : ui('项目')}
+          <button title={ui('打开项目')} onClick={add}>
             <Plus size={16} />
           </button>
         </div>
@@ -1940,9 +1954,9 @@ function App() {
           ))}
           {hiddenProjects.length > 0 && (
             <details className="hiddenProjects">
-              <summary>已隐藏的项目 · {hiddenProjects.length}</summary>
+              <summary>{ui('已隐藏的项目 ·')} {hiddenProjects.length}</summary>
               {hiddenProjects.map(p => (
-                <button key={p.id} title={'恢复显示 ' + p.name}
+                <button key={p.id} title={ui('恢复显示 ') + p.name}
                   onClick={() => call('manageProject', { id: p.id, action: 'restore' })}>
                   <Folder /><span>{p.name}</span><Plus />
                 </button>
@@ -1951,8 +1965,8 @@ function App() {
           )}
           {(chats.length > 0 || counts.has('chat')) && (
             <div>
-              <div className="row"><span className="chatLabel spacer">独立聊天</span>
-                {counts.has('chat') && <button className="projectMore" title="独立聊天的已归档会话"
+              <div className="row"><span className="chatLabel spacer">{ui('独立聊天')}</span>
+                {counts.has('chat') && <button className="projectMore" title={ui('独立聊天的已归档会话')}
                   onClick={() => showArchive('chat')}><Archive /></button>}
               </div>
               <SidebarSessions tasks={chats} current={selectedTask?.id} open={open} chat />
@@ -1960,59 +1974,59 @@ function App() {
           )}
         </nav>
         <div className="spacer" />
-        <dialog className="sessionArchive" ref={archiveDialog} aria-label="已归档会话" onClose={() => setArchiveProject('')}>
+        <dialog className="sessionArchive" ref={archiveDialog} aria-label={ui('已归档会话')} onClose={() => setArchiveProject('')}>
           {archiveProject && <Sessions state={state} open={open} call={call} scope={archiveProject}
             close={() => archiveDialog.current?.close()} />}
         </dialog>
         <nav className="foot">
           <button onClick={add}>
             <FolderPlus />
-            打开项目
+            {ui('打开项目')}
           </button>
           <button onClick={() => nav('settings')} className={page === 'settings' ? 'active' : ''}>
             <Settings2 />
-            设置
+            {ui('设置')}
           </button>
         </nav>
       </div>
       <main>
         <header className="drag">
-          <button title="切换侧栏" className="collapse" onClick={() => fold(!small)}>
+          <button title={ui('切换侧栏')} className="collapse" onClick={() => fold(!small)}>
             <PanelLeft size={18} />
           </button>
           <span className="vert" />
           {independent ? <MessageSquare size={15} /> : <Folder size={15} />}
-          <strong>{independent ? '独立聊天' : globalBoard ? group?.name ?? '全部项目' :
+          <strong>{independent ? ui('独立聊天') : globalBoard ? group?.name ?? ui('全部项目') :
             (!selectedTask && (page === 'sessions' || page === 'usage' || inbox)) || !project ? 'abf' : project.name}</strong>
           <ChevronRight size={14} />
           <span>
             {selectedTask
-              ? '任务会话'
+              ? ui('任务会话')
               : page === 'settings'
-                ? '设置'
-                : page === 'notices' ? '通知中心' : page === 'usage' ? '用量统计' : side.find((x) => x[0] === page)?.[1]}
+                ? ui('设置')
+                : page === 'notices' ? ui('通知中心') : page === 'usage' ? ui('用量统计') : side.find((x) => x[0] === page)?.[1]}
           </span>
           <div className="spacer" />
-          <button className="theme" title="命令面板 ⇧⌘P" onClick={() => setPalette(true)}><Command size={18} /></button>
-          <button className="theme" title="用量统计" onClick={() => nav('usage')}><ChartColumn size={18} /></button>
-          <button className="theme noticeBell" title="通知中心" aria-label={'通知中心，' + unread.length + ' 条未读'}
+          <button className="theme" title={ui('命令面板 ⇧⌘P')} onClick={() => setPalette(true)}><Command size={18} /></button>
+          <button className="theme" title={ui('用量统计')} onClick={() => nav('usage')}><ChartColumn size={18} /></button>
+          <button className="theme noticeBell" title={ui('通知中心')} aria-label={ui('通知中心，') + unread.length + ui(' 条未读')}
             onClick={() => nav('notices')}>
             <Bell size={18} />{!!unread.length && <b>{unread.length > 99 ? '99+' : unread.length}</b>}
           </button>
           <button
             className="theme"
-            title="切换外观"
-            onClick={() => mode(theme === 'light' ? 'dark' : 'light')}
+            title={ui('切换外观')}
+            onClick={cycleTheme}
           >
-            {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+            <NextThemeIcon size={18} />
           </button>
           <button className="primary" onClick={() => show(true)}>
             <Plus />
-            新建任务<kbd>⌘ N</kbd>
+            {ui('新建任务')}<kbd>⌘ N</kbd>
           </button>
         </header>
         {!ready ? (
-          <div className="empty">正在连接本地后台…</div>
+          <div className="empty">{ui('正在连接本地后台…')}</div>
         ) : selectedTask ? (
           <DraftGate key={selectedTask.id} id={selectedTask.id}>
             {initial => <Detail t={selectedTask} initial={initial} open={open} back={() => view('')} />}
@@ -2029,7 +2043,7 @@ function App() {
             scope={allProjects ? group?.id : project?.id}
             setScope={selectScope}
             tasks={allProjects ? projectTasks.filter(t => !group || group.projects.includes(t.project)).sort(recentFirst)
-              : tasks.filter(t => !t.folded)}
+              : tasks}
             open={open}
             create={() => show(true)}
             {...{ filter, setFilter, query, setQuery }}
@@ -2046,30 +2060,38 @@ function App() {
             toggle={history => nav(history ? 'notices' : 'inbox')} />
         ) : (
           <div className="page">
-            <h1>设置</h1>
+            <h1>{ui('设置')}</h1>
             <div className="tabs preferences">
               <button aria-pressed={!agentSettings} className={!agentSettings ? 'active' : ''} onClick={() => showAgents(false)}>
-                <Settings2 />通用
+                <Settings2 />{ui('通用')}
               </button>
               <button aria-pressed={agentSettings} className={agentSettings ? 'active' : ''} onClick={() => showAgents(true)}>
-                <Boxes />Agent 管理
+                <Boxes />{ui('Agent 管理')}
               </button>
             </div>
             {agentSettings ? <Agents /> : <>
-            <div className="setup">
-              <div className="row">
+            <div className="setup displaySettings">
+              <label className="row">
                 <Sun size={17} />
-                外观
-                <span className="spacer" />
-                <select value={theme} onChange={(e) => mode(e.target.value)}>
-                  <option value="light">浅色</option>
-                  <option value="dark">深色</option>
+                {ui('外观')}
+                <select value={theme} onChange={e => setTheme(e.target.value as Theme)}>
+                  {themes.map(t => <option key={t} value={t}>{ui(themeLabels[t])}</option>)}
                 </select>
-              </div>
+              </label>
+              <label className="row">
+                <Languages size={17} />
+                {ui('语言')}
+                <select value={language} onChange={e => {
+                  void setLanguage(e.target.value).catch(() => toast(ui('无法保存语言设置。')))
+                }}>
+                  <option value="zh-CN" lang="zh-CN">简体中文</option>
+                  <option value="en" lang="en">English</option>
+                </select>
+              </label>
             </div>
             <div className="setup">
               <label className="inline"><input type="checkbox" checked={!!state.notifications}
-                onChange={e => call('notifications', { enabled: e.target.checked })} />Mac 通知 · 任务完成、失败、待确认或需要授权</label>
+                onChange={e => call('notifications', { enabled: e.target.checked })} />{ui('Mac 通知 · 任务完成、失败、待确认或需要授权')}</label>
             </div>
             <Mobile state={state} call={call} />
             {project && <div className="setup"><h3>{project.name}</h3><ProjectMemory project={project} /></div>}
@@ -2079,8 +2101,8 @@ function App() {
               <h3>GitHub CLI</h3>
               <p>
                 {state.gh
-                  ? '已检测到 gh，请确保已登录。'
-                  : '未检测到 gh。安装并运行 gh auth login 后重启应用即可启用 PR。'}
+                  ? ui('已检测到 gh，请确保已登录。')
+                  : ui('未检测到 gh。安装并运行 gh auth login 后重启应用即可启用 PR。')}
               </p>
             </div>
             </>}
@@ -2089,16 +2111,16 @@ function App() {
       </main>
       {palette && <Palette tasks={visibleTasks} projects={projects} choose={choose} open={open}
         close={() => setPalette(false)} actions={[
-          { name: '新建任务', icon: Plus, detail: '⌘ N', run: () => show(true) },
-          { name: '全部项目看板', icon: Columns3, detail: '跨项目', run: () => selectScope('') },
-          ...(state.projectGroups ?? []).map(g => ({ name: g.name, icon: Folder, detail: '项目组', run: () => selectScope(g.id) })),
-          ...side.map(([id, name, icon]) => ({ name, icon, detail: id === 'sessions' ? '⌘ K' : '导航', run: () => nav(id) })),
-          { name: '通知中心', icon: Bell, detail: unread.length + ' 条未读', run: () => nav('notices') },
-          { name: '用量统计', icon: ChartColumn, detail: '导航', run: () => nav('usage') },
-          { name: '打开项目', icon: FolderPlus, detail: '操作', run: () => void add() },
-          { name: '设置', icon: Settings2, detail: '导航', run: () => { showAgents(false); nav('settings') } },
-          { name: 'Agent 管理', icon: Boxes, detail: '设置', run: () => { showAgents(true); nav('settings') } },
-          { name: '切换外观', icon: Sun, detail: '深色 / 浅色', run: () => mode(theme === 'light' ? 'dark' : 'light') },
+          { name: ui('新建任务'), icon: Plus, detail: '⌘ N', run: () => show(true) },
+          { name: ui('全部项目看板'), icon: Columns3, detail: ui('跨项目'), run: () => selectScope('') },
+          ...(state.projectGroups ?? []).map(g => ({ name: g.name, icon: Folder, detail: ui('项目组'), run: () => selectScope(g.id) })),
+          ...side.map(([id, name, icon]) => ({ name, icon, detail: id === 'sessions' ? '⌘ K' : ui('导航'), run: () => nav(id) })),
+          { name: ui('通知中心'), icon: Bell, detail: unread.length + ui(' 条未读'), run: () => nav('notices') },
+          { name: ui('用量统计'), icon: ChartColumn, detail: ui('导航'), run: () => nav('usage') },
+          { name: ui('打开项目'), icon: FolderPlus, detail: ui('操作'), run: () => void add() },
+          { name: ui('设置'), icon: Settings2, detail: ui('导航'), run: () => { showAgents(false); nav('settings') } },
+          { name: ui('Agent 管理'), icon: Boxes, detail: ui('设置'), run: () => { showAgents(true); nav('settings') } },
+          { name: ui('切换外观'), icon: Sun, detail: themes.map(t => ui(themeLabels[t])).join(' / '), run: cycleTheme },
         ]} />}
       {modal && (
         <NewTask
@@ -2123,4 +2145,6 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+void setLanguage().catch(() => {
+  toast(ui('无法读取语言设置。'))
+}).then(() => createRoot(document.getElementById('root')!).render(<App />))

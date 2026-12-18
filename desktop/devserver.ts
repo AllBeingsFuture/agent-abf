@@ -74,7 +74,7 @@ function terminate(child?: ChildProcess) {
   const pid = child?.pid
   if (!pid) return
   const signal = (sig: NodeJS.Signals) => {
-    try { process.kill(-pid, sig) } catch {}
+    try { process.platform === 'win32' ? child.kill(sig) : process.kill(-pid, sig) } catch {}
   }
   signal('SIGTERM')
   setTimeout(() => signal('SIGKILL'), 600).unref()

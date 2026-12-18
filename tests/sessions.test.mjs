@@ -33,8 +33,13 @@ test('independent chats have distinct folders and safe session management', asyn
   await change('pin')
   assert.equal(b.pinned, true)
   await change('fold')
+  await change('fold')
   assert.equal(b.folded, true)
   assert.equal(b.pinned, false)
+  for (const op of ['send', 'steer', 'resume', 'fresh']) {
+    await assert.rejects(engine.command(op, { id: b.id, text: 'blocked' }, true), /归档/)
+  }
+  assert.equal(b.messages.at(-1).text, 'local result')
   await change('pin')
   assert.equal(b.folded, false)
   assert.equal(b.pinned, true)

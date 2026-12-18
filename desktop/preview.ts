@@ -1,3 +1,4 @@
+import { nativeText } from './nativeLanguage.js'
 import { screen, BaseWindow, WebContentsView, dialog, type BrowserWindow, type Rectangle, type Session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { localAddress, localPage, logLine, pageLabel, validateProfile, viewRect } from './previewPolicy.js'
@@ -77,7 +78,7 @@ class Preview {
   }
   popout(seq: number) {
     const view = this.view
-    if (!view) throw Error('请先打开本地网页。')
+    if (!view) throw Error(nativeText('请先打开本地网页。'))
     if (this.popup) {
       this.popup.close()
       return
@@ -121,7 +122,7 @@ class Preview {
       const url = localPage(e.url)
       if (url && (!this.access || url.origin === this.access.origin)) return
       e.preventDefault()
-      this.error = '已阻止跳转。仅支持本机地址，AI 开启时限于当前来源。'
+      this.error = nativeText('已阻止跳转。仅支持本机地址，AI 开启时限于当前来源。')
     }
     c.on('will-frame-navigate', guard)
     c.on('will-redirect', guard)
@@ -135,13 +136,13 @@ class Preview {
     c.on('did-fail-load', (_, code, desc, url, main) => {
       if (this.view === view && main && code !== -3) {
         this.revoke()
-        this.error = '页面加载失败，请检查地址和开发服务器。' + desc
+        this.error = nativeText('页面加载失败，请检查地址和开发服务器。') + desc
       }
     })
     c.on('render-process-gone', () => {
       if (this.view !== view) return
       this.revoke()
-      this.error = '预览进程已退出，请刷新。'
+      this.error = nativeText('预览进程已退出，请刷新。')
     })
     c.on('console-message', e => {
       if (this.view === view) append(this.console, e.level + ' · ' + e.message)
@@ -152,12 +153,12 @@ class Preview {
     const c = this.contents!
     void c.loadURL(url).catch(e => {
       if (this.contents === c && e.code !== 'ERR_ABORTED' && !this.error)
-        this.error = '打开失败，请检查本机地址和端口。'
+        this.error = nativeText('打开失败，请检查本机地址和端口。')
     })
   }
   history(action: 'back' | 'forward' | 'reload', origin?: string) {
     const c = this.contents
-    if (!c) throw Error('请先打开本地网页。')
+    if (!c) throw Error(nativeText('请先打开本地网页。'))
     if (action === 'reload') {
       this.error = ''
       c.reload()
@@ -165,9 +166,9 @@ class Preview {
     }
     const h = c.navigationHistory
     const offset = action === 'back' ? -1 : 1
-    if (!h.canGoToOffset(offset)) throw Error('没有可访问的历史记录。')
+    if (!h.canGoToOffset(offset)) throw Error(nativeText('没有可访问的历史记录。'))
     const next = localPage(h.getEntryAtIndex(h.getActiveIndex() + offset).url)
-    if (!next || (origin && origin !== next.origin)) throw Error('无法前往其他来源。')
+    if (!next || (origin && origin !== next.origin)) throw Error(nativeText('无法前往其他来源。'))
     if (this.access && this.access.origin !== next.origin) this.revoke()
     h.goToOffset(offset)
   }
@@ -175,9 +176,9 @@ class Preview {
     const c = this.contents
     const url = c?.getURL()
     if (!c || !url || !localPage(url) || c.isLoadingMainFrame() || this.error)
-      throw Error('请先加载本地页面。')
+      throw Error(nativeText('请先加载本地页面。'))
     let image = await c.capturePage()
-    if (c !== this.contents || c.getURL() !== url || image.isEmpty()) throw Error('截图失败，请重试。')
+    if (c !== this.contents || c.getURL() !== url || image.isEmpty()) throw Error(nativeText('截图失败，请重试。'))
     const { width, height } = image.getSize()
     if (forAgent && Math.max(width, height) > 1440)
       image = image.resize(width >= height ? { width: 1440 } : { height: 1440 })
@@ -239,7 +240,7 @@ export class Previews {
   }
   async command(win: BrowserWindow, d: any) {
     const t = this.getTask(d.id)
-    if (!t?.cwd || t.archived) throw Error('当前任务无法预览。')
+    if (!t?.cwd || t.archived) throw Error(nativeText('当前任务无法预览。'))
     const id = t.id
     const p = this.pages.get(id) ?? new Preview(id, win, this.grant)
     this.pages.set(id, p)
@@ -269,7 +270,7 @@ export class Previews {
         const other = this.pages.get(d.other)
         const task = this.getTask(d.other)
         if (!other?.contents || !p.contents || p === other || !task || task.project !== t.project)
-          throw Error('请先打开同一项目的两个任务预览。')
+          throw Error(nativeText('请先打开同一项目的两个任务预览。'))
         const area = screen.getDisplayMatching(win.getBounds()).workArea
         const width = Math.floor(area.width / 2)
         if (!p.popup) p.popout(t.seq)
@@ -294,12 +295,12 @@ export class Previews {
       case 'deleteProfile': {
         const name = validateProfile(d.name)
         const confirm = await dialog.showMessageBox(win, {
-          message: '删除浏览器档案「' + name + '」？', detail: '档案中的登录状态和站点数据会被清除。',
-          buttons: ['取消', '删除'], defaultId: 0, cancelId: 0,
+          message: nativeText('删除浏览器档案「') + name + nativeText('」？'), detail: nativeText('档案中的登录状态和站点数据会被清除。'),
+          buttons: [nativeText('取消'), nativeText('删除')], defaultId: 0, cancelId: 0,
         })
         if (!confirm.response || this.pages.get(id) !== p) break
         if ([...this.pages.values()].some(other => other !== p && other.profile === name && other.contents))
-          throw Error('其他任务正在使用这个档案，请先关闭相关预览。')
+          throw Error(nativeText('其他任务正在使用这个档案，请先关闭相关预览。'))
         for (const other of this.pages.values()) if (other.profile === name) {
           other.reset()
           other.profile = ''
@@ -311,22 +312,22 @@ export class Previews {
         if (d.enabled !== true) { p.revoke(); break }
         const c = p.contents, origin = localPage(c?.getURL() || '')?.origin
         if (!c || !origin || c.isLoadingMainFrame() || p.error || t.role !== 'worker' || t.phase === 'done')
-          throw Error('请在未完成的执行任务中打开本地页面。')
+          throw Error(nativeText('请在未完成的执行任务中打开本地页面。'))
         const confirm = await dialog.showMessageBox(win, {
-          message: '允许 AG-' + t.seq + ' 的执行者操作 ' + origin + '？',
-          detail: '此后从桌面发送的指令可以触发点击、输入、导航和截图。页面内容、截图和诊断信息可能发给模型服务，也可能触及已登录的账号。请仅允许可信页面，可随时关闭。',
-          buttons: ['取消', '允许'], defaultId: 0, cancelId: 0,
+          message: nativeText('允许 AG-') + t.seq + nativeText(' 的执行者操作 ') + origin + nativeText('？'),
+          detail: nativeText('此后从桌面发送的指令可以触发点击、输入、导航和截图。页面内容、截图和诊断信息可能发给模型服务，也可能触及已登录的账号。请仅允许可信页面，可随时关闭。'),
+          buttons: [nativeText('取消'), nativeText('允许')], defaultId: 0, cancelId: 0,
         })
         if (!confirm.response) break
         const current = this.getTask(id)
         if (p.contents !== c || c.isLoadingMainFrame() || p.error || localPage(c.getURL())?.origin !== origin ||
             current?.agent !== t.agent || current.archived || current.phase === 'done' || current.role !== 'worker')
-          throw Error('任务或页面已变化，请重新确认。')
+          throw Error(nativeText('任务或页面已变化，请重新确认。'))
         p.access = { origin, agent: t.agent, token: randomUUID() }
         this.grant(id, p.access.token)
         break
       }
-      default: throw Error('未知预览操作。')
+      default: throw Error(nativeText('未知预览操作。'))
     }
     const peers: PreviewState['peers'] = []
     for (const candidate of this.pages.values()) {

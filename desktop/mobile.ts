@@ -34,7 +34,7 @@ export function closeMobile() {
 }
 
 const find = (engine: Host, id: string) =>
-  engine.state.tasks.find((task) => task.id === id && !task.archived && !task.mobilePending && task.project !== 'sample')
+  engine.state.tasks.find((task) => task.id === id && !task.archived && !task.folded && !task.mobilePending && task.project !== 'sample')
 const canRequest = (engine: Host, task: Task) =>
   !engine.quitting && task.project !== 'chat' && engine.state.projects.some(p => p.id === task.project && !p.removed)
 const maxRequests = 5

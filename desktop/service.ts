@@ -22,7 +22,7 @@ try { lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE') }
 catch { process.exit(73) }
 const path = endpoint(dir)
 const secret = randomBytes(32).toString('hex')
-rmSync(path.socket, { force: true })
+if (process.platform !== 'win32') rmSync(path.socket, { force: true })
 rmSync(path.key, { force: true })
 writeFileSync(path.key, secret, { mode: 0o600, flag: 'wx' })
 let owner: Socket | undefined
@@ -97,7 +97,9 @@ const server = createServer(socket => {
     pollRepositories()
   }, () => socket.destroy())
 })
-server.listen(path.socket, () => chmodSync(path.socket, 0o600))
+server.listen(path.socket, () => {
+  if (process.platform !== 'win32') chmodSync(path.socket, 0o600)
+})
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown)
 
 // An unplanned UI crash has a two-minute reconnect window. Explicit retention

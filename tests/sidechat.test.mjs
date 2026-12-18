@@ -103,6 +103,9 @@ test('rejects untrusted agent, invalid inputs, unadvertised models and archived 
   await assert.rejects(call('send', { text: 'question', patch: true }), /Git/)
   await call('send', { text: 'question', model: 'missing' })
   assert.match((await wait()).error, /不可用/)
+  t.folded = true
+  await assert.rejects(call('send', { text: 'folded' }), /不可用/)
+  t.folded = false
   t.archived = true
   await assert.rejects(call('send', { text: 'archived' }), /不可用/)
 })

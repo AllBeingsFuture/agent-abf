@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Play, Server, Square } from 'lucide-react'
 import type { Task, DevServerState } from '../desktop/shared'
@@ -62,19 +63,19 @@ export function DevServer({ t, url, onOpen, onClose }: {
     <div className="row devServer">
       {state.starting ? <LoaderCircle className="spin" /> : <Server />}
       {active ? <>
-        {state.url ? <button title="打开本任务的开发服务器" onClick={() => onOpen(state.url!)}>
+        {state.url ? <button title={ui('打开本任务的开发服务器')} onClick={() => onOpen(state.url!)}>
           {new URL(state.url).host}
-        </button> : <span>正在启动 {state.script?.command}…</span>}
+        </button> : <span>{ui('正在启动')} {state.script?.command}…</span>}
         <div className="spacer" />
-        <button disabled={busy} onClick={() => run('stop')}><Square />停止服务</button>
+        <button disabled={busy} onClick={() => run('stop')}><Square />{ui('停止服务')}</button>
       </> : <>
-        {state.script && <button disabled={busy} title="自动分配本地端口并打开预览"
-          onClick={() => run('start')}><Play />启动 {state.script.command}</button>}
-        {state.suggestion && <button title="打开本任务终端显示的本地地址"
-          onClick={() => onOpen(state.suggestion!)}>终端 · {new URL(state.suggestion).host}</button>}
+        {state.script && <button disabled={busy} title={ui('自动分配本地端口并打开预览')}
+          onClick={() => run('start')}><Play />{ui('启动')} {state.script.command}</button>}
+        {state.suggestion && <button title={ui('打开本任务终端显示的本地地址')}
+          onClick={() => onOpen(state.suggestion!)}>{ui('终端 ·')} {new URL(state.suggestion).host}</button>}
         {failure && <>
           <span className="serverError" title={failure}>{failure}</span>
-          <button onClick={() => run('stop')}>清除</button>
+          <button onClick={() => run('stop')}>{ui('清除')}</button>
         </>}
       </>}
     </div>

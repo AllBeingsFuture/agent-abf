@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, Eraser, Maximize2, MessageSquarePlus, MoveUpRight, Pencil, Redo2, Undo2, Wand2, X } from 'lucide-react'
@@ -85,7 +86,7 @@ export function ImageEditor({ image, close, save }: {
       record()
       original.current = history.current[0]
     }
-    source.onerror = () => setError('无法读取图片。')
+    source.onerror = () => setError(ui('无法读取图片。'))
     source.src = 'data:image/' + (image.data.startsWith('iVBOR') ? 'png' : 'jpeg') + ';base64,' + image.data
     return () => {
       source.onload = source.onerror = null
@@ -166,7 +167,7 @@ export function ImageEditor({ image, close, save }: {
       removeRegion(ctx, point, tolerance)
       record()
     } else if (tool === '添加评论') {
-      if (!comment.trim()) return setError('请先输入评论，再点击图片放置。')
+      if (!comment.trim()) return setError(ui('请先输入评论，再点击图片放置。'))
       const font = Math.min(frame.height * 0.8, 14 + size * 3)
       ctx.font = '600 ' + font + 'px sans-serif'
       ctx.textBaseline = 'middle'
@@ -187,7 +188,7 @@ export function ImageEditor({ image, close, save }: {
   }
 
   return createPortal(
-    <dialog ref={dialog} className="imageEditor" aria-label="编辑图片" onCancel={close}
+    <dialog ref={dialog} className="imageEditor" aria-label={ui('编辑图片')} onCancel={close}
       onPaste={e => e.stopPropagation()} onDrop={e => e.stopPropagation()}
       onKeyDown={e => {
         e.stopPropagation()
@@ -197,13 +198,13 @@ export function ImageEditor({ image, close, save }: {
         }
       }}>
       <div className="imageBar">
-        <button title="关闭" onClick={close}><X /></button>
-        <strong>编辑图片</strong>
+        <button title={ui('关闭')} onClick={close}><X /></button>
+        <strong>{ui('编辑图片')}</strong>
         {frame && <span>{frame.width} × {frame.height}</span>}
-        <button style={{marginLeft:'auto'}} onClick={() => setZoom(!zoom)}>{zoom ? '适应窗口' : '100%'}</button>
-        <button title="撤销" disabled={index <= 0} onClick={() => restore(index - 1)}><Undo2 /></button>
-        <button title="重做" disabled={!history.current[index + 1]} onClick={() => restore(index + 1)}><Redo2 /></button>
-        <button title="下载 PNG" disabled={!frame} onClick={() => {
+        <button style={{marginLeft:'auto'}} onClick={() => setZoom(!zoom)}>{zoom ? ui('适应窗口') : '100%'}</button>
+        <button title={ui('撤销')} disabled={index <= 0} onClick={() => restore(index - 1)}><Undo2 /></button>
+        <button title={ui('重做')} disabled={!history.current[index + 1]} onClick={() => restore(index + 1)}><Redo2 /></button>
+        <button title={ui('下载 PNG')} disabled={!frame} onClick={() => {
           const link = document.createElement('a')
           link.download = 'edited.png'
           link.href = canvas.current!.toDataURL()
@@ -213,7 +214,7 @@ export function ImageEditor({ image, close, save }: {
           try { if (frame === original.current) close()
             else save(canvas.current!)
           } catch (err) { setError((err as Error).message) }
-        }}>完成</button>
+        }}>{ui('完成')}</button>
       </div>
       <div className="imageStage">
         <canvas ref={canvas} className={zoom ? 'actualSize' : ''} hidden={!frame}
@@ -227,31 +228,31 @@ export function ImageEditor({ image, close, save }: {
       {error && <div role="alert">{error}</div>}
       <div className="imageOptions">
         {tool === '调整大小' && frame ? <>
-          {dimensions.map((value, i) => <label key={i}>{i ? '高' : '宽'}
+          {dimensions.map((value, i) => <label key={i}>{i ? ui('高') : ui('宽')}
             <input type="number" min="1" max="2048" value={value || ''} onChange={e => {
               const n = Math.round(Number(e.target.value))
               const ratio = frame.width / frame.height
               setDimensions(i ? [Math.max(1, Math.round(n * ratio)), n] : [n, Math.max(1, Math.round(n / ratio))])
             }} /></label>)}
-          <button disabled={dimensions.some(n => n < 1 || n > 2048)} onClick={resize}>应用尺寸</button>
-          保持比例 · 最长边 2048 px
+          <button disabled={dimensions.some(n => n < 1 || n > 2048)} onClick={resize}>{ui('应用尺寸')}</button>
+          {ui('保持比例 · 最长边 2048 px')}
         </> : tool === '移除背景' ? <>
-          点击背景移除相连的相似颜色 · 容差
-          <input type="range" aria-label="容差" min="0" max="150" value={tolerance} onChange={e => setTolerance(+e.target.value)} />
+          {ui('点击背景移除相连的相似颜色 · 容差')}
+          <input type="range" aria-label={ui('容差')} min="0" max="150" value={tolerance} onChange={e => setTolerance(+e.target.value)} />
           {tolerance}
         </> : tool === '擦除' ? <>
-          擦除宽度<input type="range" aria-label="擦除宽度" min="1" max="180" value={radius} onChange={e => setRadius(+e.target.value)} />{radius} px
+          {ui('擦除宽度')}<input type="range" aria-label={ui('擦除宽度')} min="1" max="180" value={radius} onChange={e => setRadius(+e.target.value)} />{radius} px
         </> : <>
-          {tool === '添加评论' && <input type="text" placeholder="输入评论后点击图片放置" maxLength={100}
+          {tool === '添加评论' && <input type="text" placeholder={ui('输入评论后点击图片放置')} maxLength={100}
             value={comment} onChange={e => setComment(e.target.value)} />}
-          <input type="color" aria-label="颜色" value={color} onChange={e => setColor(e.target.value)} />
-          <input type="range" aria-label="大小" min="1" max="24" value={size} onChange={e => setSize(+e.target.value)} />
+          <input type="color" aria-label={ui('颜色')} value={color} onChange={e => setColor(e.target.value)} />
+          <input type="range" aria-label={ui('大小')} min="1" max="24" value={size} onChange={e => setSize(+e.target.value)} />
           {(tool === '添加评论' ? 14 + size * 3 : size)} px
         </>}
       </div>
       <div className="imageTools">
         {tools.map(([name, Icon]) => <button key={name} aria-pressed={name === tool}
-          onClick={() => { select(name); setError('') }}><Icon />{name}</button>)}
+          onClick={() => { select(name); setError('') }}><Icon />{ui(name)}</button>)}
       </div>
     </dialog>, document.body)
 }

@@ -1,3 +1,4 @@
+import { ui, locale } from './i18n'
 import { devicePrompt } from './prompts'
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Pause, Play, RefreshCw, Scan, Smartphone } from 'lucide-react'
@@ -17,7 +18,7 @@ export function DevicePreview({ id, onAttach }: {
   const [still, setStill] = useState<{ file: File; src: string }>()
   const alive = useRef(true)
   const device = list?.devices[index]
-  const name = device?.name || '模拟器'
+  const name = device?.name || ui('模拟器')
   useEffect(() => {
     alive.current = true
     const stop = () => { if (document.hidden) setLive(false) }
@@ -55,44 +56,44 @@ export function DevicePreview({ id, onAttach }: {
       const image = await createImageBitmap(still.file)
       if (!alive.current) return image.close()
       mark({ image, width: image.width, height: image.height, page: name })
-    } catch { fail('截图解码失败，请重新截图。') }
+    } catch { fail(ui('截图解码失败，请重新截图。')) }
     finally { setBusy(false) }
   }
-  return <section className="localPreview devicePreview" aria-label="设备预览">
+  return <section className="localPreview devicePreview" aria-label={ui('设备预览')}>
     {shot ? <Markup shot={shot} cancel={() => mark(undefined)} onAnnotate={onAttach} /> : <>
       {!!list?.devices.length && <div className="row previewBar">
-        <select aria-label="本机模拟器" value={index} disabled={busy} onChange={e => {
+        <select aria-label={ui('本机模拟器')} value={index} disabled={busy} onChange={e => {
           choose(Number(e.target.value)); setStill(undefined); fail(''); setLive(false)
         }}>{list.devices.map((x, i) => <option key={x.serial} value={i}>{x.name}</option>)}</select>
-        <button title="重新选择平台" disabled={busy} onClick={() => {
+        <button title={ui('重新选择平台')} disabled={busy} onClick={() => {
           setList(undefined); setStill(undefined); setLive(false); fail('')
         }}><RefreshCw /></button>
-        <button disabled={busy} onClick={capture}><Camera/>截图</button>
+        <button disabled={busy} onClick={capture}><Camera/>{ui('截图')}</button>
         <button disabled={!live && busy} aria-pressed={live} onClick={() => {
           if (!live) void capture()
           setLive(!live)
-        }}>{live ? <><Pause/>暂停</> : <><Play/>连续预览</>}</button>
+        }}>{live ? <><Pause/>{ui('暂停')}</> : <><Play/>{ui('连续预览')}</>}</button>
       </div>}
       {error && <div role="alert">{error}</div>}
       <div className="previewStage deviceStage">
-        {still ? <img src={still.src} alt={name + ' 截图'} /> : <div className="previewEmpty">
+        {still ? <img src={still.src} alt={name + ui(' 截图')} /> : <div className="previewEmpty">
           <Smartphone size={34}/>
-          <strong>{busy ? '正在读取模拟器…' : device ? '已选择 ' + name : list ? '未检测到运行中的模拟器' : '预览移动应用'}</strong>
-          {device ? <span>点击截图或连续预览，手动添加到对话草稿。</span> : <>
-            <span>请先在 Mac 上启动 iOS Simulator 或 Android Emulator。</span>
+          <strong>{busy ? ui('正在读取模拟器…') : device ? ui('已选择 ') + name : list ? ui('未检测到运行中的模拟器') : ui('预览移动应用')}</strong>
+          {device ? <span>{ui('点击截图或连续预览，手动添加到对话草稿。')}</span> : <>
+            <span>{ui('请先在 Mac 上启动 iOS Simulator 或 Android Emulator。')}</span>
             {list?.notes.map(note => <span key={note}>{note}</span>)}
             <div className="row">
-              <button className="secondary" onClick={() => scan('ios')} disabled={busy}>查找 iOS</button>
-              <button className="secondary" onClick={() => scan('android')} disabled={busy}>查找 Android</button>
+              <button className="secondary" onClick={() => scan('ios')} disabled={busy}>{ui('查找 iOS')}</button>
+              <button className="secondary" onClick={() => scan('android')} disabled={busy}>{ui('查找 Android')}</button>
             </div>
           </>}
         </div>}
       </div>
       <div className="row previewTools">
-        <span className="spacer">{live ? '每 2 秒更新，切换标签后停止' : still ? '截图于 ' + new Date(still.file.lastModified).toLocaleTimeString() : '只读取模拟器画面，不连接真机'}</span>
+        <span className="spacer">{live ? ui('每 2 秒更新，切换标签后停止') : still ? ui('截图于 ') + new Date(still.file.lastModified).toLocaleTimeString(locale()) : ui('只读取模拟器画面，不连接真机')}</span>
         {still && !live && <>
-          <button disabled={busy} onClick={annotate}><Scan />框选</button>
-          <button className="secondary" disabled={busy} onClick={() => onAttach(devicePrompt(name), still.file)}>加入草稿</button>
+          <button disabled={busy} onClick={annotate}><Scan />{ui('框选')}</button>
+          <button className="secondary" disabled={busy} onClick={() => onAttach(devicePrompt(name), still.file)}>{ui('加入草稿')}</button>
         </>}
       </div>
     </>}

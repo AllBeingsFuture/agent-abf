@@ -14,6 +14,14 @@ export type HostEvents = { onEvent?: (event: any) => void; onClose?: () => void 
 // sun_path is only 104 bytes on macOS. Use a short, user-private socket
 // directory even for installations with very long Application Support paths.
 export function endpoint(dir: string) {
+  if (process.platform === 'win32') {
+    // Each backend gets a private pipe address derived from its per-launch secret.
+    const key = join(dir, 'host.key')
+    return { folder: dir, key, get socket() {
+      const id = createHash('sha256').update(readFileSync(key)).digest('hex')
+      return '\\\\.\\pipe\\abf-' + id
+    } }
+  }
   const uid = process.getuid!()
   const name = createHash('sha256').update(realpathSync(dir)).digest('hex').slice(0, 24)
   const folder = '/tmp/abf-' + uid + '-' + name
@@ -92,7 +100,11 @@ export async function openHost({ dir, root, kind }: HostSettings, events: HostEv
   const path = endpoint(dir)
   let starting = false, failed = false, retryAfter = 0
   for (let attempt = 0; attempt < 160; attempt++) {
-    const socket = await dial(path.socket)
+    let socket: Socket | undefined
+    try { socket = await dial(path.socket) }
+    catch (err) {
+      if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
     if (socket) {
       let secret: string
       try { secret = readFileSync(path.key, 'utf8') }

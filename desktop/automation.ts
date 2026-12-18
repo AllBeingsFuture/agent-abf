@@ -130,7 +130,7 @@ export class WorkspaceCommands {
     let error = ''
     const kill = () => {
       if (child.pid) {
-        try { process.kill(-child.pid, 'SIGKILL') } catch {}
+        try { process.platform === 'win32' ? child.kill('SIGKILL') : process.kill(-child.pid, 'SIGKILL') } catch {}
       }
     }
     this.stops.set(t.id, kill)

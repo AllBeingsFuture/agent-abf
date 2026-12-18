@@ -36,6 +36,23 @@ test('drafts survive restart, never enter state, preserve images across typing a
   for (const table of ['drafts', 'draft_images']) assert.equal(e.db.prepare('SELECT * FROM ' + table).get(), undefined)
 })
 
+test('sidebar archive blocks new messages and holds queued follow-ups until restore', async ctx => {
+  const { e } = setup(ctx)
+  const t = e.create('chat', 'codex', 'test', 'ask')
+  const command = (op, data) => e.command(op, { id: t.id, ...data }, true)
+  t.phase = 'waiting'
+  await command('send', { text: 'queued' })
+  await command('session', { action: 'fold' })
+  await assert.rejects(command('send', { text: 'blocked' }), /归档/)
+  t.phase = 'review'
+  e.run = async () => {}
+  e.pump()
+  assert.deepEqual(t.followups.map(item => item.text), ['queued'])
+  await command('session', { action: 'restore' })
+  assert.equal(t.followups.length, 0)
+  assert.equal(t.messages.at(-1).text, 'queued')
+})
+
 test('accepted sends clear only their draft version, queue edits preserve attachments and reject stale moves', async ctx => {
   const { e } = setup(ctx)
   const t = e.create('chat', 'codex', 'test', 'ask')

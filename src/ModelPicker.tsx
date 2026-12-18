@@ -1,3 +1,4 @@
+import { ui, uiLabel, locale } from './i18n'
 import { useRef, useState, useLayoutEffect } from 'react'
 import { Check, ChevronRight, Infinity as InfinityIcon, LoaderCircle } from 'lucide-react'
 import type { Task, SessionControl } from '../desktop/shared'
@@ -7,7 +8,13 @@ const levels = new Map([
   ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'],
   ['max', '最大'], ['ultra', '极高'], ['persistent', '持续'], ['off', '关闭'],
 ])
-const levelName = (name: string) => levels.get(name.toLowerCase()) ?? name
+const levelName = (name: string) => {
+  const level = levels.get(name.toLowerCase())
+  if (!level) return name
+  if (locale() === 'en' && level === '高') return 'High'
+  if (locale() === 'en' && level === '关闭') return 'Off'
+  return uiLabel(level)
+}
 
 type Props = {
   task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session' | 'contextUsage'>
@@ -39,7 +46,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
   if (!models.length && !efforts.length) return null
   const model = models.find(m => m.id === task.model)?.name ?? task.model
   const effort = efforts.map(c => levelName(c.options.find(o => o.id === c.value)?.name ?? c.value)).join(' · ')
-  const label = [model, effort].filter(Boolean).join(' · ') || '选择模型'
+  const label = [model, effort].filter(Boolean).join(' · ') || ui('选择模型')
 
   async function setEffort(control: SessionControl, value: string) {
     if (disabled || pending || control.value === value) return
@@ -61,7 +68,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
   const ctx = task.contextUsage
   const usage = ctx && ctx.size > 0 ? Math.min(1, ctx.used / ctx.size) : undefined
   return <>
-    <span className="modelUsage" title={usage == null ? '等待 Agent 上报上下文用量' : '上下文已用 ' + Math.round(usage * 100) + '%'}>
+    <span className="modelUsage" title={usage == null ? ui('等待 Agent 上报上下文用量') : ui('上下文已用 ') + Math.round(usage * 100) + '%'}>
       {pending ? <LoaderCircle size={14} className="modelSpinner" /> :
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" strokeWidth="2.5" aria-hidden="true">
           <circle cx="8" cy="8" r="6" stroke="currentColor" opacity=".3" />
@@ -70,12 +77,12 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
         </svg>}
     </span>
     <button className="modelTrigger" popoverTarget="modelSettings"
-      title={disabled ? '当前任务处理中，结束后可切换' : label}
-      aria-label={'模型设置 · ' + label} disabled={disabled || pending} aria-busy={pending}>
-      <span>{model || (models.length ? '选择模型' : '思考强度')}</span>
+      title={disabled ? ui('当前任务处理中，结束后可切换') : label}
+      aria-label={ui('模型设置 · ') + label} disabled={disabled || pending} aria-busy={pending}>
+      <span>{model || (models.length ? ui('选择模型') : ui('思考强度'))}</span>
       {effort && <small>{effort}</small>}
     </button>
-    <div id="modelSettings" ref={panel} popover="auto" aria-label="模型设置" role="group"
+    <div id="modelSettings" ref={panel} popover="auto" aria-label={ui('模型设置')} role="group"
       onToggle={e => {
         setPreview(undefined)
         if (e.newState !== 'open') return showList(false)
@@ -104,8 +111,8 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
       }}>
       {showModels ? <>
         {list && efforts.length > 0
-          ? <button className="modelBack" onClick={() => showList(false)}>‹ 返回</button>
-          : <strong>{pending && missing ? '正在读取模型设置…' : '模型'}</strong>}
+          ? <button className="modelBack" onClick={() => showList(false)}>{ui('‹ 返回')}</button>
+          : <strong>{pending && missing ? ui('正在读取模型设置…') : ui('模型')}</strong>}
         <div className="modelList">
           {models.map(m => <button key={m.id} aria-pressed={m.id === task.model}
             disabled={disabled || pending} onClick={() => chooseModel(m.id)}>
@@ -116,7 +123,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
       </> : <div className="effortPanel">
         <output>{preview ?? effort}</output>
         {!!models.length && <button className="modelName" disabled={disabled || pending}
-          onClick={() => showList(true)}><span>{model || '选择模型'}</span><ChevronRight size={14} /></button>}
+          onClick={() => showList(true)}><span>{model || ui('选择模型')}</span><ChevronRight size={14} /></button>}
         {efforts.map(c => <EffortDial key={c.key + c.value} control={c} disabled={disabled || pending}
           preview={setPreview} commit={value => void setEffort(c, value)} />)}
       </div>}
@@ -148,9 +155,9 @@ function EffortDial({ control, disabled, preview, commit }: {
     {selected && <div className="effortTrack" data-infinite={!!infinite}>
       <div className="effortFill" style={{width: `calc(${fraction * 100}% + ${12 - fraction * 24}px)`}} />
       <div className="effortDots">{stops.map(o => <i key={o.id} />)}</div>
-      <input aria-label="思考强度" type="range" step={1} min={0} max={stops.length - 1}
+      <input aria-label={ui('思考强度')} type="range" step={1} min={0} max={stops.length - 1}
         value={position} disabled={disabled || (stops.length < 2 && !infinite)}
-        aria-valuetext={infinite ? '持续' : levelName(selected.name)}
+        aria-valuetext={infinite ? ui('持续') : levelName(selected.name)}
         title={selected.description || levelName(selected.name)}
         onPointerDown={e => {
           dragging.current = true
@@ -186,7 +193,7 @@ function EffortDial({ control, disabled, preview, commit }: {
         }}
         onBlur={reset} />
     </div>}
-    {persistent && <button aria-label="持续思考" title="持续思考" className="persistent"
+    {persistent && <button aria-label={ui('持续思考')} title={ui('持续思考')} className="persistent"
       aria-pressed={!!infinite} disabled={disabled}
       onClick={() => commit(infinite && stops.length ? (stops.find(o => o.id === 'medium') ?? stops[0]).id : persistent.id)}>
       <InfinityIcon size={16} strokeWidth={1.7} />

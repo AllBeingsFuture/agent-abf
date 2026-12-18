@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { basename, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import { cliPath, macPath } from './discovery.js'
 export { macPath } from './discovery.js'
 import { Readable, Writable } from 'node:stream'
@@ -94,7 +94,7 @@ export class Link {
       env.ELECTRON_RUN_AS_NODE = '1'
       const file = cliPath(agent.id, env.PATH)
       if (file) {
-        env.PATH = dirname(file) + ':' + env.PATH
+        env.PATH = dirname(file) + delimiter + env.PATH
         env[agent.id === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH'] = file
       }
     }
@@ -103,7 +103,7 @@ export class Link {
       cwd,
       env,
       stdio: 'pipe',
-      detached: true,
+      detached: process.platform !== 'win32', windowsHide: true,
       shell: false,
     })
     this.child.stderr.setEncoding('utf8').on('data', (s) => {
@@ -337,7 +337,8 @@ export class Link {
     if (pid) {
       const kill = (sig: NodeJS.Signals) => {
         try {
-          process.kill(-pid, sig)
+          if (process.platform === 'win32') this.child.kill(sig)
+          else process.kill(-pid, sig)
         } catch {}
       }
       kill('SIGTERM')

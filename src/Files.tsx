@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, File, Folder, FolderOpen, RefreshCw, Save, Search } from 'lucide-react'
 import type { Task } from '../desktop/shared'
@@ -77,12 +78,12 @@ export function Files({ t, action, artifacts, quote }: {
     setLoading(false)
   }
   const rows = listing?.rows.filter(({ path }) => path.toLowerCase().includes(search.toLowerCase()))
-  const title = file || folder || (artifacts ? '工作区产物' : '工作目录')
+  const title = file || folder || (artifacts ? ui('工作区产物') : ui('工作目录'))
   return (
     <div className="workspaceFiles">
       <div className="row fileBar">
         {(folder || file) && (
-          <button title="返回列表" disabled={loading} onClick={() => {
+          <button title={ui('返回列表')} disabled={loading} onClick={() => {
             if (file) {
               setFile('')
               setContent(null)
@@ -92,7 +93,7 @@ export function Files({ t, action, artifacts, quote }: {
         <strong title={title}>{title}</strong>
         <span className="spacer" />
         {file ? <>
-          <button title="在访达中显示" onClick={() => action('revealFile', { path: file })}>
+          <button title={ui('在访达中显示')} onClick={() => action('revealFile', { path: file })}>
             <FolderOpen size={16} />
           </button>
           {artifacts && t.cwd && t.branch && t.project !== 'chat' && !t.archived &&
@@ -104,17 +105,17 @@ export function Files({ t, action, artifacts, quote }: {
             drafts.delete(key)
             if (content?.type === 'text') setDraft(content.text)
             void view(file)
-          }}>放弃修改并重新加载</button>}
+          }}>{ui('放弃修改并重新加载')}</button>}
           {content?.type === 'text' && (
             <button className="primary" disabled={!dirty || loading} onClick={save}>
-              <Save size={14} />保存
+              <Save size={14} />{ui('保存')}
             </button>
           )}
         </> : <>
           <label className="row"><Search size={14} />
-            <input placeholder="筛选文件" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input placeholder={ui('筛选文件')} value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
-          <button title="刷新列表" disabled={loading} onClick={() => setReload(reload + 1)}>
+          <button title={ui('刷新列表')} disabled={loading} onClick={() => setReload(reload + 1)}>
             <RefreshCw size={15} />
           </button>
         </>}
@@ -140,36 +141,36 @@ export function Files({ t, action, artifacts, quote }: {
             }
           }} />
         <div className="row quoteFile">
-          <span className="hint">{dirty ? '未保存 · 退出应用后草稿会丢失 · ⌘S 保存' : 'UTF-8 · ⌘S 保存'}</span>
-          <button className="secondary" disabled={loading} title="将相对路径加入对话草稿"
-            onClick={() => quote(pathMention(file))}>引用路径</button>
+          <span className="hint">{dirty ? ui('未保存 · 退出应用后草稿会丢失 · ⌘S 保存') : ui('UTF-8 · ⌘S 保存')}</span>
+          <button className="secondary" disabled={loading} title={ui('将相对路径加入对话草稿')}
+            onClick={() => quote(pathMention(file))}>{ui('引用路径')}</button>
           <button className="secondary" disabled={loading || tooLong || !excerpt}
-            title={tooLong ? '请选中最多 16000 字符' : '将当前' + (selection ? '选中内容' : '文件全文') + '加入对话草稿'}
+            title={tooLong ? ui('请选中最多 16000 字符') : selection ? ui('将当前选中内容加入对话草稿') : ui('将当前文件全文加入对话草稿')}
             onMouseDown={e => e.preventDefault()} onClick={quoteText}>
-            {tooLong ? '请选择较短片段' : selection ? '引用选区' : '引用全文'}</button>
+            {tooLong ? ui('请选择较短片段') : selection ? ui('引用选区') : ui('引用全文')}</button>
         </div>
       </> : content?.type === 'image' ? (
         <img src={content.src} alt={file} />
       ) : content?.type === 'external' ? (
         <div className="blank">
-          大于 1 MB 或不支持预览的文件，请在访达中查看。
-          <button className="secondary" onClick={() => action('revealFile', { path: file })}>在访达中显示</button>
+          {ui('大于 1 MB 或不支持预览的文件，请在访达中查看。')}
+          <button className="secondary" onClick={() => action('revealFile', { path: file })}>{ui('在访达中显示')}</button>
         </div>
       ) : (
         <div className="scroll">
-          {artifacts && <div className="hint">汇总此工作区的文档、图片、音视频和压缩包，包含已有文件。</div>}
+          {artifacts && <div className="hint">{ui('汇总此工作区的文档、图片、音视频和压缩包，包含已有文件。')}</div>}
           {rows?.map(({ path, folder: isDir }) => (
             <button className="fileRow" key={path} disabled={loading} title={path}
               onClick={() => isDir ? navigate(path) : view(path)}>
               {isDir ? <Folder size={16} /> : <File size={16} />}
               <span>{artifacts ? path : path.split('/').at(-1)}</span>
-              {drafts.has(t.id + '/' + path) && <small>未保存</small>}
+              {drafts.has(t.id + '/' + path) && <small>{ui('未保存')}</small>}
             </button>
           ))}
           {!rows?.length && (
-            <div className="blank">{loading ? '读取中…' : !listing ? '读取失败，请刷新' : '暂无匹配文件'}</div>
+            <div className="blank">{loading ? ui('读取中…') : !listing ? ui('读取失败，请刷新') : ui('暂无匹配文件')}</div>
           )}
-          {(listing?.truncated || !!listing?.skipped) && <div className="hint">仅显示部分结果，已跳过超出上限或无法读取的目录和文件。</div>}
+          {(listing?.truncated || !!listing?.skipped) && <div className="hint">{ui('仅显示部分结果，已跳过超出上限或无法读取的目录和文件。')}</div>}
         </div>
       )}
     </div>

@@ -1,3 +1,4 @@
+import { nativeText } from './nativeLanguage.js'
 import { app, Menu, nativeImage, powerMonitor, powerSaveBlocker, Tray } from 'electron'
 import { TaskAwake } from './awake.js'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
@@ -71,14 +72,22 @@ export class Resident {
     app.quit()
   }
 
+  refreshMenus() {
+    this.configure(!!this.tray)
+  }
+
   private configure(enabled: boolean) {
-    const exit = { label: '暂停任务并退出 abf', click: () => this.fullExit() }
-    if (enabled && !this.tray) {
-      const tray = new Tray(nativeImage.createEmpty())
+    if (process.platform !== 'darwin') {
+      Menu.setApplicationMenu(null)
+      return
+    }
+    const exit = { label: nativeText('暂停任务并退出 abf'), click: () => this.fullExit() }
+    if (enabled) {
+      const tray = this.tray ?? new Tray(nativeImage.createEmpty())
       tray.setTitle('abf')
-      tray.setToolTip('abf · 后台运行中')
+      tray.setToolTip(nativeText('abf · 后台运行中'))
       tray.setContextMenu(Menu.buildFromTemplate([
-        { label: '打开 abf', click: () => { app.show(); this.show() } },
+        { label: nativeText('打开 abf'), click: () => { app.show(); this.show() } },
         { type: 'separator' },
         exit,
       ]))
@@ -93,7 +102,7 @@ export class Resident {
         submenu: [
           { role: 'about' }, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
           { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
-          { label: enabled ? '转入后台' : '保留任务并退出 abf', accelerator: 'Command+Q',
+          { label: enabled ? nativeText('转入后台') : nativeText('保留任务并退出 abf'), accelerator: 'Command+Q',
             click: () => enabled ? app.hide() : app.quit() },
           exit,
         ],
@@ -105,8 +114,8 @@ export class Resident {
 
   command({ action, enabled }: Command = {}) {
     if (action !== undefined) {
-      if (typeof enabled !== 'boolean') throw Error('无效的运行设置。')
-      if (action === 'resident') {
+      if (typeof enabled !== 'boolean') throw Error(nativeText('无效的运行设置。'))
+      if (action === 'resident' && process.platform === 'darwin') {
         if (enabled) writeFileSync(this.file, '', { mode: 0o600 })
         else rmSync(this.file, { force: true })
         this.configure(enabled)
@@ -122,12 +131,12 @@ export class Resident {
         this.power()
       } else if (action === 'login' && this.canLogin) {
         app.setLoginItemSettings({ openAtLogin: enabled })
-      } else throw Error('此运行设置不可用。')
+      } else throw Error(nativeText('此运行设置不可用。'))
     }
     const login = this.login()
     const approval = login?.status === 'requires-approval'
     if (action === 'login' && !approval && login?.openAtLogin !== enabled)
-      throw Error('未能修改登录项，请在 Mac 系统设置中检查。')
+      throw Error(nativeText('未能修改登录项，请在 Mac 系统设置中检查。'))
     return {
       resident: !!this.tray,
       keep: this.keep,

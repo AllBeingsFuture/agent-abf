@@ -35,7 +35,7 @@ import { editSchedule, runSchedule } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { dirname, join, isAbsolute } from 'node:path'
+import { delimiter, dirname, join, isAbsolute } from 'node:path'
 import { mkdirSync, existsSync, accessSync, constants } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
@@ -121,8 +121,8 @@ export class Engine {
           gh: false,
         }
     this.state.gh = macPath()
-      .split(':')
-      .some((p) => existsSync(join(p, 'gh')))
+      .split(delimiter)
+      .some((p) => existsSync(join(p, process.platform === 'win32' ? 'gh.exe' : 'gh')))
     for (const p of this.state.projects) {
       if ('gitlabIntake' in p) delete p.gitlabIntake
       if ('gitlabServer' in p) delete p.gitlabServer
@@ -878,11 +878,11 @@ export class Engine {
     if (this.quitting) return
     for (const t of this.state.tasks) {
       if (t.phase === 'review' && t.role === 'worker' && t.followups?.length &&
-          !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id))
+          !t.archived && !t.folded && !this.jobs.has(t.id) && !this.busy.has(t.id))
         this.prepareFollowup(t, t.followups.shift()!)
     }
     for (const t of this.state.tasks) {
-      if (t.archived || t.role !== 'lead' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
+      if (t.archived || t.folded || t.role !== 'lead' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
       if (((t.phase === 'team' && !t.competition) || t.phase === 'done') && t.followups?.length) {
         t.coordinating = !t.summary
         this.prepareFollowup(t, t.followups.shift()!)
@@ -1065,13 +1065,13 @@ export class Engine {
         this.root,
         'node_modules',
         '@anthropic-ai',
-        'claude-agent-sdk-darwin-arm64',
-        'claude',
+        'claude-agent-sdk-' + process.platform + '-' + process.arch,
+        process.platform === 'win32' ? 'claude.exe' : 'claude',
       )
       const child = spawn(file, ['auth', 'login'], {
         cwd: this.dir,
         stdio: 'ignore',
-        env: { ...process.env, PATH: dirname(file) + ':' + macPath() },
+        env: { ...process.env, PATH: dirname(file) + delimiter + macPath() },
       })
       this.logins.add(child)
       try {
@@ -1181,6 +1181,7 @@ export class Engine {
     const t = this.task(d.id)
     if (this.cleaning.has(t.id)) throw Error('工作区正在清理，请稍后重试。')
     if (op === 'session') {
+      const wasFolded = t.folded
       if (d.action === 'rename') {
         const title = typeof d.title === 'string' ? d.title.trim() : ''
         if (!title || title.length > 100) throw Error('会话名称应为 1 到 100 个字符。')
@@ -1189,8 +1190,8 @@ export class Engine {
         t.pinned = !t.pinned
         if (t.pinned) t.folded = false
       } else if (d.action === 'fold') {
-        t.folded = !t.folded
-        if (t.folded) t.pinned = false
+        t.folded = true
+        t.pinned = false
       } else if (d.action === 'restore') {
         t.archived = false
         t.folded = false
@@ -1218,9 +1219,13 @@ export class Engine {
         closeSidechat(this, t.id, d.action === 'delete')
         this.release(t.id)
       } else throw Error('未知会话操作。')
+      if (wasFolded && !t.folded) this.pump()
       this.save()
       return true
     }
+    // Sidebar archives retain a readable transcript and may still have a running turn.
+    if (t.folded && !['stop', 'rewindHistory', 'path', 'diff'].includes(op))
+      throw Error('请先恢复已归档的会话。')
     if (t.archived && op !== 'path' && op !== 'diff') throw Error('请先恢复已归档的会话。')
     if (desktop && op === 'steer') return this.steer(t, d)
     if (desktop && op === 'rewindHistory') return readRewind(this.db, t.id, d.key, d.offset)

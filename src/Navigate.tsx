@@ -1,3 +1,4 @@
+import { ui, uiLabel } from './i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, ChevronUp, CornerDownLeft, Folder, MessageSquare, Search, X, type LucideIcon } from 'lucide-react'
 import type { Project, Task } from '../desktop/shared'
@@ -22,10 +23,10 @@ export function Palette({ tasks, projects, actions, open, choose, close }: {
   const words = query.trim().toLowerCase().split(/\s+/)
   const entries: Action[] = [
     ...actions,
-    ...projects.map(p => ({ name: p.name, icon: Folder, detail: '项目', keywords: p.path, run: () => choose(p.id) })),
+    ...projects.map(p => ({ name: p.name, icon: Folder, detail: ui('项目'), keywords: p.path, run: () => choose(p.id) })),
     ...[...tasks].sort(recentFirst).map(t => ({
       name: t.title, icon: MessageSquare, run: () => open(t),
-      detail: (names.get(t.project) ?? '独立聊天') + ' · AG-' + t.seq + ' · ' + taskStatus(t).label,
+      detail: (names.get(t.project) ?? ui('独立聊天')) + ' · AG-' + t.seq + ' · ' + uiLabel(taskStatus(t).label),
       keywords: ['AG-' + String(t.seq).padStart(3, '0'), t.branch, t.pr && '#' + t.pr.number].join(' '),
     })),
   ]
@@ -39,11 +40,11 @@ export function Palette({ tasks, projects, actions, open, choose, close }: {
   useLayoutEffect(() => {
     dialog.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
   }, [current, query])
-  return <dialog className="navPalette" ref={dialog} aria-label="命令面板" onClose={close}
+  return <dialog className="navPalette" ref={dialog} aria-label={ui('命令面板')} onClose={close}
     onMouseDown={e => { if (e.target === dialog.current) close() }}>
     <div className="row">
       <Search size={17} />
-      <input autoFocus value={query} placeholder="搜索操作、项目、分支或会话…" aria-label="搜索命令"
+      <input autoFocus value={query} placeholder={ui('搜索操作、项目、分支或会话…')} aria-label={ui('搜索命令')}
         role="combobox" aria-controls="commandResults" aria-expanded="true" autoComplete="off"
         aria-activedescendant={current >= 0 ? 'nav-' + current : undefined}
         onChange={e => { edit(e.target.value); select(0) }} onKeyDown={e => {
@@ -62,7 +63,7 @@ export function Palette({ tasks, projects, actions, open, choose, close }: {
         <item.icon size={16} /><span>{item.name}</span><small>{item.detail}</small>
         {i === current && <CornerDownLeft size={13} />}
       </button>)}
-      {!results.length && <div className="blank">没有匹配的操作或会话</div>}
+      {!results.length && <div className="blank">{ui('没有匹配的操作或会话')}</div>}
     </div>
   </dialog>
 }
@@ -137,7 +138,7 @@ export function FindInChat({ content, pause, close }: {
   const step = (n: number) => matches.length && select((current + n + matches.length) % matches.length)
   return <div className="row chatFind">
     <Search size={14} />
-    <input ref={input} type="text" autoFocus value={query} aria-label="查找对话内容"
+    <input ref={input} type="text" autoFocus value={query} aria-label={ui('查找对话内容')}
       onChange={e => { edit(e.target.value); select(0) }}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing) return
@@ -145,8 +146,8 @@ export function FindInChat({ content, pause, close }: {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() }
       }} />
     <span>{current + 1} / {matches.length}{matches.length === 2000 ? '+' : ''}</span>
-    <button title="上一个结果" onClick={() => step(-1)} disabled={!matches.length}><ChevronUp size={15} /></button>
-    <button title="下一个结果" onClick={() => step(1)} disabled={!matches.length}><ChevronDown size={15} /></button>
-    <button title="关闭查找" onClick={close}><X size={15} /></button>
+    <button title={ui('上一个结果')} onClick={() => step(-1)} disabled={!matches.length}><ChevronUp size={15} /></button>
+    <button title={ui('下一个结果')} onClick={() => step(1)} disabled={!matches.length}><ChevronDown size={15} /></button>
+    <button title={ui('关闭查找')} onClick={close}><X size={15} /></button>
   </div>
 }

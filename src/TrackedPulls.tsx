@@ -1,3 +1,4 @@
+import { ui, uiLabel, locale } from './i18n'
 import { useState } from 'react'
 import { ArrowUpRight, GitPullRequest, Search } from 'lucide-react'
 import type { Project, Task } from '../desktop/shared'
@@ -44,42 +45,42 @@ export function TrackedPulls({ tasks, projects, open }: {
       (b.pr.checkedAt ?? 0) - (a.pr.checkedAt ?? 0))
   return <div className="trackedPulls">
     <div className="row ghBar">
-      <select aria-label="筛选关联 PR" value={filter} onChange={e => select(e.target.value)}>
-        {Object.entries(filters).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      <select aria-label={ui('筛选关联 PR')} value={filter} onChange={e => select(e.target.value)}>
+        {Object.entries(filters).map(([id, label]) => <option key={id} value={id}>{uiLabel(label)}</option>)}
       </select>
-      <label className="search"><Search size={14} /><input type="search" placeholder="项目、仓库、分支或编号"
+      <label className="search"><Search size={14} /><input type="search" placeholder={ui('项目、仓库、分支或编号')}
         value={query} onChange={e => search(e.target.value)} /></label>
-      <span>{rows.length} 条</span>
+      <span>{rows.length} {ui('条')}</span>
     </div>
-    <div className="hint">汇总所有项目的任务已关联的 PR，显示上次同步结果。打开任务可核对最新检查与审查意见。
-      {report.partial && '部分工作区未完成检查。'}</div>
+    <div className="hint">{ui('汇总所有项目的任务已关联的 PR，显示上次同步结果。打开任务可核对最新检查与审查意见。')}
+      {report.partial && ui('部分工作区未完成检查。')}</div>
     {rows.map(({ pr, repo, list, issue, ready }) => {
       const stale = !pr.checkedAt || Date.now() - pr.checkedAt >= 300000
-      const title = pr.state === 'MERGED' ? '已合并' : pr.state === 'CLOSED' ? '已关闭' :
-        issue ? '需要处理' : ready ? '可合并' : pr.isDraft ? '草稿' : '开放中'
+      const title = pr.state === 'MERGED' ? ui('已合并') : pr.state === 'CLOSED' ? ui('已关闭') :
+        issue ? ui('需要处理') : ready ? ui('可合并') : pr.isDraft ? ui('草稿') : ui('开放中')
       return <div className="trackedPull" key={pr.url}>
         <div className="row">
           <GitPullRequest size={15} />
           <strong title={pr.url}>{repo} #{pr.number}</strong>
           <span className={'tag c' + (issue ? 0 : ready || pr.state === 'MERGED' ? 3 : 2)}>{title}</span>
           <div className="spacer" />
-          <small>{stale && '可能过期 · '}{pr.checkedAt ? new Date(pr.checkedAt).toLocaleString('zh-CN') : '尚未同步'}</small>
-          <button title="在 GitHub 打开此 PR" onClick={() => void window.relay.call('pr', { id: list[0].id })}>
+          <small>{stale && ui('可能过期 · ')}{pr.checkedAt ? new Date(pr.checkedAt).toLocaleString(locale()) : ui('尚未同步')}</small>
+          <button title={ui('在 GitHub 打开此 PR')} onClick={() => void window.relay.call('pr', { id: list[0].id })}>
             <ArrowUpRight size={15} />
           </button>
         </div>
         <div className="row hint">
-          <span className={'gh-' + pr.ci}>{checks[pr.ci ?? 'none']}</span>
-          <span>{reviews[pr.review] ?? pr.review}</span>
-          {pr.feedback && <span>有待处理意见</span>}
-          {(pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY') && <span className="gh-failed">合并冲突</span>}
+          <span className={'gh-' + pr.ci}>{uiLabel(checks[pr.ci ?? 'none'])}</span>
+          <span>{uiLabel(reviews[pr.review] ?? pr.review)}</span>
+          {pr.feedback && <span>{ui('有待处理意见')}</span>}
+          {(pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY') && <span className="gh-failed">{ui('合并冲突')}</span>}
         </div>
         {list.map(t => <button key={t.id} title={t.title} className="trackedTask" onClick={() => open(t)}>
           <span>{names.get(t.project)} · AG-{t.seq} · {t.title}</span>
-          <small>{t.prTracking === 'watch' ? '仅跟踪状态' : status(t).label}</small>
+          <small>{t.prTracking === 'watch' ? ui('仅跟踪状态') : uiLabel(status(t).label)}</small>
         </button>)}
       </div>
     })}
-    {!rows.length && <div className="blank">{tracked.length ? '没有符合筛选条件的关联 PR' : '还没有任务关联 PR'}</div>}
+    {!rows.length && <div className="blank">{tracked.length ? ui('没有符合筛选条件的关联 PR') : ui('还没有任务关联 PR')}</div>}
   </div>
 }

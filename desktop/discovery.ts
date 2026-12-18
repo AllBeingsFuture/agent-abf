@@ -2,7 +2,7 @@ import { parse } from 'smol-toml'
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, normalize } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, normalize } from 'node:path'
 import type { LocalCli } from './shared.js'
 
 type Spec = { id: string; name: string; override?: string; args?: string[]; alias?: string; pathOnly?: boolean }
@@ -50,6 +50,10 @@ function versions(root: string, preferred = '') {
 }
 
 export function macPath(home = homedir(), env = process.env) {
+  if (process.platform === 'win32') {
+    const dirs = [...(env.PATH || '').split(delimiter), join(home, '.local', 'bin'), join(home, '.cargo', 'bin')]
+    return [...new Set(dirs.filter(isAbsolute).map(normalize).filter(dir => dir !== process.cwd()))].join(delimiter)
+  }
   const nvm = env.NVM_DIR || join(home, '.nvm')
   let preferred = ''
   try {
@@ -57,7 +61,7 @@ export function macPath(home = homedir(), env = process.env) {
   } catch {}
   const fnm = env.FNM_DIR || join(home, 'Library/Application Support/fnm')
   const dirs = [
-    ...(env.PATH || '').split(':'),
+    ...(env.PATH || '').split(delimiter),
     '/opt/homebrew/bin', '/usr/local/bin',
     ...['.local/bin', '.npm-global/bin', '.npm/bin', '.bun/bin', '.cargo/bin', 'Library/pnpm']
       .map((part) => join(home, part)),
@@ -68,7 +72,7 @@ export function macPath(home = homedir(), env = process.env) {
   ]
   return [...new Set(dirs.filter(isAbsolute).map(normalize).filter((dir) =>
     !dir.includes('/node_modules/.bin') && dir !== process.cwd()
-  ))].join(':')
+  ))].join(delimiter)
 }
 
 function executable(path: string) {
@@ -85,9 +89,12 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   if (!spec) return
   const override = spec.override && env[spec.override]
   if (override && isAbsolute(override)) return executable(override) ? override : undefined
-  const dirs = path.split(':').filter(isAbsolute)
+  const dirs = path.split(delimiter).filter(isAbsolute)
   if (id === 'claude') dirs.push(join(home, '.claude/local'))
   if (id === 'opencode') dirs.push(join(home, '.opencode/bin'))
+  if (process.platform === 'win32')
+    return dirs.map(dir => join(dir, id + '.exe')).find(executable) ??
+      (spec.alias ? dirs.map(dir => join(dir, spec.alias + '.exe')).find(executable) : undefined)
   return dirs.map((dir) => join(dir, id)).find(executable) ??
     (spec.alias ? dirs.map(dir => join(dir, spec.alias!)).find(executable) : undefined)
 }
@@ -98,7 +105,7 @@ function unverified(spec: Spec, file: string) {
 
 function query(file: string, args: string[], path: string, cwd: string) {
   return new Promise<string>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + ':' + path }
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + delimiter + path }
     delete env.NODE_OPTIONS
     execFile(file, args, { cwd, env, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32768 },
       (err, stdout, stderr) => {

@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { drafts } from './prompts'
 import { useState } from 'react'
 import { CircleDot, LoaderCircle } from 'lucide-react'
@@ -32,24 +33,24 @@ export function Issues({ project, onImport, call }: {
 
   return (
     <div className="row">
-      <button type="button" onClick={load} disabled={busy} title="读取最近 30 条未关闭的 Issue">
+      <button type="button" onClick={load} disabled={busy} title={ui('读取最近 30 条未关闭的 Issue')}>
         {busy ? <LoaderCircle className="spin" size={15} /> : <CircleDot size={15} />}
-        {busy ? '读取中…' : items ? '刷新 Issue' : '导入 GitHub Issue'}
+        {busy ? ui('读取中…') : items ? ui('刷新 Issue') : ui('导入 GitHub Issue')}
       </button>
       {items && (items.length ? (
         <select
-          aria-label="选择 GitHub Issue"
+          aria-label={ui('选择 GitHub Issue')}
           value=""
           style={{ flex: 1, minWidth: 0 }}
           disabled={busy}
           onChange={(event) => choose(Number(event.target.value))}
         >
-          <option disabled value="">选择 Issue，添加到草稿</option>
+          <option disabled value="">{ui('选择 Issue，添加到草稿')}</option>
           {items.map(({ number, title }) => (
             <option key={number} value={number}>#{number} {title}</option>
           ))}
         </select>
-      ) : <span className="hint">没有未关闭的 Issue</span>)}
+      ) : <span className="hint">{ui('没有未关闭的 Issue')}</span>)}
     </div>
   )
 }

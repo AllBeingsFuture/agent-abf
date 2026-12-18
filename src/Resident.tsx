@@ -1,3 +1,4 @@
+import { ui, uiLabel } from './i18n'
 import { useEffect, useState } from 'react'
 import type { AwakeState } from '../desktop/awake'
 
@@ -28,7 +29,7 @@ export function Resident() {
       if (action === 'restart') await window.relay.call('restart')
       else setStatus(await window.relay.call<Status>('resident', { action, enabled }))
     } catch (e) {
-      setError(e instanceof Error ? e.message : '无法读取或保存运行设置。')
+      setError(e instanceof Error ? e.message : ui('无法读取或保存运行设置。'))
     } finally {
       setBusy(false)
     }
@@ -45,38 +46,38 @@ export function Resident() {
 
   return (
     <div className="setup">
-      <h3>本地运行</h3>
+      <h3>{ui('本地运行')}</h3>
       <label className="inline">
         <input type="checkbox" checked={!!status?.resident} disabled={busy || !status}
           onChange={e => void update('resident', e.target.checked)} />
-        菜单栏常驻 · 按 ⌘ Q 后继续执行任务
+        {ui('菜单栏常驻 · 按 ⌘ Q 后继续执行任务')}
       </label>
       <p>{status?.resident
-        ? '按 ⌘ Q 隐藏应用。点菜单栏的 abf 可打开窗口，或选择「暂停任务并退出 abf」彻底退出。'
-        : status?.keep ? '关闭窗口后继续运行。按 ⌘ Q 退出后，后台会保留执行中和等待授权的任务。'
-          : '关闭窗口后任务继续执行。按 ⌘ Q 退出时暂停任务，重新打开后可在「待处理」中继续。'}</p>
+        ? ui('按 ⌘ Q 隐藏应用。点菜单栏的 abf 可打开窗口，或选择「暂停任务并退出 abf」彻底退出。')
+        : status?.keep ? ui('关闭窗口后继续运行。按 ⌘ Q 退出后，后台会保留执行中和等待授权的任务。')
+          : ui('关闭窗口后任务继续执行。按 ⌘ Q 退出时暂停任务，重新打开后可在「待处理」中继续。')}</p>
       <label className="inline">
         <input type="checkbox" checked={!!status?.keep} disabled={busy || !status}
           onChange={e => void update('keep', e.target.checked)} />
-        退出应用后继续执行已接收的 ACP 任务
+        {ui('退出应用后继续执行已接收的 ACP 任务')}
       </label>
-      <p>最长保留 24 小时，重新打开可接回同一轮和待授权请求。退出后不启动新日程，手机共享、开发服务器和预览授权会关闭。需要立即停止时，选「暂停任务并退出 abf」。</p>
-      <button className="secondary" disabled={busy || !status} onClick={() => void update('restart')}>保留会话并重启 abf</button>
+      <p>{ui('最长保留 24 小时，重新打开可接回同一轮和待授权请求。退出后不启动新日程，手机共享、开发服务器和预览授权会关闭。需要立即停止时，选「暂停任务并退出 abf」。')}</p>
+      <button className="secondary" disabled={busy || !status} onClick={() => void update('restart')}>{ui('保留会话并重启 abf')}</button>
       <label className="inline">
         <input type="checkbox" checked={!!status?.login} disabled={busy || !status?.loginAvailable}
           onChange={e => void update('login', e.target.checked)} />
-        登录 Mac 时自动启动{status?.resident && '到菜单栏'}
+        {ui('登录 Mac 时自动启动')}{status?.resident && ui('到菜单栏')}
       </label>
-      {status && !status.loginAvailable && <p>自动启动需要使用支持登录项的打包版 abf.app。</p>}
-      {status?.approval && <p>请到「系统设置 → 通用 → 登录项与扩展」允许 abf 启动。</p>}
+      {status && !status.loginAvailable && <p>{ui('自动启动需要使用支持登录项的打包版 abf.app。')}</p>}
+      {status?.approval && <p>{ui('请到「系统设置 → 通用 → 登录项与扩展」允许 abf 启动。')}</p>}
       <label className="inline">
         <input type="checkbox" checked={!!status?.awake} disabled={busy || !status}
           onChange={e => void update('awake', e.target.checked)} />
-        接电运行任务时防止 Mac 自动休眠
+        {ui('接电运行任务时防止 Mac 自动休眠')}
       </label>
-      <p>{status && awakeLabels[status.awakeStatus]}。屏幕仍可关闭，等待授权或全部任务停止时恢复系统设置。合盖或手动休眠仍会中断任务。</p>
+      <p>{status && uiLabel(awakeLabels[status.awakeStatus])}{ui('。屏幕仍可关闭，等待授权或全部任务停止时恢复系统设置。合盖或手动休眠仍会中断任务。')}</p>
       {error && <p role="alert" className="error">{error}</p>}
-      <p>聊天、任务与 Git 工作区保存在本机。模型服务会收到任务内容及执行所需的上下文。</p>
+      <p>{ui('聊天、任务与 Git 工作区保存在本机。模型服务会收到任务内容及执行所需的上下文。')}</p>
     </div>
   )
 }

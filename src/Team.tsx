@@ -1,3 +1,4 @@
+import { ui, uiLabel, locale } from './i18n'
 import { useState } from 'react'
 import { ChevronRight, Plus } from 'lucide-react'
 import { phases, type State, type Task } from '../desktop/shared'
@@ -16,7 +17,7 @@ export function Team({ t, state, open, call }: {
   const lead = t.parent ? state.tasks.find(c => c.id === t.parent) : t
   if (!lead || lead.role !== 'lead') return null
   if (t.parent) return <button className="teamBack" onClick={() => open(lead)}>
-    返回主对话 · {lead.title}<ChevronRight size={14}/></button>
+    {ui('返回主对话 ·')} {lead.title}<ChevronRight size={14}/></button>
   const group = state.tasks.filter(c => c.parent === lead.id && !c.archived).reverse()
   if (!group.length) return null
   const log = lead.teamLog || []
@@ -32,30 +33,30 @@ export function Team({ t, state, open, call }: {
     save(false)
   }
   return <details className="teamPanel" open>
-    <summary>协作团队 · {finished}/{group.length} 已返回　{log.length} 条消息</summary>
+    <summary>{ui('协作团队 ·')} {finished}/{group.length} {ui('已返回')}　{log.length} {ui('条消息')}</summary>
     {group.map(c => <div className="teamMember" key={c.id}>
       <button onClick={() => open(c)} title={c.title}>
         <small>AG-{c.seq}</small><strong>{c.title}</strong>
         <span>{state.agents.find(a => a.id === c.agent)?.name}</span>
-        <span>{phases[c.phase]}{c.followups?.length ? ' · +' + c.followups.length : ''}</span>
+        <span>{uiLabel(phases[c.phase])}{c.followups?.length ? ' · +' + c.followups.length : ''}</span>
       </button>
       {['queued','running','waiting'].includes(c.phase) &&
-        <button onClick={() => call('stop',{id:c.id})}>暂停</button>}
+        <button onClick={() => call('stop',{id:c.id})}>{ui('暂停')}</button>}
       {['paused','failed'].includes(c.phase) &&
-        <button onClick={() => call('resume',{id:c.id})}>继续</button>}
+        <button onClick={() => call('resume',{id:c.id})}>{ui('继续')}</button>}
     </div>)}
     {canAdd && <button className="teamAdd" onClick={() => setAdding(!adding)}>
-      <Plus size={14}/>{adding ? '取消添加' : '添加成员'}</button>}
+      <Plus size={14}/>{adding ? ui('取消添加') : ui('添加成员')}</button>}
     {canAdd && adding && <div className="teamForm">
-      <select aria-label="新成员" value={agent} onChange={e => choose(e.target.value)}>
+      <select aria-label={ui('新成员')} value={agent} onChange={e => choose(e.target.value)}>
         {state.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>
-      <input autoFocus placeholder="分配一个新任务…" maxLength={24000} value={brief} onChange={e=>setBrief(e.target.value)}/>
-      <button disabled={!brief.trim() || saving} onClick={add}>分派</button>
+      <input autoFocus placeholder={ui('分配一个新任务…')} maxLength={24000} value={brief} onChange={e=>setBrief(e.target.value)}/>
+      <button disabled={!brief.trim() || saving} onClick={add}>{ui('分派')}</button>
     </div>}
-    {!!log.length && <details><summary>协作消息 · {log.length}/24</summary>
+    {!!log.length && <details><summary>{ui('协作消息 ·')} {log.length}/24</summary>
       {log.map(m => <div className="teamEntry" key={m.key}>
-        <small>AG-{m.from} → AG-{m.to}　{new Date(m.time).toLocaleTimeString()}　{({queued:'排队中',sent:'已转交',cancelled:'已取消'})[m.status]}</small>
+        <small>AG-{m.from} → AG-{m.to}　{new Date(m.time).toLocaleTimeString(locale())}　{({queued:ui('排队中'),sent:ui('已转交'),cancelled:ui('已取消')})[m.status]}</small>
         <div>{m.text}</div>
       </div>)}
     </details>}

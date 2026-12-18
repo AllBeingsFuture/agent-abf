@@ -1,3 +1,4 @@
+import { ui } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { Play, Square, SquareTerminal } from 'lucide-react'
 import type { Task } from '../desktop/shared'
@@ -65,7 +66,7 @@ export function Terminal({ t, action }: {
         if (disposed || round !== generation) return
         if (cmd === 'stop' && result) {
           term.reset()
-          term.writeln('终端已关闭。')
+          term.writeln(ui('终端已关闭。'))
         }
         const nextKey = result?.key || ''
         const fresh = key !== nextKey && !!nextKey
@@ -83,7 +84,7 @@ export function Terminal({ t, action }: {
         }
         if (!live) {
           if (cmd === 'read' && !key)
-            term.writeln('按「启动」在当前任务目录打开本地 zsh。')
+            term.writeln(ui('按「启动」在当前任务目录打开本地 zsh。'))
           return
         }
         if (fresh) {
@@ -113,7 +114,7 @@ export function Terminal({ t, action }: {
         <SquareTerminal size={16} />
         <span title={t.cwd}>{t.cwd}</span>
         <button className="secondary" disabled={busy} onClick={() => toggle.current()}>
-          {running ? <><Square size={14} />关闭终端</> : <><Play size={14} />启动</>}
+          {running ? <><Square size={14} />{ui('关闭终端')}</> : <><Play size={14} />{ui('启动')}</>}
         </button>
       </div>
       <div className="terminalSurface" ref={host} />
