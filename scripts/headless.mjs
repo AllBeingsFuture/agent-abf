@@ -33,7 +33,7 @@ try {
 const output = data => console.log(JSON.stringify(data))
 const engine = new Engine(dir, resolve(import.meta.dirname, '..'), process.execPath, () => {})
 const actions = new Set([
-  'add', 'workflow', 'create', 'schedule', 'resume', 'send', 'launch', 'permission', 'stop', 'done',
+  'add', 'workflow', 'create', 'schedule', 'resume', 'send', 'launch', 'permission', 'answer', 'stop', 'done',
 ])
 async function command({ op, ...data }) {
   if (op === 'list') {

@@ -1,0 +1,23 @@
+.trackedPulls { min-height: 0; flex: 1; overflow: auto; }
+.trackedPull {
+  background: var(--white);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.trackedPull small { color: var(--grey); font-size: 11px; }
+.trackedPull strong, .trackedTask span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trackedTask {
+  justify-content: space-between;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--thin);
+  font-size: 12px;
+  color: var(--blue);
+}
+.trackedPulls .blank { margin-top: 14px; }
+.ghTop .trackedButton { font-size: 12px; gap: 6px; }
+.ghTop .trackedButton[aria-pressed=true] { background: var(--note); color: var(--blue); }

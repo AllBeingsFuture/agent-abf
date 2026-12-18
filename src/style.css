@@ -88,7 +88,6 @@ button,
 header,
 .context,
 .heading,
-.demo,
 .cardtop,
 .cardbottom,
 .aselect,
@@ -265,11 +264,6 @@ em {
   padding: 0;
   gap: 5px;
 }
-.project .mini {
-  margin-right: 5px;
-  background: var(--white);
-  white-space: nowrap;
-}
 .projectToggle, .projectMore {
   flex: none;
   padding: 0;
@@ -277,10 +271,12 @@ em {
   justify-content: center;
 }
 .projectToggle svg:last-child,
-.projectToggle:hover svg:first-child {
+.project:hover .projectToggle svg:first-child,
+.projectToggle:focus-visible svg:first-child {
   display: none;
 }
-.projectToggle:hover svg:last-child {
+.project:hover .projectToggle svg:last-child,
+.projectToggle:focus-visible svg:last-child {
   display: block;
 }
 .projectMore {
@@ -388,6 +384,13 @@ em {
   border-top: 1px solid var(--line);
   margin-top: 16px;
 }
+@media (max-height: 800px) {
+  .brand { margin-bottom: 12px; }
+  .sidebar > nav:first-of-type { gap: 2px; }
+  .sidebar > nav:first-of-type > button { height: 30px; }
+  .sidebar .sidetitle { margin-top: 15px; }
+  .sidebar .foot { margin-top: 8px; padding: 8px 0; }
+}
 .small .sidebar {
   display: none;
 }
@@ -413,9 +416,6 @@ header {
 header strong {
   color: var(--text);
   font-size: 13px;
-}
-header .mini {
-  margin-left: -4px;
 }
 .collapse,
 .theme {
@@ -486,26 +486,6 @@ kbd {
 .primary kbd {
   color: #fff;
   margin-left: 4px;
-}
-.demo {
-  padding: 9px 14px;
-  margin: 23px 28px 0;
-  border-radius: 10px;
-  background: var(--note);
-  border: 1px solid color-mix(in srgb, var(--blue) 13%, transparent);
-  color: var(--blue);
-  font-size: 12px;
-  gap: 10px;
-}
-.demoicon {
-  display: grid;
-  place-items: center;
-  height: 24px;
-  width: 24px;
-}
-.demo button {
-  font-weight: 590;
-  gap: 5px;
 }
 .heading {
   padding: 25px 28px 24px;
@@ -1021,6 +1001,15 @@ h3 {
 .transcript {
   display: flow-root;
 }
+.loadHistory {
+  margin: 2px auto 18px;
+  padding: 5px 12px;
+  color: var(--blue);
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow-anchor: none;
+}
 .jumpLatest {
   position: absolute;
   bottom: 10px;
@@ -1049,10 +1038,10 @@ h3 {
 .toolGroup summary {
   cursor: pointer;
 }
-.toolGroup summary span {
+.toolError {
   color: var(--red);
 }
-.toolGroup[open] summary svg:last-child {
+.toolGroup[open] > summary svg:last-child, .tool[open] > summary svg:last-child {
   transform: rotate(90deg);
 }
 .thinking i,
@@ -1102,20 +1091,59 @@ h3 {
   padding: 10px 16px;
   border-radius: 15px 15px 4px 15px;
 }
-.system,
-.tool {
+.system {
   margin: 10px 0;
   font-size: 12px;
   color: var(--grey);
   white-space: pre-wrap;
 }
-.tool {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+.toolGroup summary {
+  font-size: 13px;
+  user-select: none;
+}
+.toolGroup summary:hover { color: var(--text); }
+.toolGroup summary svg { flex: none; }
+.toolList {
+  border-left: 1px solid var(--line);
+  margin: 0 0 15px 7px;
+  padding-left: 15px;
+}
+.tool > summary {
+  width: 100%;
+  margin: 0;
+  height: 32px;
+  white-space: nowrap;
+}
+.toolTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool > summary svg:last-child { opacity: 0; }
+.tool:is([open], :hover, :focus-within) > summary svg:last-child { opacity: 1; }
+.toolPanel {
+  margin: 5px 0 10px;
   background: var(--bg);
-  padding: 7px 11px;
-  border-radius: 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 10px;
+  color: var(--grey);
+  font-size: 12px;
+}
+.messages .toolPanel pre {
+  margin: 7px 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  max-height: min(32vh, 280px);
+  overflow: auto;
+  color: var(--text);
+}
+.toolPanel pre span { color: var(--grey); }
+.toolPanel div:last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
 }
 .messages article {
   margin: 0 0 18px;
@@ -1197,22 +1225,6 @@ pre,
   height: 31px;
   border-radius: 50%;
 }
-.patch {
-  font:
-    12px/1.55 ui-monospace,
-    Menlo,
-    monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.patch div {
-  padding: 0 14px;
-}
-.patch .file {
-  background: var(--code);
-  padding: 10px 14px;
-  font-weight: 600;
-}
 .added {
   background: var(--plus);
 }
@@ -1288,9 +1300,6 @@ pre,
   }
   .heading {
     padding: 20px 18px;
-  }
-  .demo {
-    margin: 18px 18px 0;
   }
   .card {
     padding: 13px 12px 0;
@@ -1416,7 +1425,22 @@ pre,
 }
 .taskForm { gap: 13px; width: 570px; }
 .taskForm > * { flex-shrink: 0; }
-.taskForm textarea.prompt { height: 96px; }
+.taskForm textarea.prompt { height: 96px; min-height: 96px; }
+.taskForm { scroll-padding-bottom: 88px; }
+.taskForm .taskFooter {
+  position: sticky;
+  bottom: -24px;
+  padding: 12px 0 16px;
+  background: var(--white);
+  margin-bottom: -24px;
+  border-top: 1px solid var(--thin);
+}
+.taskForm .taskFooter .hint { margin-top: 0; }
+.messages article > .agent { display: flex; min-height: 24px; }
+.composer .steer { font-size: 12px; color: var(--blue); }
+.messages .steered { display: block; font-size: 11px; color: var(--blue); margin-bottom: 5px; }
+.messages .rewindButton { display: block; margin: 4px 0 0 auto; font-size: 11px; color: var(--grey); }
+.messages .rewindButton:hover { color: var(--blue); }
 .taskTools { font-size: 12px; color: var(--grey); gap: 18px; }
 .roleGrid { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 12px; }
 .roleGrid label, .roleGrid select, .roleGrid .aselect { min-width: 0; width: 100%; }
@@ -1453,4 +1477,26 @@ pre,
   gap: 8px;
   font-size: 13px;
   height: 32px;
+}
+.inspector > .inspectorTabs {
+  margin: -16px 0 12px;
+  padding: 0;
+  border-color: var(--line);
+}
+.inspector:has(.sideChat) > .inspectorTabs { margin: 0; }
+.previewAccess {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--blue);
+  background: var(--note);
+}
+.previewAccess span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.agentCapabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 12px;
 }

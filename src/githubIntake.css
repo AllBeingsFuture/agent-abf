@@ -1,0 +1,18 @@
+.githubIntake {
+  padding: 10px 14px;
+  color: var(--grey);
+  font-size: 12px;
+  line-height: 1.65;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+.githubIntake summary { color: var(--text); cursor: pointer; font-weight: 550; }
+.githubIntake summary span { margin-left: 10px; color: var(--grey); font-weight: 400; }
+.githubIntake .enabled { color: var(--green); }
+.githubIntake .problem { color: var(--red); }
+.githubIntake .intakeFields { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 10px; }
+.githubIntake .intakeFields label { display: grid; gap: 4px; }
+.githubIntake .intakeFields input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); }
+.githubIntake .intakeFields input:focus { border-color: var(--blue); }

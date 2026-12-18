@@ -1,0 +1,225 @@
+.githubDetail {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  color: var(--text);
+  background: var(--white);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ghDetailHeader {
+  padding: 14px 18px 12px;
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ghDetailHeader h3 {
+  font-size: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  user-select: text;
+}
+.ghDetailHeader .row,
+.ghDetailHeader button,
+.ghDetailActions > button:not(.secondary, .primary),
+.ghDetailTabs,
+.ghByline,
+.ghOutcome,
+.ghDetailScroll button,
+.ghDetailLoading {
+  font-size: 12px;
+  color: var(--grey);
+}
+.ghDetailHeader button,
+.ghOutcome {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.ghOutcome {
+  white-space: nowrap;
+}
+.ghByline,
+.ghMerge > div,
+.ghFile,
+.ghLabels,
+.ghDetailActions,
+.ghDetailTabs,
+.ghDetailLoading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ghByline,
+.ghMerge > div,
+.ghLabels {
+  flex-wrap: wrap;
+  user-select: text;
+}
+.ghByline code,
+.ghFile code {
+  font: 12px/1.6 ui-monospace, Menlo, monospace;
+}
+.ghByline code,
+.ghLabels span {
+  background: var(--bg);
+  padding: 0 6px;
+  border-radius: 4px;
+}
+.ghDetailHeader button:hover,
+.ghDetailScroll button:hover,
+.ghDetailActions > button:not(.secondary, .primary):hover {
+  color: var(--blue);
+}
+.ghDetailTabs {
+  padding: 0 18px;
+  gap: 22px;
+}
+.ghDetailTabs button {
+  height: 32px;
+  border-bottom: 2px solid transparent;
+}
+.ghDetailTabs button[aria-pressed=true] {
+  color: var(--blue);
+  border-color: currentColor;
+}
+.ghDetailScroll {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--thin);
+  overflow: auto;
+  padding: 12px 18px;
+  line-height: 1.6;
+  user-select: text;
+  overscroll-behavior: contain;
+}
+.ghDetailLoading {
+  flex: 1;
+  justify-content: center;
+}
+.ghDetailActions {
+  padding: 10px 16px;
+  border-top: 1px solid var(--thin);
+  flex-wrap: wrap;
+}
+.ghDetailActions > button.primary,
+.ghDetailActions > button.secondary {
+  height: 30px;
+  padding-inline: 10px;
+}
+.githubDetail .positive { color: var(--green); }
+.githubDetail .negative { color: var(--red); }
+.ghMerge,
+.ghRunInfo,
+.ghAssignees,
+.ghLabels,
+.ghJobLog label {
+  color: var(--grey);
+  font-size: 12px;
+}
+.ghMerge,
+.ghRunInfo,
+.ghAssignees,
+.ghLabels {
+  margin-bottom: 10px;
+}
+.ghMerge,
+.ghRunInfo {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--thin);
+}
+.ghMerge > div:first-child,
+.ghRunInfo strong {
+  color: var(--text);
+}
+.ghLabels {
+  gap: 5px;
+}
+.ghLabels span {
+  background: var(--note);
+  color: var(--blue);
+}
+.ghBody {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  margin-block: 5px;
+}
+.ghComments {
+  margin-top: 16px;
+}
+.ghComments > div {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--thin);
+}
+.ghComments > div strong {
+  font-size: 12px;
+  color: var(--grey);
+}
+.ghFile,
+.ghCheck {
+  padding-block: 9px;
+}
+.ghFile + .ghFile,
+.ghCheck + .ghCheck {
+  border-top: 1px solid var(--thin);
+}
+.ghFile svg {
+  color: var(--sub);
+}
+.ghFile span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ghCheck strong {
+  font-weight: 510;
+}
+.ghFailedSteps {
+  color: var(--red);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.ghJobLog {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.ghJobLog pre {
+  margin: 0 0 5px;
+  padding: 9px;
+  max-height: 210px;
+  overflow: auto;
+}
+.ghJobLog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.ghJobLog input {
+  margin: 0;
+  accent-color: var(--primary);
+}
+.githubDetail > [role=alert],
+.ghJobLog > [role=alert] {
+  display: flex;
+  gap: 8px;
+  color: var(--red);
+  background: var(--minus);
+  font-size: 12px;
+  padding: 8px 12px;
+  max-height: 78px;
+  overflow: auto;
+  user-select: text;
+}
+.githubDetail > [role=alert] button,
+.ghJobLog > [role=alert] button {
+  margin-left: auto;
+  color: var(--text);
+}

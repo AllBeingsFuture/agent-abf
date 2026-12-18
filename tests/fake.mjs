@@ -1,14 +1,21 @@
 // Local ACP protocol fixture. Runs offline in a disposable repository.
 import { createInterface } from 'node:readline'
-import { writeFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 const send = (p) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...p }) + '\n')
 const result = (id, result) => send({ id, result })
-let waiting, loaded
+const history = process.argv.includes('--history')
+const resumeOnly = process.argv.includes('resume-only')
+let waiting, loaded, previewStep, forms, question
+let cursorClient, previousMessage, turn = 0, rewindMode
+const cursorMessages = new Map()
+let steered
 const settings = { model: '6.3 Astra', effort: 'medium' }
+if (process.argv.includes('--modes')) settings.mode = 'write'
 function configOptions() {
   return Object.entries(settings).map(([id, currentValue]) => ({
-    id, name: id, type: 'select', currentValue, category: id === 'model' ? 'model' : 'thought_level',
-    options: (id === 'model' ? ['6.3 Astra', 'Fast'] : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']).map(value => ({ value, name: value })),
+    id, name: id, type: 'select', currentValue, category: id === 'effort' ? 'thought_level' : id,
+    options: (id === 'mode' ? ['plan', 'write'] : id === 'model' ? ['6.3 Astra', 'Fast'] :
+      ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']).map(value => ({ value, name: value })),
   }))
 }
 function finish(id, text, usage) {
@@ -24,28 +31,162 @@ function finish(id, text, usage) {
 }
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params, result: r } = JSON.parse(line)
+  if (process.argv[2] === '--record' && method?.startsWith('session/'))
+    appendFileSync(process.argv[3], JSON.stringify({ method, params }) + '\n')
+  if (method === 'initialize') forms = params.clientCapabilities?.elicitation?.form
+  if (method === 'initialize') cursorClient = params.clientCapabilities?.session?.rewind
   if (method === 'initialize')
     result(id, {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+      agentCapabilities: { loadSession: !resumeOnly, sessionCapabilities: resumeOnly ? { resume: {} } : history ? { list: {}, systemPrompt: {} } :
+        process.argv[4] === 'modern' ? { systemPrompt: {} } : {}, promptCapabilities: { image: true } },
+      _meta: history ? { sessionRead: { supported: true }, steering: { supported: true } } : {},
       agentInfo: { name: 'Local fixture', version: '1' },
     })
-  else if (method === 'session/new' || method === 'session/load') {
-    loaded = method === 'session/load' && params.sessionId === 'test'
+  else if (history && method === 'session/list') {
+    result(id, params.cursor ? { sessions: [
+      { cwd: params.cwd, title: '接口改版', sessionId: 'earlier', updatedAt: '2026-12-15T07:10:00Z' },
+    ] } : { sessions: [
+      { cwd: '/not-this-project', title: 'other', sessionId: 'other' },
+      { cwd: params.cwd, title: 'hidden', sessionId: 'archived', archived: true },
+    ], nextCursor: 'page-two' })
+  } else if (history && method === '_session/read') {
+    const chunk = (sessionId, sessionUpdate, text) => send({ method: 'session/update', params: { sessionId, update: {
+      sessionUpdate, content: { type: 'text', text },
+    } } })
+    chunk('other', 'user_message_chunk', 'outside')
+    chunk('earlier', 'user_message_chunk', '检查接口')
+    chunk('earlier', 'agent_thought_chunk', 'private')
+    chunk('earlier', 'agent_message_chunk', '已完成')
+    chunk('earlier', 'agent_message_chunk', '检查。')
+    result(id, {})
+  } else if (method === 'session/new' || method === 'session/load' || method === 'session/resume') {
+    if (method === 'session/load' && resumeOnly) throw Error('agent only supports resume')
+    loaded = method !== 'session/new' && params.sessionId === 'test'
+    send({ method: 'session/update', params: { sessionId: 'test', update: {
+      sessionUpdate: 'available_commands_update', availableCommands: [
+        { name: 'tests', description: '列出测试', input: { hint: '文件' } },
+        { name: 'test-plan', description: '生成测试计划' },
+        { name: 'bad\nname', description: 'invalid' },
+      ],
+    } } })
     result(id, { sessionId: 'test', configOptions: configOptions() })
   }
   else if (method === 'session/set_config_option') {
     settings[params.configId] = params.value
     result(id, { configOptions: configOptions() })
   }
+  else if (history && method === '_session/steering') {
+    if (params._meta?.steering?.idleBehavior !== 'promptRequired') throw Error('missing idle guard')
+    if (!steered || params.prompt[0].text === 'late') result(id, { outcome: 'promptRequired' })
+    else {
+      finish(steered, 'supplement received')
+      steered = undefined
+      await new Promise(resolve => setTimeout(resolve, 80))
+      result(id, { outcome: 'injected' })
+    }
+  }
+  else if (method === 'session/rewind') {
+    if (rewindMode === 'refuse') {
+      send({ id, error: { code: -32602, message: 'Cursor expired' } })
+      continue
+    }
+    previousMessage = cursorMessages.get(params.cursorId)
+    if (rewindMode !== 'silent') send({ method: 'session/update', params: { sessionId: 'test', update: {
+      sessionUpdate: 'session_rewound', cursorId: rewindMode === 'mismatch' ? 'cut-2' : params.cursorId,
+    } } })
+    result(id, {})
+  }
   else if (method === 'session/prompt') {
     const p = params.prompt[0].text
+    if (p.includes('rewind-test')) {
+      if (!cursorClient) throw Error('rewind capability missing')
+      const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      turn++
+      rewindMode = ['silent', 'refuse', 'mismatch'].find(mode => p.includes(mode))
+      if (previousMessage && !p.includes('no-cursor')) {
+        const cursorId = 'cut-' + turn
+        cursorMessages.set(cursorId, previousMessage)
+        emit({ sessionUpdate: 'cursor_update', cursorId, capabilities: { rewind: {} },
+          anchor: { type: 'agent_message', messageId: previousMessage, position: 'after' } })
+        if (p.includes('withdrawn')) emit({ sessionUpdate: 'cursor_update', cursorId, capabilities: null })
+      }
+      previousMessage = 'reply-' + turn
+      emit({ sessionUpdate: 'agent_message_chunk', messageId: previousMessage, content: { type: 'text', text: 'answered-' + turn } })
+      if (p.includes('early-cursor')) {
+        const cursorId = 'early-' + turn
+        cursorMessages.set(cursorId, previousMessage)
+        emit({ sessionUpdate: 'cursor_update', cursorId, capabilities: { rewind: {} },
+          anchor: { type: 'agent_message', messageId: previousMessage, position: 'after' } })
+      }
+      result(id, { stopReason: 'end_turn' })
+      continue
+    }
+    if (p.includes('activity-test')) {
+      const update = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      update({ sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'p', content: '先检查样式，然后跑测试。' } })
+      update({ sessionUpdate: 'compaction_summary_chunk', compactionId: 'c', content: { type: 'text', text: '已检查' } })
+      update({ sessionUpdate: 'compaction_summary_chunk', compactionId: 'c', content: { type: 'text', text: '样式。' } })
+      update({ sessionUpdate: 'compaction_update', compactionId: 'c', status: 'completed' })
+      update({ sessionUpdate: 'notice', title: '本轮已使用缓存', severity: 'info' })
+      update({ sessionUpdate: 'prompt_suggestions_update', suggestions: [
+        { prompt: [{ type: 'text', text: '查看本轮测试报告' }] },
+      ] })
+      finish(id, 'activity recorded')
+      continue
+    }
+    if (p.includes('question-test')) {
+      if (!forms) throw Error('Form capability not advertised')
+      question = id
+      send({ method: 'elicitation/create', id: 901, params: {
+        sessionId: p.includes('wrong-session') ? 'other' : 'test', mode: 'form', message: '请确认实现方式',
+        requestedSchema: { type: 'object', properties: {
+          approach: { type: 'string', title: '布局', oneOf: [
+            { const: 'grid', title: '网格', description: '适合图片展示' }, { const: 'list', title: '列表' },
+          ] },
+          platforms: { type: 'array', title: '平台', items: { type: 'string', enum: ['iOS', 'Android'] }, minItems: 1 },
+          count: { type: 'integer', title: '每页条数', minimum: 1, maximum: 100 },
+          enabled: { type: 'boolean', title: '启用动画' },
+          note: { type: 'string', title: '备注', maxLength: 80, _meta: { codex: { isSecret: p.includes('secret-field') } } },
+        }, required: ['approach', 'platforms', 'count', 'enabled'] },
+      } })
+      continue
+    }
+    if (history && p.includes('steer-test')) {
+      steered = id
+      continue
+    }
+    if (history && p.includes('paging-test')) {
+      const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      for (let n = 0; n < 105; n++) {
+        emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'history-record-' + n + '.' } })
+        emit({ sessionUpdate: 'tool_call', toolCallId: 'page-' + n, kind: 'read', title: 'File ' + n, status: 'completed' })
+      }
+      finish(id, 'paging completed')
+      continue
+    }
+    const marker = p.match(/ABF_BROWSER_[a-f0-9-]+/)?.[0]
+    if (p.includes('exercise preview bridge') && marker) previewStep = 0
+    if (marker && previewStep !== undefined) {
+      const actions = [
+        { action: 'snapshot' }, { action: 'type', selector: '#query', text: 'worked' },
+        { action: 'click', selector: '#submit' }, { action: 'screenshot' },
+      ]
+      if (previewStep === 1 && !p.includes('#submit')) throw Error('Missing snapshot')
+      if (previewStep === 3 && !p.includes('received worked')) throw Error('Interaction failed')
+      if (previewStep === 4) {
+        if (!params.prompt[1]?.data.startsWith('iVBOR')) throw Error('Missing PNG')
+        previewStep = undefined
+        finish(id, 'preview interaction completed')
+      } else finish(id, marker + ' ' + JSON.stringify(actions[previewStep++]))
+      continue
+    }
     if (params.prompt[1]?.type === 'image') {
       finish(id, 'received ' + params.prompt[1].mimeType + ' ' + params.prompt[1].data)
       continue
     }
     if (p.includes('verify-load') && !loaded) process.exit(2)
-    if (p.includes('项目协调者'))
+    if (p.includes('read-only project coordinator'))
       finish(
         id,
         JSON.stringify({
@@ -55,12 +196,20 @@ for await (const line of createInterface({ input: process.stdin })) {
           ],
         }),
       )
-    else if (p.includes('向用户汇总以下执行结果')) finish(id, '合计 2 项')
+    else if (p.includes('Summarize the results, unresolved issues')) finish(id, '合计 2 项')
     else if (p.includes('stream-ui-test')) {
       const update = (update) => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      update({ sessionUpdate: 'plan', entries: [
+        { content: '查看项目', status: 'completed', priority: 'high' },
+        { content: '运行检查', status: 'in_progress', priority: 'medium' },
+      ] })
       await new Promise(resolve => setTimeout(resolve, 350))
-      for (const key of ['a', 'b'])
-        update({ sessionUpdate: 'tool_call', toolCallId: key, title: key, status: 'completed' })
+      update({ sessionUpdate: 'tool_call', toolCallId: 'a', kind: 'execute', title: 'git status --short', status: 'completed' })
+      update({ sessionUpdate: 'tool_call', toolCallId: 'b', kind: 'execute',
+        title: 'rg -n "toolGroup" src/main.tsx src/style.css scripts/smoke.mjs tests/fake.mjs desktop/engine.ts', status: 'in_progress' })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'b',
+        content: [{ type: 'content', content: { type: 'text', text: 'src/style.css:1039:.toolGroup summary' } }] })
       for (let i = 0; i < 12; i++) {
         update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '长回复测试 🌈\n\n'.repeat(6) } })
         await new Promise(resolve => setTimeout(resolve, 120))
@@ -86,6 +235,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (p.includes('code-')) writeFileSync('result.txt', p.slice(-6))
       setTimeout(() => finish(id, 'local result'), 80)
     }
-  } else if (id === 900) finish(waiting, r.outcome.optionId || 'cancelled')
+  } else if (id === 901) finish(question, 'form-response ' + JSON.stringify(r))
+  else if (id === 900) finish(waiting, r.outcome.optionId || 'cancelled')
   else if (id != null) result(id, {})
 }

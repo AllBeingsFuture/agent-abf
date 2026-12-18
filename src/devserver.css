@@ -1,0 +1,20 @@
+.localPreview .devServer {
+  flex: none;
+  min-width: 0;
+  padding: 3px 14px;
+  gap: 4px;
+  border-bottom: 1px solid var(--thin);
+}
+.devServer svg {
+  width: 14px;
+  height: 14px;
+}
+.devServer button:first-of-type {
+  color: var(--blue);
+}
+.devServer .serverError {
+  color: var(--red);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

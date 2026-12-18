@@ -1,0 +1,26 @@
+.replyTurn { position: relative; }
+.replyActions {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  right: 0;
+  top: 0;
+  background: var(--white);
+  border-radius: 6px;
+  user-select: none;
+}
+.replyActions button {
+  gap: 4px;
+  font-size: 11px;
+  color: var(--grey);
+  padding: 5px;
+  border-radius: 5px;
+}
+.replyActions button:hover { color: var(--blue); background: var(--note); }
+.forkDialog summary { cursor: pointer; font-size: 12px; color: var(--blue); }
+.forkDialog label { min-width: 0; }
+.forkDialog .form label select { max-width: 100%; min-width: 0; }
+.forkDialog .dirty { color: var(--amber); }
+.forkDialog pre { max-height: 140px; overflow: auto; margin-top: 10px; }
+.forkDialog { max-height: 90vh; }
+.replyTurn:has(.replyActions) article > .agent { max-width: calc(100% - 150px); overflow: hidden; }

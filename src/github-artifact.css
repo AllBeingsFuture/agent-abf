@@ -1,0 +1,46 @@
+.githubArtifact {
+  width: min(660px, 90vw);
+  max-height: 92vh;
+  padding: 20px;
+  background: var(--white);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 20px 70px #0002;
+  font-size: 13px;
+}
+.githubArtifact[open] { display: flex; flex-direction: column; gap: 10px; }
+.githubArtifact::backdrop { background: #13172955; }
+.githubArtifact h2 { margin: 0; font-size: 16px; }
+.githubArtifact .artifactPath,
+.githubArtifact .row strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.githubArtifact .artifactPath,
+.githubArtifact .row span { color: var(--grey); font-size: 12px; }
+.githubArtifact input[type='search'] { flex: 1; }
+.githubArtifact input[type='search'],
+.githubArtifact select,
+.githubArtifact textarea {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 6px 10px;
+}
+.githubArtifact textarea {
+  min-height: 90px;
+  height: min(30vh, 320px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.55 ui-monospace, Menlo, monospace;
+}
+.githubArtifact input:focus,
+.githubArtifact textarea:focus { border-color: var(--blue); }
+.githubArtifact label { cursor: pointer; }
+.githubArtifact input[type='checkbox'] { accent-color: var(--primary); margin: 0; }
+.githubArtifact .artifactWarning { line-height: 1.5; font-size: 12px; color: var(--amber); }
+.githubArtifact [role='alert'] { color: var(--red); overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+.githubArtifact [role='status'] { color: var(--green); overflow-wrap: anywhere; user-select: text; }

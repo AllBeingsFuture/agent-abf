@@ -1,0 +1,6 @@
+.rewindRecord { margin: 12px 0; }
+.rewindPage { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.rewindPage section { padding: 10px 0; border-block-start: 1px solid var(--line); color: var(--text); white-space: pre-wrap; }
+.rewindPage img { height: 68px; max-width: 100%; }
+.rewindRecord p, .rewindRecord .row { margin-top: 6px; line-height: 1.5; }
+.rewindRecord button { color: var(--blue); }

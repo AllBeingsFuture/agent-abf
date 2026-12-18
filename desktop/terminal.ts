@@ -45,6 +45,11 @@ type Session = {
 }
 const sessions = new Map<string, Session>()
 
+export function activeTerminal(id: string) {
+  const session = sessions.get(id)
+  return session?.running ? session.key : undefined
+}
+
 export function closeTerminal(id: string) {
   const session = sessions.get(id)
   sessions.delete(id)

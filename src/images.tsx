@@ -39,8 +39,8 @@ async function prepare(file: File): Promise<DraftImage> {
   }
 }
 
-export function useImages(toast: (s: string) => void) {
-  const [images, update] = useState<DraftImage[]>([])
+export function useImages(toast: (s: string) => void, initial: DraftImage[] = []) {
+  const [images, update] = useState<DraftImage[]>(initial)
   const [editing, edit] = useState<DraftImage>()
   const [loading, setLoading] = useState(false)
   const pending = useRef(false)

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Project, Task, Pull } from './shared.js'
 import { macPath } from './acp.js'
+import { actionJob } from './githubTypes.js'
 
 const exec = promisify(execFile)
 export async function cmd(cwd: string, file: string, ...args: string[]) {
@@ -45,6 +46,34 @@ export async function project(path: string): Promise<Project> {
   }
   return { id: crypto.randomUUID(), name: basename(root), path: root, base }
 }
+export async function localBranches(p: Project) {
+  if (!p.base || p.removed) throw Error('请选择本地 Git 项目。')
+  const rows = await git(p.path, 'for-each-ref', '--sort=refname', '--format=%(refname:strip=2)%00%(objectname)%00%(HEAD)', 'refs/heads/')
+  return rows.split('\n').filter(Boolean).map(row => {
+    const [name, head, current] = row.split('\0')
+    return { name, head, current: current === '*' }
+  })
+}
+
+// A branch is a literal local ref, never a revision expression supplied by the UI.
+export async function localHead(p: Project, branch: string) {
+  if (!p.base || typeof branch !== 'string' || !branch || branch.includes('\0'))
+    throw Error('请选择本地分支。')
+  const head = await git(p.path, 'show-ref', '--verify', '--hash', 'refs/heads/' + branch).catch(() => '')
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head))
+    throw Error('本地分支不存在，请刷新后重新选择起点。')
+  return head
+}
+// Concurrent worktree additions can observe another checkout's half-written
+// .git/worktrees/*/commondir. Serialize only registration within this repo.
+const registering = new Map<string, Promise<string>>()
+async function addTree(path: string, ...args: string[]) {
+  const previous = registering.get(path)
+  const current = Promise.resolve(previous).catch(() => {}).then(() => git(path, 'worktree', 'add', ...args))
+  registering.set(path, current)
+  try { await current }
+  finally { if (registering.get(path) === current) registering.delete(path) }
+}
 export async function workspace(t: Task, p: Project, dir: string, previous?: Task) {
   if (t.cwd) {
     if (!existsSync(t.cwd)) throw Error('工作目录不存在，请恢复目录后重试。')
@@ -61,17 +90,18 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   if (t.branch) {
     // Manual cleanup retains the local branch. Never create another branch on resume.
     await git(p.path, 'rev-parse', '--verify', 'refs/heads/' + t.branch)
-    await git(p.path, 'worktree', 'add', '--', target, t.branch)
+    await addTree(p.path, '--', target, t.branch)
     t.cwd = target
     return
   }
   if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
     throw Error('前置任务仍有未提交改动。提交后请重试。')
-  t.base = previous?.branch || p.base
-  t.start = await git(p.path, 'rev-parse', '--verify', 'refs/heads/' + t.base)
+  t.base = previous?.branch || t.workflow?.baseBranch || p.base
+  t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.proposalBase || t.competition?.base || t.batch?.head ||
+    await localHead(p, t.base)
   const branch = 'relay/' + t.seq + '-' + t.id.slice(0, 6)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })
-  await git(p.path, 'worktree', 'add', '-b', branch, target, t.start)
+  await addTree(p.path, '-b', branch, target, t.start)
   t.cwd = target
   t.branch = branch
 }
@@ -122,6 +152,9 @@ export async function diffSnapshot(t: Task, purpose: 'preview' | 'review') {
 }
 export async function deliver(t: Task, p: Project, op: string) {
   if (!t.branch || t.role !== 'worker') throw Error('仅工作分支支持交付。')
+  if (op === 'publish' && t.prTracking === 'watch') throw Error('此 PR 仅跟踪状态，请先取消关联。')
+  if ((t.github?.sha || t.legacyImport?.sha) && op !== 'commit') throw Error('导入的提交快照只允许本地提交，无法直接交付到原分支。')
+  if (t.legacyImport && op === 'publish') throw Error('此来源已停用，不能推送。')
   await workspace(t, p, '')
   if (op === 'commit') {
     await git(t.cwd, 'add', '-A', '--', '.')
@@ -151,6 +184,10 @@ export async function deliver(t: Task, p: Project, op: string) {
     return git(p.path, 'merge', '--no-edit', '--', tip)
   }
   if (op === 'publish') {
+    const urls = await git(t.cwd, 'remote', 'get-url', '--push', '--all', 'origin')
+    const origin = await git(t.cwd, 'remote', 'get-url', 'origin')
+    if (urls !== origin || !/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)[\w-]+\/[\w.-]+\/?$/i.test(origin))
+      throw Error('仅支持推送到与 origin 一致的 GitHub 仓库。')
     await git(t.cwd, 'push', '--set-upstream', 'origin', t.branch)
     if (!t.pr) {
       const existing = await cmd(
@@ -188,28 +225,71 @@ export async function deliver(t: Task, p: Project, op: string) {
   return pull(t)
 }
 export async function pull(t: Task): Promise<Pull> {
+  // An imported PR lives on a detached copy of its head, with an unrelated local branch name.
+  const linked = t.pr && /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(t.pr.url)
+  if (t.pr && !linked) throw Error('不支持的 PR 地址')
   const data = JSON.parse(
     await cmd(
       t.cwd,
       'gh',
       'pr',
       'view',
-      t.branch,
+      ...(linked ? [linked[2], '--repo', 'github.com/' + linked[1]] : [t.branch]),
       '--json',
-      'url,number,state,statusCheckRollup,reviewDecision',
+      'url,number,state,statusCheckRollup,reviewDecision,latestReviews,mergeable,mergeStateStatus,isDraft,headRefOid',
     ),
   )
-  if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(data.url))
+  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(data.url)
+  if (!match || (t.pr && t.pr.url !== data.url))
     throw Error('不支持的 PR 地址')
-  const checks = data.statusCheckRollup || []
+  let threads = []
+  if (data.state === 'OPEN' && t.workflow?.autoFeedback) {
+    const query = `query ($owner:String!, $repo:String!, $number:Int!) {
+      repository(owner:$owner, name:$repo) { pullRequest(number:$number) {
+        headRefOid reviewThreads(last:50) { nodes {
+          isResolved isOutdated path line comments(first:1) { nodes { body } }
+        } }
+      } }
+    }`
+    const result = await cmd(t.cwd, 'gh', 'api', 'graphql', '--hostname', 'github.com', '-f', 'query=' + query,
+      '-f', 'owner=' + match[1], '-f', 'repo=' + match[2], '-F', 'number=' + match[3])
+      .then(raw => JSON.parse(raw)?.data?.repository?.pullRequest).catch(() => null)
+    if (result?.headRefOid === data.headRefOid) threads = result?.reviewThreads?.nodes || []
+  }
+  return pullStatus(data, threads)
+}
+
+export function pullStatus(data: any, threads: any[] = []): Pull {
+  const repo = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/\d+$/.exec(data.url)?.[1]
+  const checks = (data.statusCheckRollup || []).map((c: any) => {
+    const state = c.conclusion || c.state || c.status
+    return { state, text: (c.name || c.context) + ' · ' + state, job: repo && actionJob(repo, c.detailsUrl) }
+  })
+  const failed = checks.filter((c: any) =>
+    ['ERROR', 'FAILURE', 'FAILED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(c.state))
+  const passed = checks.every((c: any) => ['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(c.state))
+  const feedback = (data.latestReviews || [])
+    .filter((r: any) => r.state === 'CHANGES_REQUESTED' && r.body?.trim())
+    .map((r: any) => r.body.trim().slice(0, 1600))
+  for (const thread of threads) {
+    const body = thread?.comments?.nodes?.[0]?.body?.trim()
+    if (body && thread.isResolved === false && thread.isOutdated === false)
+      feedback.push(thread.path + (thread.line ? ':' + thread.line : '') + ' · ' + body.slice(0, 1000))
+  }
   return {
     url: data.url,
     number: data.number,
     state: data.state,
     review: data.reviewDecision || '暂无审查',
-    checks:
-      checks
-        .map((c: any) => (c.name || c.context) + ' · ' + (c.conclusion || c.state || c.status))
-        .join('\n') || '暂无检查',
+    checks: checks.map((c: any) => c.text).join('\n').slice(0, 12000) || '暂无检查',
+    ci: !checks.length ? 'none' : failed.length ? 'failed' : passed ? 'passed' : 'pending',
+    failures: failed.map((c: any) => c.text).join('\n').slice(0, 2000),
+    failedJob: failed.find((c: any) => c.job)?.job,
+    feedback: feedback.join('\n').slice(0, 5000),
+    mergeable: data.mergeable,
+    mergeStateStatus: data.mergeStateStatus,
+    isDraft: data.isDraft,
+    headRefOid: data.headRefOid,
+    checkedAt: Date.now(),
   }
 }

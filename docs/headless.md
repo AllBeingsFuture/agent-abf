@@ -1,6 +1,8 @@
 # 在常开主机上运行 abf
 
-这是一套可选的独立工作进程。请在你控制的常开主机上准备 Node.js 24、Git、可信项目副本和所选 Agent 的本机登录状态。在 abf 源码目录执行以下命令。
+独立后台通过标准输入输出接收和返回 JSON 消息。
+
+请在你控制的常开主机上准备 Node.js 24、Git、可信项目副本和所选 Agent 的本机登录状态。在 abf 源码目录执行以下命令。
 
 ```sh
 npm ci
@@ -38,6 +40,12 @@ node scripts/headless.mjs
 {"op":"permission","id":"TASK","key":"REQUEST","choice":"OPTION"}
 ```
 
+当 `approvals` 中的请求带有 `fields` 时，使用 `answer` 回答结构化问题。将字段名和取值替换为该请求声明的内容。只发送一次，响应不明确时先重新读取任务。拒绝或取消时将 `action` 设为 `decline` 或 `cancel`，并省略 `content`。回答不会授予工具权限，请勿填写密钥。
+
+```json
+{"op":"answer","id":"TASK","key":"REQUEST","action":"accept","content":{"target":"ios","includeTests":true}}
+```
+
 ## 定时执行
 
 下例在主机当地时间每个工作日 09:00 运行。day 值 -1 表示每天，-2 表示工作日，0 到 6 依次为周日到周六。用返回的 ID 替换 SCHEDULE，第二行可暂停或恢复。
@@ -51,7 +59,7 @@ node scripts/headless.mjs
 
 ## 可选的手机连接
 
-仅在交互式终端中为单个会话启动，默认只读。可按需显式增加 `"reply":true` 或 `"approve":true`。第二条指令关闭连接。
+仅在交互式终端中为单个会话启动，默认只读。按需添加 `"reply":true` 允许追加指令、`"approve":true` 允许工具审批或 `"answer":true` 允许回答 Agent 提问。每项权限独立。第二条指令关闭连接。
 
 ```json
 {"op":"mobile","action":"start","id":"TASK"}

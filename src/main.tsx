@@ -1,33 +1,57 @@
+import { drafts } from './prompts'
+import { Competition, Contestants, TeamTemplates } from './Competition'
+import type { Contender } from '../desktop/shared'
+import { Trophy } from 'lucide-react'
+import { ProjectMemory } from './ProjectMemory'
+import { GroupDialog } from './ProjectGroups'
+import { SideChat } from './SideChat'
+import { Resident } from './Resident'
+import { AutomationSettings, AutomationStatus } from './Automation'
+import { BranchPicker, RoleDefaults, ReviewPanel, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
 import { codexModes, defaultTaskMode, type CodexMode } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
-import { PanelRight } from 'lucide-react'
+import { Archive, FolderMinus, PanelRight } from 'lucide-react'
 import { useImages } from './images'
+import { DraftGate, Queue, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Extensions } from './Extensions'
 import { Issues } from './Issues'
+import type { GitHubDraft } from '../desktop/githubTypes'
 import { Mobile } from './Mobile'
 import { Files } from './Files'
 import { Terminal } from './Terminal'
 import { Preview } from './Preview'
 import { AgentControls } from './AgentControls'
+import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
+import { useReferenceMenu } from './References'
+import { PullTracking } from './PullTracking'
 import { Sessions, recentFirst } from './Sessions'
+import { Changes } from './Changes'
+import { Fork } from './Fork'
+import { Usage } from './Usage'
+import { Palette, FindInChat } from './Navigate'
+import { InboxPage } from './Inbox'
 import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { create } from 'zustand'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import {
   Activity,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  Bell,
+  ChartColumn,
+  Command,
   Bot,
   Boxes,
   Check,
+  Copy,
+  Quote,
+  GitFork,
   ChevronDown,
   ChevronRight,
   CircleCheck,
@@ -45,10 +69,10 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  Github,
   GitMerge,
   GitPullRequest,
   Inbox,
-  Layers3,
   List,
   LoaderCircle,
   MessageSquare,
@@ -77,7 +101,6 @@ import {
 } from 'lucide-react'
 import {
   phases,
-  lane,
   type Agent,
   type State,
   type Task,
@@ -86,8 +109,9 @@ import {
   type LocalCli,
   type PlanStep,
 } from '../desktop/shared'
-import { demos, sample } from './demo'
 import './style.css'
+import { taskStatus } from '../desktop/taskStatus'
+import { BoardOverview, CardInsights, useBoardInsights } from './Insights'
 declare global {
   interface Window {
     relay: Bridge
@@ -162,7 +186,8 @@ function AgentName({ id }: { id: string }) {
   )
 }
 function Tag({ t }: { t: Task }) {
-  return <span className={'tag c' + lane(t.phase)}>{phases[t.phase]}</span>
+  const status = taskStatus(t)
+  return <span className={'tag c' + status.lane}>{status.label}</span>
 }
 function AgentSelect({ value, set }: { value: string; set: (id: string) => void }) {
   const agents = store((s) => s.state.agents)
@@ -182,6 +207,7 @@ function AgentSelect({ value, set }: { value: string; set: (id: string) => void 
 const lanes = ['需要你处理', '执行中', '待审查', '已完成']
 const laneIcons = [CircleDot, Activity, GitPullRequest, CircleCheck]
 function Board({
+  projects, scope, setScope,
   tasks,
   open,
   create,
@@ -190,6 +216,9 @@ function Board({
   query,
   setQuery,
 }: {
+  projects: State['projects']
+  scope?: string
+  setScope: (id: string) => void
   tasks: Task[]
   open: (t: Task) => void
   create: () => void
@@ -198,12 +227,26 @@ function Board({
   query: string
   setQuery: (s: string) => void
 }) {
-  const [list, setList] = useState(false)
+  const [list, setList] = useState(localStorage.boardView === 'list')
+  const [groupAction, manage] = useState<'new' | 'edit' | 'dispatch'>()
+  const names = new Map(projects.map(p => [p.id, p.name]))
   const agents = store((s) => s.state.agents)
+  const groups = store(s => s.state.projectGroups)
+  const group = groups?.find(g => g.id === scope)
+  const single = !!scope && !group
+  const repositories = projects.filter(p => p.base)
+  const members = repositories.filter(p => group?.projects.includes(p.id))
+  const { status, report } = useBoardInsights(tasks, scope)
+  function cardTitle(t: Task) {
+    const name = names.get(t.project)
+    const prefix = name + ' · '
+    return !single && name && t.batch && t.title.startsWith(prefix) ? t.title.slice(prefix.length) : t.title
+  }
   const shown = tasks.filter(
     (t) =>
       (!filter || t.agent === filter) &&
-      [t.title, t.branch, 'AG-' + t.seq, phases[t.phase]]
+      [t.title, names.get(t.project), t.branch, 'AG-' + t.seq, 'AG-' + String(t.seq).padStart(3, '0'),
+        t.pr && '#' + t.pr.number, phases[t.phase], status(t).label]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -214,6 +257,19 @@ function Board({
         <h1>任务看板</h1>
         <span className="total">{shown.length}</span>
         <div className="spacer" />
+        {repositories.length >= 2 && <button className="newGroup" title="新建项目组" onClick={() => manage('new')}>
+          <FolderPlus size={15}/>项目组
+        </button>}
+        {(!!projects.length || !!groups?.length) && <label className="filter boardScope">
+          <Folder size={14} /><span>{group?.name ?? (scope ? names.get(scope) : '全部项目')}</span><ChevronDown size={13} />
+          <select aria-label="看板范围" value={scope ?? ''} onChange={e => setScope(e.target.value)}>
+            <option value="">全部项目</option>
+            {!!groups?.length && <optgroup label="项目组">
+              {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </optgroup>}
+            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>}
         <div className="search">
           <Search size={15} />
           <input
@@ -244,14 +300,24 @@ function Board({
           </select>
         </div>
         <div className="views">
-          <button title="看板" className={!list ? 'on' : ''} onClick={() => setList(false)}>
+          <button title="看板" className={!list ? 'on' : ''} onClick={() => { setList(false); localStorage.boardView = 'cards' }}>
             <Columns3 size={16} />
           </button>
-          <button title="列表" className={list ? 'on' : ''} onClick={() => setList(true)}>
+          <button title="列表" className={list ? 'on' : ''} onClick={() => { setList(true); localStorage.boardView = 'list' }}>
             <List size={17} />
           </button>
         </div>
       </div>
+      {groupAction && <GroupDialog group={groupAction === 'new' ? undefined : group} action={groupAction}
+        projects={projects} scope={scope} agents={agents} select={setScope} close={() => manage(undefined)}/>}
+      {group && <div className="row groupStrip">
+        <span className="spacer">{members.map(p => p.name).join(' · ')}
+          {members.length < group.projects.length && ' · 部分仓库不可用'}</span>
+        <button onClick={() => manage('edit')}>编辑项目组</button>
+        <button disabled={members.length < 2} onClick={() => manage('dispatch')}>跨仓库分派</button>
+      </div>}
+      {!!shown.length && <BoardOverview key={scope ?? 'all'} names={single ? undefined : names}
+        {...{ shown, tasks, status, report, open }} />}
       {!tasks.length ? (
         <div className="empty">
           <Workflow size={36} />
@@ -279,7 +345,7 @@ function Board({
       ) : (
         <div className={list ? 'board aslist' : 'board'}>
           {lanes.map((label, i) => {
-            const ts = shown.filter((t) => lane(t.phase) === i)
+            const ts = shown.filter((t) => status(t).lane === i)
             const Icon = laneIcons[i]
             return (
               <section className={'lane l' + i} key={i}>
@@ -300,8 +366,8 @@ function Board({
                       <span className="spacer" />
                       <span className="age">{ago(t.updated)}</span>
                     </div>
-                    <h3>{t.title}</h3>
-                    <div className={'context ' + (i === 0 ? 'warn' : '')}>
+                    <h3>{!single && <span className="cardProject">{names.get(t.project)}</span>}{cardTitle(t)}</h3>
+                    <div className={'context ' + (status(t).issue ? 'issue' : status(t).ready ? 'ready' : i === 0 ? 'warn' : '')}>
                       {i === 0 ? (
                         t.phase === 'paused' ? (
                           <CirclePause />
@@ -322,17 +388,13 @@ function Board({
                       ) : (
                         <GitMerge />
                       )}
-                      <span>
-                        {t.extra ||
-                          t.error ||
-                          t.approvals[0]?.title ||
-                          (t.phase === 'queued' && t.after
-                            ? '等待前置任务'
-                            : t.pr
-                              ? 'PR #' + t.pr.number + ' · ' + t.pr.state
-                              : phases[t.phase])}
+                      <span title={t.error || t.approvals[0]?.title || t.extra || status(t).label}>
+                        {status(t).label}
+                        {t.pr && ' · PR #' + t.pr.number}
+                        {(t.error || t.approvals[0]?.title || t.extra) && ' · ' + (t.error || t.approvals[0]?.title || t.extra)}
                       </span>
                     </div>
+                    <CardInsights t={t} stats={report.stats[t.id]} />
                     <div className="cardbottom">
                       <AgentName id={t.agent} />
                       <span className="spacer" />
@@ -440,6 +502,11 @@ function Setup({ a, cli }: { a: Agent; cli?: LocalCli }) {
             <span className="spacer" />
             {a.exe && <button title="删除 Agent" onClick={() => call('remove', { id: a.id })}><Trash2 size={16} /></button>}
           </div>
+          {info && <div className="agentCapabilities" aria-label="ACP 能力">
+            {Object.entries({ 图片输入: info.images, 即时补充: info.steering, 导入历史: info.history,
+              系统提示: info.systemPrompt }).map(([name, supported]) =>
+              <span key={name} className={supported ? 'ok' : 'muted'}>{name} · {supported ? '支持' : '未声明'}</span>)}
+          </div>}
         </div>
       )}
       {error && <div role="alert" className="error">{error}</div>}
@@ -528,45 +595,70 @@ function Agents() {
             }}>添加 Agent</button>}
           </div>
           <LocalStatus cli={c} />
-          <div className="hint">{c.args ? '请确认当前版本支持 ACP，添加后检测连接。' : '需另行添加兼容的 ACP 适配器。'}</div>
+          <div className="hint">{c.unverified ? '仅匹配到文件名，可能是同名工具。请先核实程序来源，再添加并检测连接。' :
+            c.args ? '请确认当前版本支持 ACP，添加后检测连接。' : '需另行添加兼容的 ACP 适配器。'}</div>
         </div>
       ))}
     </div>
   )
 }
+const GitHub = React.lazy(() => import('./GitHub').then(m => ({ default: m.GitHub })))
+const TaskGitHub = React.lazy(() => import('./GitHub').then(m => ({ default: m.TaskGitHub })))
+const Question = React.lazy(() => import('./Question'))
+const RewindHistory = React.lazy(() => import('./RewindHistory'))
+const DevicePreview = React.lazy(() => import('./Device').then(m => ({ default: m.DevicePreview })))
+
 function NewTask({
   current,
+  draft,
   close,
   open,
   add,
 }: {
   current: string
+  draft?: GitHubDraft
   close: () => void
   open: (id: string, p: string) => void
   add: () => Promise<string | null>
 }) {
-  const projects = store((s) => s.state.projects)
-  const [id, p] = useState(current === 'sample' ? projects[0]?.id || '' : current),
+  const projects = store((s) => s.state.projects).filter(p => !p.removed)
+  const [id, p] = useState(current || projects[0]?.id || ''),
     [options, configure] = useState<Record<string, WorkflowOptions>>({}),
-    [text, x] = useState(''),
+    [text, x] = useState(draft?.text ?? ''),
     [team, b] = useState<boolean | undefined>(),
+    [race, setRace] = useState(false),
+    [candidates, setCandidates] = useState<Contender[]>([{ agent: 'codex' }, { agent: 'claude' }]),
+    [steps, setSteps] = useState<PlanStep[]>(),
     [manual, m] = useState(false),
     [busy, s] = useState(false)
   const repo = projects.find((v) => v.id === id)
-  const multi = !!repo && (team ?? !!repo.base)
+  const competing = race && !!repo?.base
+  const multi = !draft && !!repo && (competing || (team ?? !!repo.base))
+  const contenders = competing ? candidates : undefined
+  const template = multi && !competing ? steps : undefined
+  const custom = contenders || template
+  function selectProject(value: string) {
+    setSteps(undefined)
+    setRace(false)
+    p(value)
+  }
   const media = useImages(toast)
-  const workflow = options[id] ?? repo?.workflow ?? {}
+  const workflow = options[id] ?? (draft ? {
+    rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
+  } as WorkflowOptions : repo?.workflow) ?? {}
   function update(values: WorkflowOptions) {
     configure({ ...options, [id]: { ...workflow, ...values } })
   }
   const codexMode = workflow.codexMode ?? defaultTaskMode
-  const usesCodex = !workflow.executor || workflow.executor === 'codex'
+  const usesCodex = custom ? custom.some(item => item.agent === 'codex') || (!!template && manual)
+    : !workflow.executor || workflow.executor === 'codex'
   const agent = (multi ? workflow.planner : workflow.executor) || 'codex'
   const agents = store((s) => s.state.agents)
   async function submit() {
     if (busy || media.loading || !repo || !text.trim()) return
     s(true)
-    const task = await call('create', { project: id, agent, text, team: multi, manual, workflow, images: media.images })
+    const task = await call('create', { project: id, agent, text, team: multi, manual: manual && !competing,
+      workflow, images: media.images, contenders, template, github: draft?.source, title: draft?.title })
     if (task) open(task, id)
     s(false)
   }
@@ -574,17 +666,20 @@ function NewTask({
     <div className="veil" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="modal form taskForm" {...media.props}>
         <div className="row">
-          <h2>新建任务</h2>
+          <h2>{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>
           <span className="spacer" />
           <button onClick={close} title="关闭">
             <X size={18} />
           </button>
         </div>
-        <label>
+        {draft ? <div className="ghImport">
+          {draft.source.repo} · {draft.source.sha ? '检出提交 ' + draft.source.sha.slice(0, 10) + ' 的独立快照，仅供本地处理' : '从项目本地分支创建工作区'}。
+          请先核对外部代码、描述及日志，确认可信后再启动 Agent。
+        </div> : <><label>
           本地项目
           <div className="row">
             {!!projects.length && (
-              <select value={id} onChange={(e) => p(e.target.value)}>
+              <select value={id} onChange={(e) => selectProject(e.target.value)}>
                 {projects.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
@@ -596,7 +691,7 @@ function NewTask({
               className="secondary"
               onClick={async () => {
                 const r = await add()
-                if (r) p(r)
+                if (r) selectProject(r)
               }}
             >
               <FolderPlus />
@@ -604,11 +699,9 @@ function NewTask({
             </button>
           </div>
         </label>
-        {repo ? (
+        {repo?.base ? <BranchPicker key={repo.id} project={repo} workflow={workflow} update={update}/> : repo ? (
           <div className="hint">
-            {repo.base
-              ? '从 ' + repo.base + ' 最新本地提交创建独立工作区，不含未提交的改动。'
-              : '普通文件夹 · 并行任务共用同一目录，请避免同时修改同一文件。'}
+            普通文件夹 · 并行任务共用同一目录，请避免同时修改同一文件。
           </div>
         ) : (
           <div className="hint">请选择可信的本地项目。普通文件夹也支持多 Agent 协作。</div>
@@ -618,14 +711,17 @@ function NewTask({
             <button
               key={String(v)}
               disabled={v && !repo}
-              className={multi === v ? 'sel' : ''}
-              onClick={() => b(v)}
+              className={!competing && multi === v ? 'sel' : ''}
+              onClick={() => { b(v); setRace(false); setSteps(undefined) }}
             >
               {v ? <Users /> : <SquareTerminal />}
               {v ? '多 Agent 协作' : '单 Agent 执行'}
             </button>
           ))}
-        </div>
+          {repo?.base && <button className={competing ? 'sel' : ''} onClick={() => { setRace(true); setSteps(undefined) }}>
+            <Trophy/>多模型竞技
+          </button>}
+        </div></>}
         <textarea
           autoFocus
           className="prompt"
@@ -639,21 +735,24 @@ function NewTask({
         {media.thumbnails}
         <div className="row taskTools">
           <button onClick={media.pick}><ImagePlus size={15}/>添加图片</button>
-          {repo?.base && <Issues key={repo.id} project={repo} call={call}
+          {!draft && repo?.base && <Issues key={repo.id} project={repo} call={call}
             onImport={value => x(draft => draft ? draft + '\n\n' + value : value)} />}
         </div>
+        {competing && <Contestants agents={agents} entries={candidates} update={setCandidates}/>}
+        {multi && !competing && <TeamTemplates key={id} project={id} agents={agents}
+          executor={workflow.executor || agent} steps={steps} update={setSteps}/>}
         {repo && <div className="roleGrid">
-          {multi && <label>制定计划
-            <AgentSelect value={agent} set={planner => update({ planner })} />
+          {multi && <label>{competing ? '独立评审' : template ? '协调与汇总' : '制定计划'}
+            <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
           </label>}
-          <label>执行任务
+          {!custom && <label>执行任务
             {multi ? <select value={workflow.executor || ''} onChange={e => update({ executor: e.target.value, model: '' })}>
               <option value="">由规划 AI 分配</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
-          </label>
+          </label>}
           {repo?.base && <label>审查改动
-            <select value={workflow.reviewer || ''} onChange={e => update({ reviewer: e.target.value })}>
+            <select value={workflow.reviewer || ''} onChange={e => update({ reviewer: e.target.value, reviewerModel: '' })}>
               <option value="">跟随执行者</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
@@ -666,7 +765,7 @@ function NewTask({
           <span className="hint">{codexModes[codexMode].detail}</span>
         </label>}
         {(multi || repo?.base) && <div className="row wrap taskChecks">
-          {multi && <label className="inline">
+          {multi && !competing && <label className="inline">
             <input type="checkbox" checked={manual} onChange={e => m(e.target.checked)} />分派前确认计划
           </label>}
           {repo?.base && <label className="inline"><input type="checkbox" checked={!!workflow.autoReview}
@@ -677,21 +776,15 @@ function NewTask({
             </select>
           </label>}
         </div>}
-        {repo && <details className="taskDefaults">
-          <summary>项目规则与默认配置</summary>
-          <label>项目规则（可选）
-            <textarea maxLength={12000} placeholder="例如：提交前运行项目测试" value={workflow.rules ?? ''}
-              onChange={e => update({ rules: e.target.value })} />
-          </label>
-          {(!multi || workflow.executor) && <label>执行模型 ID（可选）
-            <input type="text" placeholder="使用执行者的默认模型" value={workflow.model ?? ''}
-              onChange={e => update({ model: e.target.value })}/>
-          </label>}
+        {repo && <AutomationSettings workflow={workflow} update={update} git={!!repo.base} />}
+        {repo && !draft && <details className="taskDefaults">
+          <summary>项目规则与默认配置{workflow.setupCommand?.trim() && ' · 将运行初始化命令'}</summary>
+          <RoleDefaults workflow={workflow} update={update} git={!!repo.base} />
           <button className="secondary" onClick={async () => {
             if (await call('workflow', { project: id, workflow }) !== null) toast('已保存当前项目的默认配置')
           }}>保存为项目默认配置</button>
         </details>}
-        <div className="row">
+        <div className="row taskFooter">
           <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。' : '仅在点击开始后发送。'}</div>
           <span className="spacer" />
           <button className="primary" disabled={!repo || !text.trim() || busy || media.loading} onClick={submit}>
@@ -729,6 +822,7 @@ function Plan({ t }: { t: Task }) {
     </div>
   )
 }
+const ReplyContent = React.lazy(() => import('./ReplyContent'))
 const Reply = React.memo(function Reply({
   agent, text, live,
 }: { agent: string; text: string; live: boolean }) {
@@ -752,15 +846,9 @@ const Reply = React.memo(function Reply({
   return (
     <article className={live ? 'streaming' : ''}>
       <AgentName id={agent} />
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          img: () => null,
-          a: ({ children }) => <span>{children}</span>,
-        }}
-      >
-        {live ? shown : text}
-      </Markdown>
+      <React.Suspense fallback={<span>{live ? shown : text}</span>}>
+        <ReplyContent text={live ? shown : text} />
+      </React.Suspense>
     </article>
   )
 })
@@ -789,13 +877,91 @@ function UsageBar({ t }: { t: Task }) {
   )
 }
 
-function Conversation({ t, children }: { t: Task; children: React.ReactNode }) {
+function ToolGroup({ tools }: { tools: Task['messages'] }) {
+  const items = tools.map(tool => {
+    const match = tool.text.match(/ · (完成|失败|准备中|执行中)$/)
+    const title = match ? tool.text.slice(0, match.index) : tool.text
+    const shell = tool.toolKind ? tool.toolKind === 'execute'
+      : /^(rg|git|ls|sed|cat|curl|npm|node|python3?|find|head|tail|pwd|cd|echo|printf|bash|zsh|sh|grep|mkdir|diff)\b/.test(title)
+    return { title, shell, status: match?.[1], output: tool.output }
+  })
+  const failed = items.filter(item => item.status === '失败').length
+  const running = items.some(item => item.status === '执行中' || item.status === '准备中')
+  const commands = items.every(item => item.shell)
+  return (
+    <details className="toolGroup">
+      <summary>
+        <SquareTerminal size={14} />
+        {commands ? (running ? '正在运行命令' : '运行了命令') : tools.length + ' 次工具调用'}
+        {failed > 0 && <span className="toolError">{failed} 次失败</span>}
+        <ChevronRight size={14} />
+      </summary>
+      <div className="toolList">
+        {items.map(({ title, shell, status, output }, index) => (
+          <details className="tool" key={index}>
+            <summary>
+              <SquareTerminal size={14} />
+              <span className={status === '失败' ? 'toolError' : ''}>
+                {status === '完成' ? (shell ? '已运行' : '已完成') : status}
+              </span>
+              <span className="toolTitle">{title}</span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="toolPanel">
+              <div>{shell ? 'Shell' : '工具详情'}</div>
+              <pre>{shell && '$ '}{title}{output && <span>{'\n'}{output}</span>}</pre>
+              {status && <div className={status === '失败' ? 'toolError' : ''}>
+                {status === '完成' ? <><Check size={14} />成功</> : status}
+              </div>}
+            </div>
+          </details>
+        ))}
+      </div>
+    </details>
+  )
+}
+
+const historyPageSize = 80
+
+function Conversation({ t, children, append, fork, finding, closeFind, rewind }: {
+  finding: boolean
+  closeFind: () => void
+  t: Task
+  children: React.ReactNode
+  append: (value: string) => void
+  fork?: (index: number) => void
+  rewind?: (point: { index: number; token: string }) => void
+}) {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const lastTop = useRef(0)
   const [paused, pause] = useState(false)
-  const live = t.phase === 'running' && t.project !== 'sample' && !t.approvals.length
+  const [first, setFirst] = useState(() => Math.max(0, t.messages.length - historyPageSize))
+  const anchor = useRef<{ node: Element; top: number } | null>(null)
+  // Use stable, bounded tool groups so loading earlier history preserves the
+  // absolute reply indices and already-expanded details.
+  let start = Math.min(first, Math.max(0, t.messages.length - historyPageSize))
+  while (start % historyPageSize && t.messages[start]?.role === 'tool' && t.messages[start - 1]?.role === 'tool') start--
+  function earlier(count: number) {
+    const node = content.current?.querySelector(':scope > :not(.loadHistory)')
+    if (node && !follow.current) anchor.current = { node, top: node.getBoundingClientRect().top }
+    setFirst(Math.max(0, start - count))
+  }
+  React.useLayoutEffect(() => {
+    const before = anchor.current
+    if (before && before.node.isConnected) {
+      const el = viewport.current!
+      el.scrollTop += before.node.getBoundingClientRect().top - before.top
+      lastTop.current = el.scrollTop
+    }
+    anchor.current = null
+    // The text finder searches rendered text including Markdown and tool details.
+    if (finding && start) earlier(start)
+    else if (!finding && follow.current && t.messages.length - first >= historyPageSize * 2)
+      setFirst(t.messages.length - historyPageSize)
+  }, [finding, first, t.messages.length, paused])
+  const live = t.phase === 'running' && !t.approvals.length
   const last = t.messages.at(-1)
   function jump() {
     follow.current = true
@@ -815,27 +981,36 @@ function Conversation({ t, children }: { t: Task; children: React.ReactNode }) {
   }, [])
 
   const rows: React.ReactNode[] = []
-  for (let i = 0; i < t.messages.length; i++) {
+  for (let i = start; i < t.messages.length; i++) {
     const m = t.messages[i]
-    if (m.role === 'tool') {
+    if (m.rewound) {
+      rows.push(<React.Suspense key={m.rewound.key} fallback={<p>{m.text}</p>}>
+        <RewindHistory id={t.id} record={m.rewound} append={append}/>
+      </React.Suspense>)
+    } else if (m.compact) {
+      rows.push(<details key={i} className="agentPlan">
+        <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || 'Agent 未提供摘要。'}</div>
+      </details>)
+    } else if (m.role === 'tool') {
       const start = i
-      while (t.messages[i + 1]?.role === 'tool') i++
+      while ((i + 1) % historyPageSize && t.messages[i + 1]?.role === 'tool') i++
       const tools = t.messages.slice(start, i + 1)
-      const failures = tools.filter(tool => tool.text.endsWith(' · 失败')).length
-      rows.push(
-        <details key={start} className="toolGroup">
-          <summary>
-            <SquareTerminal size={14} />
-            {tools.length} 次工具调用
-            {failures > 0 && <span>{failures} 次失败</span>}
-            <ChevronRight size={14} />
-          </summary>
-          {tools.map((tool, index) => <div className="tool" key={index}>{tool.text}</div>)}
-        </details>,
-      )
+      rows.push(<ToolGroup key={start} tools={tools} />)
     } else if (m.role === 'agent') {
-      rows.push(<Reply key={i} agent={m.agent || t.agent} text={m.text} live={live && m === last} />)
+      const index = i
+      rows.push(<div key={i} className="replyTurn">
+        <Reply agent={m.agent || t.agent} text={m.text} live={live && m === last} />
+        {(!live || m !== last) && <div className="replyActions">
+          <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
+            .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
+          <button title="引用回复" onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
+            <Quote size={13} />
+          </button>
+          {fork && <button title="从这条回复分支" onClick={() => fork(index)}><GitFork size={13} />分支</button>}
+        </div>}
+      </div>)
     } else {
+      const point = rewind && m.role === 'user' && t.rewindPoints?.find(p => p.index === i)
       rows.push(
         <div key={i} className={m.role}>
           {!!m.images?.length && (
@@ -843,12 +1018,17 @@ function Conversation({ t, children }: { t: Task; children: React.ReactNode }) {
               {m.images.map((image) => <img key={image.id} src={image.preview} alt="附图" />)}
             </div>
           )}
+          {m.steered && <small className="steered">本轮补充</small>}
           {m.text}
+          {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
+            onClick={() => rewind(point)}>回退到此轮之前</button>}
         </div>,
       )
     }
   }
   return (
+    <>
+    {finding && <FindInChat content={content} pause={() => { follow.current = false; pause(true) }} close={closeFind} />}
     <div className="conversation">
       <div
         className="scroll messages"
@@ -862,6 +1042,11 @@ function Conversation({ t, children }: { t: Task; children: React.ReactNode }) {
         }}
       >
         <div ref={content} className="transcript">
+          {start > 0 && <button className="loadHistory" onClick={() => {
+            follow.current = false
+            pause(true)
+            earlier(historyPageSize)
+          }}>显示更早的消息 · 还有 {start} 条</button>}
           {rows}
           {live && last?.role !== 'agent' && (
             <div className="thinking" role="status">
@@ -878,13 +1063,14 @@ function Conversation({ t, children }: { t: Task; children: React.ReactNode }) {
         </button>
       )}
     </div>
+    </>
   )
 }
 
 const quickPrompts = [
-  { icon: Lightbulb, label: '制定计划', prompt: '请先列出实施步骤和验证方法，等我确认后再动手。' },
-  { icon: ListChecks, label: '审查改动', prompt: '请审查当前未提交的改动，按严重程度列出问题、位置和修复建议。' },
-  { icon: FileText, label: '总结会话', prompt: '请总结本次会话的关键决定、已完成的工作和下一步。' },
+  { icon: Lightbulb, label: '制定计划', prompt: drafts.plan },
+  { icon: ListChecks, label: '审查改动', prompt: drafts.review },
+  { icon: FileText, label: '总结会话', prompt: drafts.summarize },
 ]
 
 function ComposerTools({ append, pick }: { append: (value: string) => void; pick: () => void }) {
@@ -892,7 +1078,7 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   async function pickReferences() {
     menu.current?.hidePopover()
     const paths: string[] | null = await call('pickReferences')
-    if (paths?.length) append('参考路径：\n' + paths.map((path) => JSON.stringify(path)).join('\n'))
+    if (paths?.length) append(drafts.paths + paths.map((path) => JSON.stringify(path)).join('\n'))
   }
   return (
     <>
@@ -922,47 +1108,58 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
 }
 
 function Detail({
+  initial,
   t,
   open,
   back,
-  create,
 }: {
   t: Task
   open: (t: Task) => void
   back: () => void
-  create: () => void
+  initial: LocalDraft
 }) {
-  const [text, set] = useState(''),
-    [patch, setPatch] = useState(''),
-    [tab, change] = useState('chat'),
-    [reviewer, agent] = useState(t.workflow?.reviewer || t.agent),
+  const { text, set, attachments, saved } = useDraft(t.id, initial, toast)
+  const commands = useCommandMenu(t, text, set)
+  const [forkIndex, setForkIndex] = useState<number>()
+  const [finding, find] = useState(false)
+  const [tab, change] = useState('chat'),
+    [side, setSide] = useState<'details' | 'reviews' | 'chat'>('details'),
     [inspect, setInspect] = useState(localStorage.inspector !== 'hidden')
   const state = store((s) => s.state),
-    sample = t.project === 'sample',
     busy = ['waiting', 'queued', 'running', 'team'].includes(t.phase)
   const action = (op: string, extra: any = {}) => call(op, { id: t.id, ...extra })
   const related = state.tasks.filter(
     (c) =>
       c.parent === t.id ||
+      (!!t.batch && c.id !== t.id && c.batch?.id === t.batch.id && !c.archived && !c.folded) ||
+      c.forkOf?.id === t.id ||
+      t.forkOf?.id === c.id ||
       c.origin === t.id ||
       c.id === t.parent ||
       c.id === t.origin ||
       c.id === t.after,
   )
-  async function refresh() {
-    setPatch('读取中…')
-    const patch = await action('diff')
-    setPatch(patch || '没有文件改动')
-  }
-  useEffect(() => {
-    if (tab === 'changes') void refresh()
-  }, [tab, t.phase])
   const input = useRef<HTMLTextAreaElement>(null)
+  const references = useReferenceMenu(t, text, set, input)
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (tab !== 'chat' || document.querySelector('dialog[open], .veil, :popover-open')) return
+      if (e.metaKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        find(true)
+        document.querySelector<HTMLInputElement>('.chatFind input')?.select()
+      } else if (e.key === 'Escape' && finding) {
+        e.stopPropagation()
+        find(false)
+      }
+    }
+    window.addEventListener('keydown', keys, true)
+    return () => window.removeEventListener('keydown', keys, true)
+  }, [tab, finding])
   function append(value: string) {
     set((draft) => (draft ? draft + '\n' : '') + value + '\n')
     input.current?.focus()
   }
-  const attachments = useImages(toast)
   const [submitting, setSubmitting] = useState(false)
   const [configuring, setConfiguring] = useState(false)
   async function configure(op: string, data: object) {
@@ -974,13 +1171,32 @@ function Detail({
       setConfiguring(false)
     }
   }
+  const [origin, setOrigin] = useState('')
+  useEffect(() => {
+    let current = true
+    void bridge.call('previewAccess', { id: t.id }).then(value => { if (current) setOrigin(value) })
+    const off = bridge.onPreview((id, url) => {
+      if (id === t.id) { current = false; setOrigin(url) }
+    })
+    return () => { current = false; off() }
+  }, [t.id])
   const canQueue = t.role === 'worker' || t.role === 'lead'
+  const canReview = t.role === 'worker' && !!t.branch && !!t.cwd
+  const reviews = related.filter(r => r.role === 'reviewer' && r.origin === t.id)
+  const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
+  const snapshot = t.github?.sha || t.legacyImport?.sha
   const hasDraft = !!text.trim() || !!attachments.images.length
-  async function send() {
+  const canSteer = !!t.steerTurn && t.phase === 'running' && !origin && !t.approvals.length &&
+    !attachments.images.length && !text.trim().startsWith('/') && text.trim().length <= 24000
+  async function send(steer = false) {
     if (!hasDraft || (busy && !canQueue) || attachments.loading || submitting || configuring) return
+    if (steer && !canSteer) return
     setSubmitting(true)
+    const draftVersion = saved.current.version
     try {
-      if ((await action('send', { text, images: attachments.images })) !== null) {
+      const result = steer ? await action('steer', { text, turn: t.steerTurn, draftVersion })
+        : await action('send', { text, images: attachments.images, draftVersion })
+      if (result !== null && saved.current.version === draftVersion) {
         set((current) => current === text ? '' : current)
         attachments.clear()
       }
@@ -998,7 +1214,10 @@ function Detail({
         <h2>{t.title}</h2>
         <Tag t={t} />
         <span className="spacer" />
-        {!sample && t.cwd && (
+        {tab === 'chat' && <button title="查找对话 ⌘F" aria-pressed={finding} onClick={() => find(!finding)}>
+          <Search size={16} />
+        </button>}
+        {t.cwd && (
           <button className="secondary" onClick={() => action('reveal')}>
             <FolderOpen />
             工作目录
@@ -1016,9 +1235,14 @@ function Detail({
               <MessageSquare />
               对话
             </button>
-            {!sample && t.cwd && ([['files','文件'],['terminal','终端'],['preview','预览'],['artifacts','产物']]).map(([key,label]) =>
+            {githubProject && <button className={tab === 'github' ? 'active' : ''} onClick={() => change('github')}>
+              <Github />{t.pr ? 'PR #' + t.pr.number : t.github?.kind === 'issue' ? 'Issue #' + t.github.number : 'CI'}
+            </button>}
+            {t.cwd && ([['files','文件'],['terminal','终端'],['preview','预览'],['artifacts','产物']]).map(([key,label]) =>
               <button key={key} className={tab === key ? 'active' : ''} onClick={() => change(key)}>{label}</button>)}
-            {!sample && t.cwd && t.branch && (
+            {t.cwd && t.role === 'worker' && <button className={tab === 'device' ? 'active' : ''}
+              onClick={() => change('device')}>设备</button>}
+            {t.cwd && t.branch && (
               <button
                 className={tab === 'changes' ? 'active' : ''}
                 onClick={() => change('changes')}
@@ -1028,46 +1252,50 @@ function Detail({
               </button>
             )}
             <span className="spacer" />
-            {tab === 'changes' && (
-              <button onClick={refresh}>
-                <RefreshCw />
-                刷新
-              </button>
-            )}
           </div>
-          {tab === 'files' || tab === 'artifacts' ? (
-            <Files key={tab} t={t} action={action} artifacts={tab === 'artifacts'} />
+          {tab === 'github' && githubProject ? (
+            <React.Suspense><TaskGitHub t={t} project={githubProject} append={value => { append(value); change('chat') }}/></React.Suspense>
+          ) : tab === 'files' || tab === 'artifacts' ? (
+            <Files key={tab} t={t} action={action} artifacts={tab === 'artifacts'}
+              quote={value => {
+                if (text.length + value.length + 2 > 256000) { toast('草稿过长，请缩短选区或先处理现有草稿。'); return }
+                append(value); change('chat'); requestAnimationFrame(() => input.current?.focus())
+              }} />
           ) : tab === 'terminal' ? (
             <Terminal t={t} action={action} />
+          ) : tab === 'device' ? (
+            <React.Suspense><DevicePreview key={t.id} id={t.id} onAttach={async (text, file) => {
+              if (await attachments.add([file])) { append(text); change('chat') }
+            }} /></React.Suspense>
           ) : tab === 'preview' ? (
-            <Preview onAnnotate={async (text, file) => {
+            <Preview t={t} onAnnotate={async (text, file) => {
               if (await attachments.add([file])) { append(text); change('chat') }
             }} />
           ) : tab === 'changes' ? (
-            <div className="scroll patch">
-              {patch.split('\n').map((l, i) => (
-                <div
-                  key={i}
-                  className={
-                    l.startsWith('+')
-                      ? 'added'
-                      : l.startsWith('-')
-                        ? 'deleted'
-                        : l.startsWith('diff ')
-                          ? 'file'
-                          : ''
-                  }
-                >
-                  {l || ' '}
-                </div>
-              ))}
-            </div>
+            <Changes task={t} append={append} chat={() => change('chat')} />
           ) : (
             <>
-              {!sample && <Team t={t} state={state} open={open} call={call} />}
-              <Conversation t={t}>
+              {t.competition ? <Competition t={t} state={state} open={open} call={call} />
+                : <Team t={t} state={state} open={open} call={call} />}
+              <Conversation t={t} append={append} finding={finding} closeFind={() => find(false)}
+                rewind={t.phase !== 'review' || t.followups?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
+                  const version = saved.current.version
+                  if (await configure('rewind', { ...point, updated: t.updated })) {
+                    if (!hasDraft && version === saved.current.version) {
+                      set(t.messages[point.index].text)
+                      input.current?.focus()
+                    }
+                    toast('会话已回退，原消息保存在本地回退记录中。')
+                  }
+                }}
+                fork={busy || t.phase === 'plan' || t.folded ? undefined : setForkIndex}>
+                <AgentHints task={t} insert={!busy && t.phase !== 'plan' && t.role !== 'reviewer' ? append : undefined}/>
                 {t.phase === 'plan' && <Plan t={t} />}
-                {t.approvals.map((q) => (
+                {t.approvals.map((q) => q.fields ? (
+                  <React.Suspense key={q.id} fallback={<p>正在载入问题…</p>}>
+                    <Question request={q} submit={answer => action('answer', { key: q.id, ...answer })}/>
+                  </React.Suspense>
+                ) : (
                   <div className="setup permission" key={q.id}>
                     <strong>{q.title}</strong>
                     <pre>{q.detail}</pre>
@@ -1091,75 +1319,88 @@ function Detail({
                   </div>
                 ))}
               </Conversation>
-              {sample ? (
-                <div className="composer row">
-                  这是只读示例。
-                  <span className="spacer" />
-                  <button className="primary" onClick={create}>
-                    开始真实任务
-                  </button>
-                </div>
-              ) : (
-                <div className="composer" {...attachments.props}>
-                  {!!t.followups?.length && (
-                    <div className="followups">
-                      {t.followups.map((item, index) => (
-                        <div key={item.id} className="row">
-                          <span>待发送 {index + 1}</span>
-                          <div title={item.text}>{item.images?.length ? '[图片] ' : ''}{item.text}</div>
-                          <button title="取消排队" onClick={() => action('unqueue', { key: item.id })}>
-                            <X size={15} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+              {forkIndex !== undefined && <Fork task={t} index={forkIndex} agents={state.agents}
+                close={() => setForkIndex(undefined)} open={id => {
+                  const task = store.getState().state.tasks.find(t => t.id === id)
+                  setForkIndex(undefined)
+                  if (task) open(task)
+                }} />}
+              <div className="composer" {...attachments.props}>
+                {origin && <div className="row previewAccess">
+                  <Bot size={15} /><span>AI 可操作 {origin}</span>
+                  <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
+                </div>}
+                <Queue items={t.followups ?? []} action={action} />
+                {attachments.thumbnails}
+                {commands.menu}
+                {references.menu}
+                <textarea
+                  ref={input}
+                  onFocus={e => { commands.focus(true); references.track(e.currentTarget) }}
+                  onBlur={() => { commands.focus(false); references.blur() }}
+                  onSelect={e => references.track(e.currentTarget)}
+                  aria-activedescendant={references.index >= 0 ? 'reference-' + references.index :
+                    commands.index < 0 ? undefined : 'agent-command-' + commands.index}
+                  title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(' · ')}
+                  value={text}
+                  onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
+                  placeholder={canSteer ? '回车排队，⌘ ↵ 补充本轮要求…' : t.role === 'lead' && t.phase === 'team' ? '向主助手提问或调整分工…' : busy && canQueue ? '按回车排队，当前任务结束后依次发送…' : '发送后续指令…'}
+                  onKeyDown={(e) => {
+                    if (references.key(e) || commands.key(e)) return
+                    if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      void send(e.metaKey && canSteer)
+                    }
+                  }}
+                />
+                <div className="row">
+                  <ComposerTools append={append} pick={attachments.pick} />
+                  <div className="spacer" />
+                  <ModelPicker task={t} disabled={busy || submitting || !!t.archived}
+                    pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
+                  {canSteer && hasDraft && <button className="steer" title="立即补充到本轮 ⌘ ↵"
+                    disabled={submitting || configuring || attachments.loading} onClick={() => void send(true)}>补充本轮</button>}
+                  {busy ? (
+                    <button className="secondary" onClick={() => action('stop')}>
+                      <Square />
+                      停止
+                    </button>
+                  ) : null}
+                  {(!busy || (canQueue && hasDraft)) && (
+                    <button
+                      className="primary send"
+                      title={busy && t.phase !== 'team' ? '加入队列' : '发送'}
+                      disabled={!hasDraft || attachments.loading || submitting || configuring}
+                      onClick={() => void send()}
+                    >
+                      <ArrowUp />
+                    </button>
                   )}
-                  {attachments.thumbnails}
-                  <textarea
-                    ref={input}
-                    value={text}
-                    onChange={(e) => set(e.target.value)}
-                    placeholder={t.role === 'lead' && t.phase === 'team' ? '向主助手提问或调整分工…' : busy && canQueue ? '按回车排队，当前任务结束后依次发送…' : '发送后续指令…'}
-                    onKeyDown={(e) => {
-                      if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault()
-                        void send()
-                      }
-                    }}
-                  />
-                  <div className="row">
-                    <ComposerTools append={append} pick={attachments.pick} />
-                    <div className="spacer" />
-                    <ModelPicker task={t} disabled={busy || submitting || !!t.archived}
-                      pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
-                    {busy ? (
-                      <button className="secondary" onClick={() => action('stop')}>
-                        <Square />
-                        停止
-                      </button>
-                    ) : null}
-                    {(!busy || (canQueue && hasDraft)) && (
-                      <button
-                        className="primary send"
-                        title={busy && t.phase !== 'team' ? '加入队列' : '发送'}
-                        disabled={!hasDraft || attachments.loading || submitting || configuring}
-                        onClick={send}
-                      >
-                        <ArrowUp />
-                      </button>
-                    )}
-                  </div>
                 </div>
-              )}
-              {!sample && <UsageBar t={t} />}
+              </div>
+              <UsageBar t={t} />
             </>
           )}
         </div>
         <aside className="inspector" hidden={!inspect}>
-          <h3>任务详情</h3>
+          <div className="tabs inspectorTabs">
+            <button className={side === 'details' ? 'active' : ''} onClick={() => setSide('details')}>任务详情</button>
+            {canReview && <button className={side === 'reviews' ? 'active' : ''} onClick={() => setSide('reviews')}>
+              审查{reviews.length ? ' ' + reviews.length : ''}
+            </button>}
+            <button className={side === 'chat' ? 'active' : ''} onClick={() => setSide('chat')}>侧聊</button>
+          </div>
+          {side === 'chat' ? <SideChat t={t} state={state} onInsert={value => { append(value); change('chat') }} /> :
+            side === 'reviews' && canReview ? <ReviewPanel task={t} agents={state.agents} reviews={reviews}
+              busy={busy || configuring || submitting} action={configure} open={open}
+              insert={value => { append(value); change('chat'); toast('审查意见已加入草稿') }} /> : <>
+          <ProjectMemory t={t} />
           <p>执行 Agent</p>
           <AgentName id={t.agent} />
-          {!sample && <AgentControls t={t} agents={state.agents} action={configure} busy={busy || submitting || configuring} />}
+          <AgentControls t={t} agents={state.agents} action={configure} busy={busy || submitting || configuring} />
+          <AgentProgress task={t} />
+          <SetupStatus key={t.workflow?.setupCommand} task={t} action={configure}/>
+          <AutomationStatus t={t} />
           {t.branch && t.cwd && t.phase === 'done' && t.role === 'worker' &&
             <button className="secondary finish" onClick={async () => {
               if (await action('cleanupTree') !== false) change('chat')
@@ -1167,121 +1408,122 @@ function Detail({
           <p>工作分支</p>
           <div className="row mono">
             <GitBranch size={15} />
-            {t.branch || '本地目录'}
+            <span className="branchTarget">{t.branch || '本地目录'}</span>
           </div>
-          {!sample && (
-            <>
-              {t.phase === 'paused' || t.phase === 'failed' ? (
-                <div className="stack">
-                  <button className="primary" onClick={() => action('resume')}>
-                    <Play />
-                    继续任务
-                  </button>
-                  {t.session && (
-                    <button className="secondary" onClick={() => action('fresh')}>
-                      新会话继续
-                    </button>
-                  )}
-                </div>
-              ) : null}
-              {t.after && t.phase === 'queued' && <p>等待前置任务完成并提交改动。</p>}
-              {related.length > 0 && (
-                <>
-                  <p>关联会话</p>
-                  {related.map((c) => (
-                    <button className="child" key={c.id} onClick={() => open(c)}>
-                      <span>{c.title}</span>
-                      <Tag t={c} />
-                    </button>
-                  ))}
-                </>
-              )}
-              {t.role === 'worker' && t.cwd && t.branch && !busy && (
-                <div className="stack">
-                  <h3>审查与交付</h3>
-                  <AgentSelect value={reviewer} set={agent} />
-                  <button
-                    className="secondary"
-                    onClick={async () => {
-                      const id = await action('review', { agent: reviewer })
-                      if (id) toast('已创建审查任务')
-                    }}
-                  >
-                    <ShieldCheck />
-                    请求审查
-                  </button>
-                  <button className="secondary" onClick={() => action('commit')}>
-                    <Check />
-                    提交工作区改动
-                  </button>
-                  <button className="secondary" onClick={() => action('merge')}>
-                    <GitMerge />
-                    合并到本地
-                  </button>
-                  <button
-                    className="secondary"
-                    disabled={!state.gh}
-                    onClick={() => action('publish')}
-                  >
-                    <GitPullRequest />
-                    {t.pr ? '推送更新' : '推送并创建 PR'}
-                  </button>
-                  {!state.gh && (
-                    <div className="hint">
-                      安装 GitHub CLI 并完成登录后重启应用，可启用 PR 功能。
-                    </div>
-                  )}
-                  {t.pr && (
-                    <>
-                      <div className="row">
-                        <button className="textbtn" onClick={() => action('pr')}>
-                          PR #{t.pr.number} <ArrowUpRight size={14} />
-                        </button>
-                        <span>{t.pr.state}</span>
-                        <button onClick={() => action('refresh')}>
-                          <RefreshCw size={15} />
-                        </button>
-                      </div>
-                      <pre>{t.pr.checks + '\n' + t.pr.review}</pre>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          action('send', {
-                            text: '请检查并修复以下 CI 问题，不推送改动。\n' + t.pr?.checks,
-                          })
-                        }
-                      >
-                        交回 Agent 处理
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-              {!busy && t.phase !== 'done' && (
-                <button className="secondary finish" onClick={() => action('done')}>
-                  <CircleCheck />
-                  标记完成
+          {t.base && !snapshot && <div className="hint branchTarget">目标 {t.base} · 起点 {t.start.slice(0, 8)}</div>}
+          {t.phase === 'paused' || t.phase === 'failed' ? (
+            <div className="stack">
+              <button className="primary" onClick={() => action('resume')}>
+                <Play />
+                {t.mobilePending ? '确认并启动手机任务' : '继续任务'}
+              </button>
+              {t.session && (
+                <button className="secondary" onClick={() => action('fresh')}>
+                  新会话继续
                 </button>
               )}
+            </div>
+          ) : null}
+          {t.after && t.phase === 'queued' && <p>等待前置任务完成并提交改动。</p>}
+          {related.length > 0 && (
+            <>
+              <p>关联会话{t.batch && ' · ' + t.batch.group}</p>
+              {related.map((c) => (
+                <button className="child" key={c.id} onClick={() => open(c)}>
+                  <span>{c.title}</span>
+                  <Tag t={c} />
+                </button>
+              ))}
             </>
           )}
+          {t.role === 'worker' && t.cwd && t.branch && !busy && (
+            <div className="stack">
+              {t.proposalBase && <div className="hint">
+                {state.tasks.find(c => c.id === t.parent)?.competition?.winner === t.id
+                  ? '已选定此方案' : '竞技候选方案，交付前请在主对话中核对选择。'}
+              </div>}
+              <h3>审查与交付</h3>
+              <button className="secondary" onClick={() => setSide('reviews')}>
+                <ShieldCheck />
+                审查设置与记录
+              </button>
+              <button className="secondary" onClick={() => action('commit')}>
+                <Check />
+                提交工作区改动
+              </button>
+              {snapshot ? <div className="hint">基于{t.github ? ' GitHub ' : '本地'}快照 {snapshot.slice(0, 8)}，本地提交不会更新源分支。</div> : <>
+              <button className="secondary" onClick={() => action('merge')}>
+                <GitMerge />
+                合并到本地
+              </button>
+              {!t.legacyImport && t.prTracking !== 'watch' && <button
+                className="secondary"
+                disabled={!state.gh}
+                onClick={() => action('publish')}
+              >
+                <GitPullRequest />
+                {t.pr ? '推送更新' : '推送并创建 PR'}
+              </button>}</>}
+              {!t.legacyImport && !state.gh && (
+                <div className="hint">
+                  安装 GitHub CLI 并完成登录后重启应用，可启用 PR 功能。
+                </div>
+              )}
+              {!t.legacyImport && !snapshot && (state.gh || t.pr) && <PullTracking key={t.pr?.url || 'none'} t={t} action={action}/>}
+              {t.pr && (
+                <>
+                  <div className="row">
+                    <button className="textbtn" onClick={() => action('pr')}>
+                      PR #{t.pr.number} <ArrowUpRight size={14} />
+                    </button>
+                    <span>{t.pr.state}</span>
+                    <button onClick={() => action('refresh')}>
+                      <RefreshCw size={15} />
+                    </button>
+                  </div>
+                  <pre>{t.pr.checks + '\n' + t.pr.review}</pre>
+                  {t.prTracking === 'watch' && <div className="hint">仅跟踪状态。不会推送到这个 PR、自动修复或随合并结束任务。</div>}
+                  {t.github?.sha && t.github.sha !== t.pr.headRefOid &&
+                    <div className="hint">远端提交已经变化，请从 GitHub 页面重新导入最新快照。</div>}
+                  {t.prTracking !== 'watch' && <button
+                    className="secondary"
+                    disabled={!!t.github?.sha && t.github.sha !== t.pr.headRefOid}
+                    onClick={() =>
+                      action('send', {
+                        text: drafts.feedback +
+                          [t.pr?.checks, t.pr?.review, t.pr?.feedback, t.pr?.mergeable].filter(Boolean).join('\n'),
+                      })
+                    }
+                  >
+                    交回 Agent 处理
+                  </button>}
+                </>
+              )}
+            </div>
+          )}
+          {!busy && t.phase !== 'done' && (
+            <button className="secondary finish" onClick={() => action('done')}>
+              <CircleCheck />
+              标记完成
+            </button>
+          )}
+          </>}
         </aside>
       </div>
     </>
   )
 }
-function NewChat({ open }: { open: (id: string) => void }) {
+function NewChat({ open, initial }: { open: (id: string) => void; initial: LocalDraft }) {
   const agents = store(s => s.state.agents)
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
-  const [draft, setDraft] = useState('')
+  const { text: draft, set: setDraft, attachments, saved } = useDraft('new-chat', initial, toast)
   const [team, setTeam] = useState(false)
-  const attachments = useImages(toast)
   const ready = !attachments.loading && (!!draft.trim() || !!attachments.images.length)
   const [sending, setSending] = useState(false)
   async function send() {
     if (!ready || sending) return
     setSending(true)
-    const id = await call('chat', { agent, team, text: draft, images: attachments.images })
+    const id = await call('chat', { agent, team, text: draft, images: attachments.images, draftVersion: saved.current.version })
     setSending(false)
     if (id) {
       localStorage.chatAgent = agent
@@ -1332,29 +1574,32 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
   popup.addEventListener('beforetoggle', () => events.abort(), { once: true })
 }
 
-function SidebarSessions({ tasks, current, open, sample, create, chat }: {
+function SidebarSessions({ tasks, current, open, create, chat }: {
   tasks: Task[]
   current?: string
   open: (task: Task) => void
-  sample?: boolean
   create?: () => void
   chat?: boolean
 }) {
   const [all, setAll] = useState(false)
-  const [showFolded, setShowFolded] = useState(false)
-  const ordered = tasks.toSorted(recentFirst)
-  const visible = ordered.filter(t => !t.folded)
-  const folded = ordered.filter(t => t.folded)
-  const limit = Math.max(sample ? 8 : 5, visible.filter(t => t.pinned).length)
+  const selectedRow = useRef<HTMLButtonElement>(null)
+  // Reveal on navigation only. A manual fold must survive subsequent task updates.
+  useEffect(() => {
+    if (!current) return
+    const frame = requestAnimationFrame(() => selectedRow.current?.scrollIntoView({ block: 'nearest' }))
+    return () => cancelAnimationFrame(frame)
+  }, [current])
+  const visible = tasks.filter(t => !t.folded).sort(recentFirst)
+  const limit = Math.max(5, visible.filter(t => t.pinned).length)
   function row(t: Task) {
     return (
       <div className="sidebarSession" key={t.id}>
-        <button className={t.id === current ? 'selected' : ''} title={t.title} onClick={() => open(t)}>
+        <button ref={t.id === current ? selectedRow : undefined} className={t.id === current ? 'selected' : ''} title={t.title} onClick={() => open(t)}>
           {t.pinned ? <SessionPin className="sessionPin" /> : chat && <Mark id={t.agent} />}
           <span>{t.title}</span>
           {t.phase === 'running' && <i className="runningDot" title="执行中" />}
         </button>
-        {!sample && <SessionMenu task={t} />}
+        <SessionMenu task={t} />
       </div>
     )
   }
@@ -1367,13 +1612,6 @@ function SidebarSessions({ tasks, current, open, sample, create, chat }: {
           {all ? '收起列表' : '查看全部 ' + visible.length + ' 条会话'}
         </button>
       )}
-      {folded.length > 0 && <>
-        <button className="moreSessions" aria-expanded={showFolded} onClick={() => setShowFolded(!showFolded)}>
-          {showFolded ? <ChevronDown /> : <ChevronRight />}已折叠 · {folded.length}
-          {folded.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
-        </button>
-        {showFolded && folded.map(row)}
-      </>}
     </div>
   )
 }
@@ -1393,15 +1631,17 @@ function SessionMenu({ task }: { task: Task }) {
     <div className="projectMenu" id={'session-' + task.id} popover="auto" ref={menu}>
       <button onClick={() => change('pin')}><SessionPin />{task.pinned ? '取消置顶' : '置顶会话'}</button>
       <button onClick={() => change('fold')}>
-        {task.folded ? <ChevronDown /> : <ChevronRight />}{task.folded ? '取消折叠' : '折叠会话'}
+        <Archive />归档会话
       </button>
     </div>
   </>
 }
 
 function SidebarProject({
-  project, active, tasks, selectedTask, choose, open, create,
+  project, active, tasks, selectedTask, choose, open, create, archiveCount, showArchive,
 }: {
+  archiveCount: number
+  showArchive: () => void
   project: State['projects'][number]
   active: boolean
   tasks: Task[]
@@ -1411,7 +1651,7 @@ function SidebarProject({
   create: () => void
 }) {
   const key = 'projectExpanded.' + project.id
-  const [expanded, setExpanded] = useState(() => localStorage.getItem(key) !== 'false')
+  const [expanded, setExpanded] = useState(() => localStorage.getItem(key) === 'true')
   const [editing, edit] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const current = selectedTask?.project === project.id ? selectedTask.id : undefined
@@ -1424,11 +1664,17 @@ function SidebarProject({
   }, [current])
   async function manage(action: string, name?: string) {
     menu.current?.hidePopover()
-    if (await call('manageProject', { id: project.id, action, name })) edit(false)
+    if (!await call('manageProject', { id: project.id, action, name })) return
+    edit(false)
+    if (action === 'remove') {
+      localStorage.removeItem(key)
+      if (active) choose('')
+      toast('项目已移除，会话已归档，本地文件已保留。')
+    }
   }
   return (
     <div className="projectGroup">
-      <div className={active && !current ? 'project selected' : 'project'}>
+      <div className={active && (!current || !expanded) ? 'project selected' : 'project'}>
         <button className="projectToggle"
           aria-expanded={expanded}
           aria-label={(expanded ? '收起' : '展开') + project.name + '的会话'}
@@ -1449,50 +1695,67 @@ function SidebarProject({
             <button type="button" title="取消重命名" onClick={() => edit(false)}><X /></button>
           </form>
         ) : <>
-          <button className="projectName" onClick={() => { expand(true); choose(project.id) }}
+          <button className="projectName" onClick={() => choose(project.id)}
             title={project.name + '\n' + project.path}>
             <span>{project.name}</span>
             {project.pinned && <SessionPin size={12} />}
           </button>
-          {project.id === 'sample' ? <span className="mini">示例项目</span> : <>
-            <button className="projectMore" aria-label={'管理项目 ' + project.name}
-              title="管理项目" popoverTarget={'project-' + project.id}
-              onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
-              <Ellipsis />
+          {!expanded && tasks.some(t => t.phase === 'waiting')
+            ? <em title="等待授权">{tasks.filter(t => t.phase === 'waiting').length}</em>
+            : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
+          <button className="projectMore" aria-label={'管理项目 ' + project.name}
+            title="管理项目" popoverTarget={'project-' + project.id}
+            onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
+            <Ellipsis />
+          </button>
+          <div className="projectMenu" id={'project-' + project.id} popover="auto" ref={menu}>
+            <button onClick={() => { menu.current?.hidePopover(); create() }}>
+              <Plus />新建任务
             </button>
-            <div className="projectMenu" id={'project-' + project.id} popover="auto" ref={menu}>
-              <button onClick={() => { menu.current?.hidePopover(); expand(true); create() }}>
-                <Plus />新建任务
-              </button>
-              <button onClick={() => manage('pin')}>
-                <SessionPin />{project.pinned ? '取消置顶' : '置顶项目'}
-              </button>
-              <button onClick={() => { menu.current?.hidePopover(); edit(true) }}>
-                <Pencil />重命名
-              </button>
-              <button onClick={() => manage('hide')}><EyeOff />从侧栏隐藏</button>
-            </div>
-          </>}
+            <button onClick={() => manage('pin')}>
+              <SessionPin />{project.pinned ? '取消置顶' : '置顶项目'}
+            </button>
+            <button onClick={() => { menu.current?.hidePopover(); edit(true) }}>
+              <Pencil />重命名
+            </button>
+            {archiveCount > 0 && <button onClick={() => { menu.current?.hidePopover(); showArchive() }}>
+              <Archive />已归档会话<em>{archiveCount}</em>
+            </button>}
+            <button onClick={() => manage('hide')}><EyeOff />从侧栏隐藏</button>
+            <button title="归档所有会话，保留本地文件" onClick={() => manage('remove')}>
+              <FolderMinus />移除项目
+            </button>
+          </div>
         </>}
       </div>
       {expanded && (
-        <SidebarSessions tasks={tasks} current={current} open={open} sample={project.id === 'sample'} create={create} />
+        <SidebarSessions tasks={tasks} current={current} open={open} create={create} />
       )}
     </div>
   )
 }
 
 function App() {
+  const [palette, setPalette] = useState(false)
+  const [boardScope, setBoardScope] = useState(localStorage.boardScope || 'project')
+  const [clickedNotice, setClickedNotice] = useState('')
+  useEffect(() => bridge.onNotice(setClickedNotice), [])
   const [agentSettings, showAgents] = useState(false)
   const { state, toast: notice } = store()
   const [page, go] = useState('board'),
     [selected, select] = useState(localStorage.project || ''),
     [task, view] = useState(''),
-    [modal, show] = useState(false),
+    [modal, show] = useState<boolean | GitHubDraft>(false),
     [filter, setFilter] = useState(''),
     [query, setQuery] = useState(''),
     [small, fold] = useState(false),
     [theme, mode] = useState(localStorage.theme || 'light')
+  const [archiveProject, setArchiveProject] = useState('')
+  const archiveDialog = useRef<HTMLDialogElement>(null)
+  function showArchive(id: string) {
+    setArchiveProject(id)
+    archiveDialog.current?.showModal()
+  }
   const [ready, init] = useState(false)
   const [, tick] = useState(0)
   useEffect(() => {
@@ -1512,12 +1775,17 @@ function App() {
   }, [])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if (!modal && e.metaKey && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        setPalette(true)
+      }
       if (e.key === 'Escape') {
         if (document.querySelector(':popover-open')) return
         if (modal) show(false)
         else if (task) view('')
       }
-      if (e.metaKey && e.key === 'n') {
+      if (e.metaKey && e.key === 'n' && !modal) {
         e.preventDefault()
         show(true)
       }
@@ -1534,17 +1802,25 @@ function App() {
     localStorage.theme = theme
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
-  const project = state.projects.find((p) => p.id === selected) || state.projects[0] || sample
-  const demo = project.id === 'sample'
+  const projects = state.projects.filter(p => !p.removed)
+  const group = state.projectGroups?.find(g => g.id === boardScope)
+  const allProjects = boardScope === 'all' || !!group
+  const project = projects.find(p => p.id === selected) || projects.find(p => !p.hidden) || projects[0]
+  const counts = new Map<string, number>()
   const byProject = new Map<string, Task[]>()
-  for (const t of demo ? [...demos, ...state.tasks] : state.tasks) {
+  for (const t of state.tasks) {
+    if (t.archived || t.folded) counts.set(t.project, (counts.get(t.project) ?? 0) + 1)
     if (t.archived) continue
     const group = byProject.get(t.project)
     if (group) group.push(t)
     else byProject.set(t.project, [t])
   }
-  const tasks = byProject.get(project.id) ?? []
+  const tasks = project ? (byProject.get(project.id) ?? []) : []
   const chats = byProject.get('chat') ?? []
+  const projectTasks = projects.flatMap(p => byProject.get(p.id) ?? []).filter(t => !t.folded)
+  const visibleTasks = [...projectTasks, ...chats.filter(t => !t.folded)]
+  const visibleIds = new Set(visibleTasks.map(t => t.id))
+  const unread = state.notices?.filter(n => !n.read && visibleIds.has(n.task)) ?? []
   const selectedTask = tasks.find((t) => t.id === task) ?? chats.find(t => t.id === task)
   const independent = selectedTask?.project === 'chat' || page === 'chat'
   function nav(p: string) {
@@ -1554,8 +1830,16 @@ function App() {
     setFilter('')
   }
   function choose(id: string) {
+    setBoardScope('project')
+    localStorage.boardScope = 'project'
     select(id)
     localStorage.project = id
+    nav('board')
+  }
+  function selectScope(id: string) {
+    if (id && !id.startsWith('group-')) return choose(id)
+    localStorage.boardScope = id || 'all'
+    setBoardScope(id || 'all')
     nav('board')
   }
   async function add() {
@@ -1563,27 +1847,55 @@ function App() {
     if (id) choose(id)
     return id
   }
-  const pending = [...tasks, ...chats].filter((t) => lane(t.phase) === 0)
+  const pending = visibleTasks.filter(t => taskStatus(t).lane === 0)
   const side = [
     ['chat', '新聊天', MessageSquare],
     ['sessions', '全部会话', Search],
     ['board', '任务看板', Columns3],
+    ['github', 'GitHub', Github],
     ['inbox', '待处理', Inbox],
     ['schedules', '自动化', Clock3],
   ] as const
   const open = (t: Task) => {
+    if (t.folded && state.projects.some(p => p.id === t.project && p.removed)) {
+      void call('session', { id: t.id, action: 'restore' }).then(ok => {
+        if (ok) { choose(t.project); view(t.id) }
+      })
+      return
+    }
     if (t.archived) {
       toast('请在「全部会话」的归档中恢复此会话。')
       return
     }
-    if (t.project !== 'chat' && t.project !== project.id) choose(t.project)
-    go(t.project === 'chat' ? 'sessions' : 'board')
+    if (t.project !== 'chat' && t.project !== project?.id) {
+      select(t.project)
+      localStorage.project = t.project
+    }
+    if (!['inbox', 'notices', 'sessions', 'board', 'usage'].includes(page)) go(t.project === 'chat' ? 'sessions' : 'board')
     view(t.id)
   }
-  const visibleProjects: State['projects'] = demo ? [sample] : state.projects
+  useEffect(() => {
+    if (!clickedNotice || !ready) return
+    setClickedNotice('')
+    if (modal || document.querySelector('dialog[open]')) {
+      toast('有新的任务提醒，请在通知中心查看。')
+      return
+    }
+    const note = state.notices?.find(n => n.id === clickedNotice)
+    const target = visibleTasks.find(t => t.id === note?.task)
+    if (target) open(target)
+    else nav('notices')
+  }, [clickedNotice, ready])
+  useEffect(() => {
+    if (!selectedTask || document.hidden) return
+    const ids = unread.filter(n => n.task === selectedTask.id).map(n => n.id)
+    if (ids.length) void call('notices', { action: 'read', ids })
+  }, [selectedTask?.id, state.notices?.[0]?.id])
+  const globalBoard = allProjects && page === 'board' && !selectedTask
+  const inbox = page === 'inbox' || page === 'notices'
+  const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
-  const hiddenProjects = state.projects.filter(p => p.hidden)
-  const sampleMark = demo && <span className="mini">示例项目</span>
+  const hiddenProjects = projects.filter(p => p.hidden)
   return (
     <div className={'shell ' + (small ? 'small' : '')}>
       <div className="sidebar">
@@ -1596,7 +1908,7 @@ function App() {
           {side.map(([id, label, I]) => (
             <button
               key={id}
-              className={page === id && !task ? 'active' : ''}
+              className={(page === id || (inbox && id === 'inbox')) && !task ? 'active' : ''}
               onClick={() => nav(id)}
             >
               <I />
@@ -1616,8 +1928,10 @@ function App() {
             <SidebarProject
               key={p.id}
               project={p}
-              active={!independent && p === project}
+              active={!independent && !globalBoard && (!inbox || !!task) && p === project}
               tasks={byProject.get(p.id) ?? []}
+              archiveCount={counts.get(p.id) ?? 0}
+              showArchive={() => showArchive(p.id)}
               selectedTask={selectedTask}
               create={() => { choose(p.id); show(true) }}
               choose={choose}
@@ -1635,14 +1949,21 @@ function App() {
               ))}
             </details>
           )}
-          {chats.length > 0 && (
+          {(chats.length > 0 || counts.has('chat')) && (
             <div>
-              <span className="chatLabel">独立聊天</span>
+              <div className="row"><span className="chatLabel spacer">独立聊天</span>
+                {counts.has('chat') && <button className="projectMore" title="独立聊天的已归档会话"
+                  onClick={() => showArchive('chat')}><Archive /></button>}
+              </div>
               <SidebarSessions tasks={chats} current={selectedTask?.id} open={open} chat />
             </div>
           )}
         </nav>
         <div className="spacer" />
+        <dialog className="sessionArchive" ref={archiveDialog} aria-label="已归档会话" onClose={() => setArchiveProject('')}>
+          {archiveProject && <Sessions state={state} open={open} call={call} scope={archiveProject}
+            close={() => archiveDialog.current?.close()} />}
+        </dialog>
         <nav className="foot">
           <button onClick={add}>
             <FolderPlus />
@@ -1661,17 +1982,23 @@ function App() {
           </button>
           <span className="vert" />
           {independent ? <MessageSquare size={15} /> : <Folder size={15} />}
-          <strong>{independent ? '独立聊天' : page === 'sessions' ? 'abf' : project.name}</strong>
-          {!independent && page !== 'sessions' && sampleMark}
+          <strong>{independent ? '独立聊天' : globalBoard ? group?.name ?? '全部项目' :
+            (!selectedTask && (page === 'sessions' || page === 'usage' || inbox)) || !project ? 'abf' : project.name}</strong>
           <ChevronRight size={14} />
           <span>
             {selectedTask
               ? '任务会话'
               : page === 'settings'
                 ? '设置'
-                : side.find((x) => x[0] === page)?.[1]}
+                : page === 'notices' ? '通知中心' : page === 'usage' ? '用量统计' : side.find((x) => x[0] === page)?.[1]}
           </span>
           <div className="spacer" />
+          <button className="theme" title="命令面板 ⇧⌘P" onClick={() => setPalette(true)}><Command size={16} /></button>
+          <button className="theme" title="用量统计" onClick={() => nav('usage')}><ChartColumn size={17} /></button>
+          <button className="theme noticeBell" title="通知中心" aria-label={'通知中心，' + unread.length + ' 条未读'}
+            onClick={() => nav('notices')}>
+            <Bell size={17} />{!!unread.length && <b>{unread.length > 99 ? '99+' : unread.length}</b>}
+          </button>
           <button
             className="theme"
             title="切换外观"
@@ -1687,55 +2014,36 @@ function App() {
         {!ready ? (
           <div className="empty">正在连接本地后台…</div>
         ) : selectedTask ? (
-          <Detail
-            t={selectedTask}
-            key={selectedTask.id}
-            open={open}
-            back={() => nav(independent ? 'sessions' : 'board')}
-            create={() => show(true)}
-          />
+          <DraftGate key={selectedTask.id} id={selectedTask.id}>
+            {initial => <Detail t={selectedTask} initial={initial} open={open} back={() => view('')} />}
+          </DraftGate>
         ) : page === 'chat' ? (
-          <NewChat open={id => { go('sessions'); view(id) }} />
+          <DraftGate key="new-chat" id="new-chat">
+            {initial => <NewChat initial={initial} open={id => { go('sessions'); view(id) }} />}
+          </DraftGate>
         ) : page === 'sessions' ? (
           <Sessions state={state} open={open} call={call} />
         ) : page === 'board' ? (
-          <>
-            {demo && (
-              <div className="demo">
-                <div className="demoicon">
-                  <Layers3 size={18} />
-                </div>
-                <span>当前展示示例任务，打开本地项目即可开始协作。</span>
-                <div className="spacer" />
-                <button onClick={add}>
-                  打开项目 <ArrowUpRight size={15} />
-                </button>
-              </div>
-            )}
-            <Board
-              tasks={tasks}
-              open={open}
-              create={() => show(true)}
-              {...{ filter, setFilter, query, setQuery }}
-            />
-          </>
+          <Board
+            projects={projects}
+            scope={allProjects ? group?.id : project?.id}
+            setScope={selectScope}
+            tasks={allProjects ? projectTasks.filter(t => !group || group.projects.includes(t.project)).sort(recentFirst)
+              : tasks.filter(t => !t.folded)}
+            open={open}
+            create={() => show(true)}
+            {...{ filter, setFilter, query, setQuery }}
+          />
+        ) : page === 'github' ? (
+          <React.Suspense><GitHub key={project?.id} project={project} projects={projects} tasks={tasks} allTasks={projectTasks} open={open}
+            onOpen={id => { choose(id); nav('github') }} onDraft={show} /></React.Suspense>
         ) : page === 'schedules' ? (
           <Schedules state={state} call={call} open={open} />
-        ) : page === 'inbox' ? (
-          <div className="page">
-            <h1>待处理</h1>
-            <p>授权、计划和中断的任务会出现在这里。</p>
-            {pending.map((t) => (
-              <button className="initem" key={t.id} onClick={() => open(t)}>
-                <AgentName id={t.agent} />
-                <strong>{t.title}</strong>
-                <span className="spacer" />
-                <Tag t={t} />
-                <ChevronRight size={15} />
-              </button>
-            ))}
-            {!pending.length && <div className="blank">没有待处理任务</div>}
-          </div>
+        ) : page === 'usage' ? (
+          <Usage state={state} open={open} />
+        ) : inbox ? (
+          <InboxPage state={state} open={open} pending={pending} history={page === 'notices'} call={call}
+            toggle={history => nav(history ? 'notices' : 'inbox')} />
         ) : (
           <div className="page">
             <h1>设置</h1>
@@ -1764,12 +2072,9 @@ function App() {
                 onChange={e => call('notifications', { enabled: e.target.checked })} />Mac 通知 · 任务完成、失败、待确认或需要授权</label>
             </div>
             <Mobile state={state} call={call} />
-            {state.projects.some(p => p.id === project.id) && <Extensions key={project.id} project={project} call={call} />}
-            <div className="setup">
-              <h3>本地运行</h3>
-              <p>关闭窗口后继续执行，按 ⌘ Q 退出时暂停任务。重新打开后在「待处理」中继续。</p>
-              <p>聊天、任务与 Git 工作区保存在本机。模型服务会收到任务内容及执行所需的上下文。</p>
-            </div>
+            {project && <div className="setup"><h3>{project.name}</h3><ProjectMemory project={project} /></div>}
+            {project && <Extensions key={project.id} project={project} call={call} />}
+            <Resident />
             <div className="setup">
               <h3>GitHub CLI</h3>
               <p>
@@ -1782,9 +2087,24 @@ function App() {
           </div>
         )}
       </main>
+      {palette && <Palette tasks={visibleTasks} projects={projects} choose={choose} open={open}
+        close={() => setPalette(false)} actions={[
+          { name: '新建任务', icon: Plus, detail: '⌘ N', run: () => show(true) },
+          { name: '全部项目看板', icon: Columns3, detail: '跨项目', run: () => selectScope('') },
+          ...(state.projectGroups ?? []).map(g => ({ name: g.name, icon: Folder, detail: '项目组', run: () => selectScope(g.id) })),
+          ...side.map(([id, name, icon]) => ({ name, icon, detail: id === 'sessions' ? '⌘ K' : '导航', run: () => nav(id) })),
+          { name: '通知中心', icon: Bell, detail: unread.length + ' 条未读', run: () => nav('notices') },
+          { name: '用量统计', icon: ChartColumn, detail: '导航', run: () => nav('usage') },
+          { name: '打开项目', icon: FolderPlus, detail: '操作', run: () => void add() },
+          { name: '设置', icon: Settings2, detail: '导航', run: () => { showAgents(false); nav('settings') } },
+          { name: 'Agent 管理', icon: Boxes, detail: '设置', run: () => { showAgents(true); nav('settings') } },
+          { name: '切换外观', icon: Sun, detail: '深色 / 浅色', run: () => mode(theme === 'light' ? 'dark' : 'light') },
+        ]} />}
       {modal && (
         <NewTask
-          current={project.id}
+          current={globalBoard && group && !group.projects.includes(project?.id) ?
+            projects.find(p => group.projects.includes(p.id))?.id ?? '' : project?.id ?? ''}
+          draft={typeof modal === 'object' ? modal : undefined}
           close={() => show(false)}
           add={add}
           open={(id, p) => {

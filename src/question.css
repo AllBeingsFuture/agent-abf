@@ -1,0 +1,19 @@
+.question { border-color: var(--blue); overflow-wrap: anywhere; line-height: 1.6; user-select: text; }
+.question strong, .question p, .question legend { white-space: pre-wrap; }
+.question fieldset { min-width: 0; border: none; margin: 0; padding: 0; }
+.question fieldset.questionField { margin: 14px 0; }
+.question legend { font-size: 13px; font-weight: 550; padding: 0; max-width: 100%; }
+.question small { font-size: 11px; font-weight: normal; color: var(--grey); }
+.question .hint { margin: 4px 0 8px; }
+.question .row { gap: 10px; margin-top: 10px; }
+.question [role='alert'] { color: var(--red); font-size: 13px; }
+.question .questionField :is(textarea, select, input[type='number']) { width: 100%; margin-top: 5px; min-height: 32px;
+  font: inherit; font-size: 13px; background: var(--white); padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; }
+.questionChoices { display: grid; gap: 6px; margin-top: 6px; }
+.questionChoices label { border: 1px solid var(--line); padding: 8px 10px; border-radius: 8px; display: flex; gap: 10px;
+  font-size: 13px; align-items: flex-start; cursor: pointer; }
+.questionChoices label:has(:checked) { background: var(--note); border-color: var(--blue); }
+.questionChoices label input:is([type='radio'],[type='checkbox']) { appearance: auto; margin: 3px 0; padding: 0;
+  flex: none; width: 14px; height: 14px; min-height: 0; accent-color: var(--blue); }
+.questionChoices small { display: block; }
+.questionChoices button { justify-self: start; font-size: 12px; color: var(--blue); }

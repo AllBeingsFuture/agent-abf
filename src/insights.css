@@ -1,0 +1,82 @@
+.boardOverview {
+  margin: -6px 28px 13px;
+  font-size: 12px;
+  color: var(--grey);
+}
+.boardCounts, .overlapRow, .overlapConfirm {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.boardCounts b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+.boardCounts > button {
+  gap: 5px;
+  color: var(--amber);
+}
+.boardCounts > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.boardCounts > button.jobCount { color: var(--blue); }
+.fileOverlaps {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  max-height: 23vh;
+  overflow: auto;
+}
+.overlapRow {
+  gap: 8px 12px;
+  border-top: 1px solid var(--thin);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.overlapRow code, .overlapConfirm span {
+  overflow-wrap: anywhere;
+  flex: 1 0 200px;
+  color: var(--text);
+  user-select: text;
+}
+.overlapRow button { color: var(--blue); }
+.overlapConfirm { flex-basis: 100%; }
+.cardInsights {
+  color: var(--grey);
+  line-height: 1.65;
+  font-size: 11px;
+  margin-top: 5px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.cardInsights b { font-weight: 500; color: var(--green); }
+.cardInsights b + b, .card .context.issue { color: var(--red); }
+.card .context.ready { color: var(--green); }
+.cardInsights code, .card .context > span:last-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cardInsights + .cardbottom { margin-top: 9px; }
+.aslist .card {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) minmax(0, 18%) minmax(0, 22%) minmax(0, 20%);
+  gap: 12px;
+}
+.aslist .cardtop, .aslist .context, .aslist .cardbottom {
+  width: auto;
+  min-width: 0;
+}
+.aslist .cardtop {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.aslist .cardInsights { margin: 0; }
+.aslist .cardbottom { grid-column: 5; margin-top: 0; }
+.aslist .card:not(:has(.cardInsights)) h3 { grid-column: 2 / 4; }
+@media (max-width: 1280px) {
+  .boardOverview { margin-inline: 18px; }
+}

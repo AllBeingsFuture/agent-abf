@@ -1,0 +1,40 @@
+.inspector .memoryButton {
+  width: 100%;
+  margin-top: 12px;
+}
+.projectMemory {
+  width: min(570px, 92vw);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 22px;
+  color: var(--text);
+  background: var(--white);
+  box-shadow: 0 14px 52px #101a3833;
+  -webkit-app-region: no-drag;
+}
+.projectMemory[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.projectMemory::backdrop { background: #11182855; }
+.projectMemory h3 { margin: 0; flex: none; }
+.projectMemory .memoryProject {
+  color: var(--grey);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projectMemory small { color: var(--grey); font-size: 12px; line-height: 1.55; }
+.projectMemory textarea {
+  min-height: min(36vh, 270px);
+  line-height: 1.65;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.projectMemory textarea:focus { border-color: var(--blue); }
+.projectMemory label { cursor: pointer; }
+.projectMemory input { margin: 0; accent-color: var(--primary); }
+.projectMemory .memoryDelete, .projectMemory [role='alert'] { color: var(--red); }

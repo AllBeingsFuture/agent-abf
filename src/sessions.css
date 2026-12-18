@@ -67,3 +67,29 @@
   color: var(--sub);
   font-size: 11px;
 }
+.sessionArchive {
+  width: min(560px, 90vw);
+  max-height: 75vh;
+  padding: 0;
+  color: var(--text);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px #0002;
+  -webkit-app-region: no-drag;
+}
+.sessionArchive::backdrop { background: #10183055; }
+.sessionArchive .sessions { padding: 6px 22px 20px; height: auto; }
+.sessionArchive h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.archiveCleanup {
+  display: grid;
+  gap: 11px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.archiveCleanup label { overflow-wrap: anywhere; cursor: pointer; }
+.archiveCleanup small { display: block; font-size: 11px; margin-top: 3px; color: var(--grey); }
+.archiveCleanup .ready, .archiveCleanup .released { color: var(--green); }

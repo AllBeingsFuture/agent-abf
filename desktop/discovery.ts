@@ -5,15 +5,36 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import type { LocalCli } from './shared.js'
 
-type Spec = { id: string; name: string; override?: string; args?: string[] }
+type Spec = { id: string; name: string; override?: string; args?: string[]; alias?: string; pathOnly?: boolean }
 const catalog: Spec[] = [
   { id: 'codex', name: 'Codex', override: 'CODEX_PATH' },
   { id: 'claude', name: 'Claude Code', override: 'CLAUDE_CODE_EXECUTABLE' },
   { id: 'opencode', name: 'OpenCode', args: ['acp'] },
   { id: 'gemini', name: 'Gemini CLI', args: ['--acp'] },
   { id: 'copilot', name: 'GitHub Copilot', args: ['--acp'] },
-  { id: 'cursor-agent', name: 'Cursor Agent' },
-  { id: 'goose', name: 'Goose' },
+  { id: 'cursor-agent', name: 'Cursor Agent', args: ['acp'] },
+  { id: 'goose', name: 'Goose', args: ['acp'] },
+  { id: 'qwen', name: 'Qwen Code', args: ['--acp'] },
+  { id: 'kimi', name: 'Kimi CLI', args: ['acp'] },
+  { id: 'auggie', name: 'Auggie', args: ['--acp'] },
+  { id: 'kiro-cli', name: 'Kiro CLI', args: ['acp'] },
+  { id: 'kilocode', name: 'Kilo Code', alias: 'kilo', args: ['acp'] },
+  { id: 'vibe-acp', name: 'Mistral Vibe', args: [] },
+  { id: 'droid', name: 'Factory Droid', args: ['exec', '--output-format', 'acp-daemon'] },
+  { id: 'grok', name: 'Grok Build', args: ['agent', 'stdio'] },
+  { id: 'kimchi', name: 'Kimchi', args: ['--mode', 'acp'] },
+  { id: 'omp', name: 'OMP', args: ['acp'] },
+  { id: 'mcode', name: 'MiniMax Code', args: ['acp'] },
+  { id: 'mimo', name: 'MiMo Code', args: ['acp'] },
+  { id: 'devin', name: 'Devin', args: ['acp'] },
+  { id: 'interpreter', name: 'Open Interpreter', args: ['acp', '-c', 'check_for_update_on_startup=false'] },
+  { id: 'stakpak', name: 'Stakpak', args: ['acp'] },
+  { id: 'prime-agent', name: 'Prime Agent', args: ['--mode', 'acp'] },
+  { id: 'openhands', name: 'OpenHands', args: ['acp'] },
+  // These short names are also used by unrelated tools. Finding a path must
+  // not execute a distributed shell, a JSON viewer or an editor at startup.
+  { id: 'dsh', name: 'DeepSeek Harness', args: ['--profile', 'acp'], pathOnly: true },
+  { id: 'fx', name: 'Vercel fx', args: ['acp', '--permission-mode', 'ask'], pathOnly: true },
 ]
 
 function versions(root: string, preferred = '') {
@@ -67,7 +88,12 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   const dirs = path.split(':').filter(isAbsolute)
   if (id === 'claude') dirs.push(join(home, '.claude/local'))
   if (id === 'opencode') dirs.push(join(home, '.opencode/bin'))
-  return dirs.map((dir) => join(dir, id)).find(executable)
+  return dirs.map((dir) => join(dir, id)).find(executable) ??
+    (spec.alias ? dirs.map(dir => join(dir, spec.alias!)).find(executable) : undefined)
+}
+
+function unverified(spec: Spec, file: string) {
+  return !!spec.pathOnly || !!spec.alias && file.endsWith('/' + spec.alias)
 }
 
 function query(file: string, args: string[], path: string, cwd: string) {
@@ -102,6 +128,7 @@ function skipsOpenAILogin(home: string, env: NodeJS.ProcessEnv) {
 
 async function inspect(spec: Spec, file: string, path: string, cwd: string, env: NodeJS.ProcessEnv): Promise<LocalCli> {
   const { id, name, args } = spec
+  if (unverified(spec, file)) return { id, name, args, path: file, auth: 'unknown', unverified: true }
   const run = (...args: string[]) => query(file, args, path, cwd)
   const raw = await run('--version')
   const version = raw.match(/\b(?:v)?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1]

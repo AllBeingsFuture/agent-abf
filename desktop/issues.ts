@@ -3,12 +3,17 @@ import type { Project } from './shared.js'
 
 type Issue = { number: number; title: string; body: string; url: string }
 
-export async function issues(project: Project): Promise<Issue[]> {
-  if (!project?.base) throw Error('请选择 Git 仓库。')
+export async function githubRepo(project: Pick<Project, 'base' | 'path' | 'removed'>): Promise<string> {
+  if (!project?.base || project.removed) throw Error('请选择 Git 仓库。')
   const origin = await git(project.path, 'remote', 'get-url', 'origin').catch(() => '')
   const repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(origin)?.[1]
-  if (!repo) throw Error('请使用 origin 指向 github.com 的项目。')
+  if (!repo || /^\.+$/.test(repo.split('/')[1])) throw Error('请使用 origin 指向 github.com 的项目。')
 
+  return repo
+}
+
+export async function issues(project: Project): Promise<Issue[]> {
+  const repo = await githubRepo(project)
   // Pin the repository explicitly so an inherited GH_REPO cannot redirect the lookup.
   const raw = await cmd(
     project.path, 'gh', 'issue', 'list', '--repo', 'github.com/' + repo,

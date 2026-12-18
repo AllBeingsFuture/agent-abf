@@ -23,7 +23,7 @@ async function setup(ctx) {
   const prompts = []
   e.connect = async (t) => ({
     async send(text) {
-      prompts.push({ text, agent: t.agent, role: t.role })
+      prompts.push({ text, instructions: e.sessionInstructions(t), agent: t.agent, role: t.role })
       let reply = 'ok'
       if (t.role === 'lead' && !t.summary)
         reply = JSON.stringify({ tasks: [{ title: 'A', agent: 'claude', brief: 'build' }] })
@@ -102,9 +102,9 @@ test('independent planner, executor, bounded review and language-neutral summary
   await e.command('launch', { id })
   await settle(e)
   assert.deepEqual(prompts.map((p) => p.agent), ['claude', 'codex', 'claude', 'codex', 'claude', 'claude'])
-  assert.ok(prompts.every((p) => p.text.includes('Prefer ESM')))
-  assert.match(prompts[3].text, /重新运行相关测试/)
-  assert.doesNotMatch(prompts.at(-1).text, /用中文/)
+  assert.ok(prompts.every(p => p.instructions.includes('Prefer ESM') && !p.text.includes('Prefer ESM')))
+  assert.match(prompts[3].text, /rerun relevant tests/)
+  assert.match(prompts.at(-1).text, /in the user’s language/)
   assert.equal(e.task(id).phase, 'done')
   const worker = e.state.tasks.find((t) => t.parent === id)
   assert.equal(worker.fixCount, 1)

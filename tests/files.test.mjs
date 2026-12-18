@@ -46,6 +46,25 @@ test('workspace paths reject traversal, symlinks, hard links and .git', async (c
   await assert.rejects(files('fileList', t, { path: 'link' }))
 })
 
+test('workspace mentions enumerate local names and skill entry points without reading hidden data or following links', async ctx => {
+  const t = await fixture(ctx)
+  for (const path of ['src/Order Page.tsx', 'README.md', '.agents/skills/check/SKILL.md', '.codex/skills/demo/SKILL.md',
+    '.claude/skills/nested/data.json', '.codex/config.toml', '.git/config', 'src/.env', 'node_modules/ignored.js',
+    'build/private.txt', 'bad\nname.txt']) {
+    await mkdir(join(t.cwd, path, '..'), { recursive: true })
+    await writeFile(join(t.cwd, path), 'private file content')
+  }
+  const outside = join(t.dir, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, 'SKILL.md'), 'private file content')
+  await symlink(outside, join(t.cwd, 'elsewhere'))
+  await symlink(outside, join(t.cwd, '.agents/skills/external'))
+  await symlink(join(outside, 'SKILL.md'), join(t.cwd, 'linked.md'))
+  const refs = await files('fileReferences', t, { path: outside })
+  assert.equal(refs.truncated, false)
+  assert.deepEqual(refs.paths.sort(), ['.agents/skills/check/SKILL.md', '.codex/skills/demo/SKILL.md', 'README.md', 'src/Order Page.tsx'])
+})
+
 test('manual cleanup requires a merged, completely clean worktree and allows reopening', async (ctx) => {
   const { dir, cwd } = await fixture(ctx)
   await git(cwd, 'init', '-b', 'main')

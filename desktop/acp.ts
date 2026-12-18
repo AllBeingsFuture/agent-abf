@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { cliPath, macPath } from './discovery.js'
 export { macPath } from './discovery.js'
 import { Readable, Writable } from 'node:stream'
@@ -9,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   type ClientConnection,
   type RequestPermissionRequest,
+  type CreateElicitationRequest,
   type SessionUpdate,
   type SessionConfigOption,
   type SessionModeState,
@@ -25,9 +26,30 @@ export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T
   ]).finally(() => clearTimeout(timer))
 }
 export interface Hooks {
+  cursors?: boolean
+  question?: (q: CreateElicitationRequest, signal: AbortSignal) => Promise<import('./questions.js').AnswerResult>
+  usage?: (tokens?: import('./usageTypes.js').ReportedTokens) => void
   update: (u: SessionUpdate) => void
   ask: (q: RequestPermissionRequest) => Promise<string | null>
 }
+
+// Earlier ACP providers expose models beside modes. New config options take
+// precedence when present, even if both shapes arrive in the same response.
+function legacyModels(raw: unknown): SessionControl | undefined {
+  if (!raw || typeof raw !== 'object' || !('currentModelId' in raw) || typeof raw.currentModelId !== 'string' ||
+      !('availableModels' in raw) || !Array.isArray(raw.availableModels)) return
+  const seen = new Set<string>()
+  const options: SessionControl['options'] = []
+  for (const row of raw.availableModels) {
+    if (!row || typeof row.modelId !== 'string' || !row.modelId.trim() || seen.has(row.modelId)) continue
+    seen.add(row.modelId)
+    options.push({ id: row.modelId, name: typeof row.name === 'string' && row.name ? row.name : row.modelId,
+      description: typeof row.description === 'string' ? row.description : undefined })
+  }
+  if (seen.has(raw.currentModelId))
+    return { kind: 'model', key: 'model', value: raw.currentModelId, options, legacy: true }
+}
+
 export class Link {
   child: ChildProcessWithoutNullStreams
   conn: ClientConnection
@@ -35,13 +57,21 @@ export class Link {
   diagnostic = ''
   closed = false
   load = false
+  private restoreMethod?: 'session/load' | 'session/resume'
+  private readonly stakpak: boolean
   supportsImages = false
+  supportsHistory = false
+  supportsSteering = false
+  private reading?: { id: string; update: (value: SessionUpdate) => void }
+  private supportsSystemPrompt = false
+  private earlyCommands?: { id: string; update: SessionUpdate }
+  private firstPromptPrefix = ''
   constructor(
     agent: Agent,
     cwd: string,
     root: string,
     host: string,
-    hooks: Hooks,
+    private hooks: Hooks,
     codexMode: import('./permissions.js').CodexMode = 'workspace-write',
   ) {
     const builtin = !agent.exe
@@ -56,6 +86,7 @@ export class Link {
           ),
         ]
       : agent.args || []
+    this.stakpak = basename(agent.exe || '') === 'stakpak' && args[0] === 'acp'
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: macPath() }
     for (const k of Object.keys(env))
       if (k.startsWith('RELAY_') || k === 'NODE_OPTIONS' || k.startsWith('ELECTRON_')) delete env[k]
@@ -85,7 +116,21 @@ export class Link {
     this.child.stdin.on('error', () => {})
     const app = new ClientApp()
       .onNotification('session/update', ({ params }) => {
-        if (params.sessionId === this.session && !this.closed) hooks.update(params.update)
+        if (this.closed) return
+        if (this.reading?.id === params.sessionId) {
+          this.reading.update(params.update)
+          return
+        }
+        if (this.session && params.sessionId === this.session) hooks.update(params.update)
+        // Some adapters advertise commands before returning session/new.
+        // Never replay history or permission requests from session/load.
+        else if (!this.session && params.update.sessionUpdate === 'available_commands_update')
+          this.earlyCommands = { id: params.sessionId, update: params.update }
+      })
+      .onRequest('elicitation/create', async ({ params, signal }) => {
+        if (params.mode !== 'form' || !hooks.question || !this.session || this.closed || signal.aborted ||
+            !('sessionId' in params) || params.sessionId !== this.session) return { action: 'cancel' as const }
+        return hooks.question(params, signal)
       })
       .onRequest('session/request_permission', async ({ params }) => {
         const id =
@@ -108,32 +153,65 @@ export class Link {
     const info = await deadline(
       this.conn.agent.request('initialize', {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {},
+        clientCapabilities: this.hooks.question ? {
+          elicitation: { form: {} }, plan: {}, session: { compaction: {}, notices: {}, promptSuggestions: {},
+            ...(this.hooks.cursors ? { cursors: {}, rewind: {} } : {}) },
+        } : {},
         clientInfo: { name: 'abf', version: '0.1.0' },
       }),
       30000,
       'ACP 握手',
     )
     if (info.protocolVersion !== PROTOCOL_VERSION) throw Error('ACP 协议版本不兼容')
-    this.load = !!info.agentCapabilities?.loadSession
+    this.supportsSystemPrompt = !!info.agentCapabilities?.sessionCapabilities?.systemPrompt
+    // The Stakpak ACP preset can acknowledge loadSession without restoring
+    // context. Keep its live process instead of parking a lossy connection.
+    this.restoreMethod = info.agentCapabilities?.loadSession && !this.stakpak ? 'session/load' :
+      info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : undefined
+    this.load = !!this.restoreMethod
     this.supportsImages = !!info.agentCapabilities?.promptCapabilities?.image
+    const read = info._meta?.sessionRead as { supported?: unknown } | undefined
+    this.supportsHistory = !!info.agentCapabilities?.sessionCapabilities?.list && read?.supported === true
+    this.supportsSteering = (info._meta?.steering as { supported?: unknown } | undefined)?.supported === true
     return {
       name: info.agentInfo?.name || 'ACP',
       version: info.agentInfo?.version || '',
       load: this.load,
+      images: this.supportsImages,
+      history: this.supportsHistory,
+      steering: this.supportsSteering,
+      systemPrompt: this.supportsSystemPrompt,
       auth: (info.authMethods || []).map((x) => ({ id: x.id, name: x.name })),
     }
   }
-  async start(cwd: string, previous?: string) {
-    if (previous && !this.load)
+  async readHistory(cwd: string, id: string, update: (value: SessionUpdate) => void) {
+    if (!this.supportsHistory || this.session || this.reading) throw Error('无法只读查看历史。')
+    // This extension replays session/update frames without taking a writer
+    // lock or starting a prompt. Never use session/load as an import fallback.
+    this.reading = { id, update }
+    try {
+      await deadline(this.conn.agent.request('_session/read', { cwd, sessionId: id }), 30000, '读取历史')
+    } finally {
+      this.reading = undefined
+    }
+  }
+  async start(cwd: string, previous?: string, instructions = '') {
+    if (previous && !this.restoreMethod)
       throw Error('此适配器不支持恢复。请选择「新会话继续」带入最近的对话。')
-    const p = { cwd, mcpServers: [] }
+    const p = {
+      cwd, mcpServers: [],
+      ...(instructions && this.supportsSystemPrompt ? {
+        systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: instructions }] },
+      } : {}),
+    }
+    // Legacy adapters retain the first prompt in the restored conversation.
+    this.firstPromptPrefix = !previous && !this.supportsSystemPrompt && instructions ? instructions + '\n\n' : ''
     const info:
       | import('@agentclientprotocol/sdk/unstable').LoadSessionResponse
       | import('@agentclientprotocol/sdk/unstable').NewSessionResponse = previous
       ? await deadline(
           this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').LoadSessionResponse>(
-            'session/load',
+            this.restoreMethod!,
             { ...p, sessionId: previous },
           ),
           60000,
@@ -141,11 +219,15 @@ export class Link {
         )
       : await deadline(this.conn.agent.request('session/new', p), 60000, '创建会话')
     this.session = previous || ('sessionId' in info ? String(info.sessionId) : '')
+    if (this.earlyCommands?.id === this.session && !this.closed) this.hooks.update(this.earlyCommands.update)
+    this.earlyCommands = undefined
     this.modes = info.modes
+    this.legacyModel = legacyModels('models' in info ? info.models : undefined)
     return { session: this.session, ...this.configure(info.configOptions || []) }
   }
   private modes?: SessionModeState | null
   private modelControl?: SessionControl
+  private legacyModel?: SessionControl
   configure(config: SessionConfigOption[]) {
     const controls: SessionControl[] = []
     this.modelControl = undefined
@@ -165,6 +247,8 @@ export class Link {
       if (kind === 'model') this.modelControl = control
       else controls.push(control)
     }
+    if (this.modelControl) this.legacyModel = undefined
+    else this.modelControl = this.legacyModel
     if (this.modes?.availableModes.length && !controls.some((c) => c.kind === 'mode')) {
       controls.push({
         key: 'mode',
@@ -180,6 +264,14 @@ export class Link {
   }
   async setControl(control: SessionControl | undefined, value: string) {
     if (!control?.options.some((o) => o.id === value)) throw Error('此选项已不可用。')
+    if (control.legacy && control.kind === 'model') {
+      await deadline(this.conn.agent.request('session/set_model', {
+        sessionId: this.session, modelId: value,
+      }), 30000, '切换模型')
+      if (this.modelControl !== control) throw Error('模型选项已变化，请重新检查。')
+      control.value = value
+      return { model: value }
+    }
     if (control.legacy) {
       await deadline(this.conn.agent.request('session/set_mode', {
         sessionId: this.session, modeId: value,
@@ -196,19 +288,34 @@ export class Link {
   setModel(value: string) {
     return this.setControl(this.modelControl, value)
   }
+  async rewind(cursorId: string) {
+    if (!this.session || !this.hooks.cursors || this.closed) throw Error('当前连接无法回退。')
+    await deadline(this.conn.agent.request('session/rewind', { sessionId: this.session, cursorId }), 20000, '会话回退')
+  }
+  async steer(text: string) {
+    if (!this.supportsSteering || !this.session || this.closed) throw Error('当前连接不支持即时补充。')
+    const result = await deadline(this.conn.agent.request<{ outcome: string }>('_session/steering', {
+      sessionId: this.session, prompt: [{ type: 'text', text }],
+      _meta: { steering: { idleBehavior: 'promptRequired' } },
+    }), 15000, '即时补充')
+    if (result?.outcome === 'promptRequired') throw Error('本轮已经结束，草稿已保留。')
+    if (result?.outcome !== 'injected') throw Error('无法确认是否送达，草稿已保留，请先核对会话。')
+  }
   async send(text: string, images: string[] = []) {
     if (images.length && !this.supportsImages) throw Error('当前 Agent 未声明支持图片，请更换 Agent 或仅发送文字。')
     const started = performance.now()
     const result = await this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').PromptResponse>('session/prompt', {
       sessionId: this.session,
       prompt: [
-        { type: 'text', text },
+        { type: 'text', text: this.firstPromptPrefix + text },
         ...images.map((data) => ({ type: 'image' as const, mimeType: data.startsWith('iVBOR') ? 'image/png' : 'image/jpeg', data })),
       ],
     })
+    this.firstPromptPrefix = ''
     if (result.stopReason !== 'end_turn') throw Error('本轮停止 · ' + result.stopReason)
     const elapsed = performance.now() - started
     const usage = result.usage
+    this.hooks.usage?.(usage ?? undefined)
     if (!usage) return
     const reads = usage.cachedReadTokens
     const input = usage.inputTokens + (reads ?? 0) + (usage.cachedWriteTokens ?? 0)

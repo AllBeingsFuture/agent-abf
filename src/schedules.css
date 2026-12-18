@@ -11,6 +11,33 @@
   flex: 1;
   overflow-wrap: anywhere;
 }
+.scheduleOptions, .scheduleStarters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.scheduleStarters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 20px;
+}
+.scheduleStarters button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  text-align: left;
+  padding: 14px 12px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  border-radius: 12px;
+}
+.scheduleStarters button:hover { border-color: var(--blue); }
+.scheduleStarters svg { color: var(--blue); }
+.scheduleStarters span { grid-column: 2; font-size: 11px; color: var(--grey); }
+.scheduleOptions label, .scheduleOptions select { min-width: 0; width: 100%; }
+.scheduleWeek { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.scheduleWeek button { border: 1px solid var(--line); border-radius: 8px; padding: 7px 2px; color: var(--grey); }
+.scheduleWeek button[aria-pressed=true] { border-color: var(--blue); background: var(--active); color: var(--blue); }
+.scheduleHeader { flex-wrap: wrap; }
+.scheduleConfirm { font-size: 12px; margin: 10px 0; }
 .schedules summary {
   cursor: pointer;
   color: var(--grey);

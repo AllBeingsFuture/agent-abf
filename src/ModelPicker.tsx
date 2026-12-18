@@ -5,12 +5,12 @@ import './model-picker.css'
 
 const levels = new Map([
   ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'],
-  ['max', '最大'], ['ultra', '极高'], ['persistent', '持续'],
+  ['max', '最大'], ['ultra', '极高'], ['persistent', '持续'], ['off', '关闭'],
 ])
 const levelName = (name: string) => levels.get(name.toLowerCase()) ?? name
 
 type Props = {
-  task: Task
+  task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session' | 'contextUsage'>
   disabled: boolean
   pending: boolean
   change: (op: string, data: object) => Promise<unknown>

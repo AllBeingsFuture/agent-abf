@@ -1,0 +1,54 @@
+.agentPlan {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--grey);
+  background: var(--white);
+  font-size: 12px;
+  user-select: text;
+}
+.agentPlan summary { cursor: pointer; color: var(--text); font-weight: 560; }
+.agentPlan summary span {
+  display: block;
+  margin-top: 6px;
+  color: var(--blue);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agentPlan progress { display: block; width: 100%; height: 6px; margin-top: 10px; accent-color: var(--blue); }
+.agentPlan ol { padding: 0; margin: 10px 0 0; }
+.agentPlan li { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; line-height: 1.6; margin-top: 6px; }
+.agentPlan svg { flex: none; position: relative; top: 2px; }
+.agentPlan .in_progress { color: var(--blue); }
+.agentPlan .completed svg { color: var(--green); }
+.agentPlan .planText, .agentHint { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; user-select: text; }
+.agentPlan .planText { margin: 8px 0 2px; max-height: 280px; overflow: auto; }
+.agentHint { padding: 10px 12px; border-left: 3px solid var(--blue); background: var(--note); margin-block: 10px; }
+.agentHint.warning { border-left-color: var(--amber); }
+.agentHint.error { border-left-color: var(--red); }
+.agentHints { display: flex; align-items: flex-start; flex-direction: column; gap: 6px; margin-block: 12px; }
+.agentHints small { color: var(--grey); font-size: 11px; }
+.agentHints button { max-width: 100%; display: block; text-align: left; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; font-size: 12px; line-height: 1.6; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; }
+.agentHints button:hover { color: var(--blue); border-color: currentColor; }
+.composer { position: relative; }
+.agentCommands {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(100%, 480px);
+  max-height: min(30vh, 250px);
+  overflow: auto;
+  z-index: 2;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  box-shadow: 0 4px 18px #1018281f;
+}
+.agentCommands button { width: 100%; justify-content: start; font-size: 12px; text-align: left; padding: 9px; border-radius: 6px; }
+.agentCommands button[aria-selected=true] { color: var(--blue); background: var(--note); }
+.agentCommands :is(b,span,small) { overflow: hidden; text-overflow: ellipsis; }
+.agentCommands span { color: var(--grey); flex: 1; }

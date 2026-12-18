@@ -1,0 +1,72 @@
+.ghHub {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  padding: 0 22px 18px;
+}
+.ghTop { padding-top: 18px; gap: 10px; }
+.ghHub select {
+  background: var(--white);
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 8px;
+  max-width: 170px;
+}
+.ghRepoName,.ghMeta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--grey);
+}
+.ghRepoName { user-select: text; }
+.ghHub .ghTabs { padding: 0; border-color: var(--line); gap: 24px; }
+.ghHub .ghTabs button { font-weight: 570; gap: 6px; }
+.ghBar { padding: 12px 0; color: var(--grey); font-size: 12px; }
+.ghBar .search { height: 31px; width: min(42%, 310px); flex: initial; color: var(--grey); }
+.ghBar input { flex: 1; color: var(--text); }
+.ghBar .search:focus-within { border-color: var(--blue); }
+.ghProblem { color: var(--red); padding: 0 0 10px; }
+.ghSplit {
+  display: grid;
+  grid-template-columns: minmax(280px, 40%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--white);
+  box-shadow: var(--shadow);
+}
+.ghLeft,.ghRight { display: flex; min-height: 0; flex-direction: column; }
+.ghLeft { border-right: 1px solid var(--line); }
+.ghRows { overflow: auto; flex: 1; }
+.ghEmpty { display: grid; justify-items: center; align-content: center; flex: 1; min-height: 120px; gap: 12px; color: var(--grey); }
+.ghRow {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--thin);
+  border-left: 3px solid transparent;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 5px;
+}
+.ghRow:hover { background: var(--bg); }
+.ghRow[aria-pressed=true] { border-left-color: var(--blue); background: var(--note); }
+.ghRow:focus-visible { outline-offset: -2px; }
+.ghRow b { line-height: 1.48; font-weight: 550; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ghRow .row { font-size: 11px; color: var(--grey); }
+.ghMark { font-weight: 550; }
+.gh-failure,.gh-failed,.gh-timed_out { color: var(--red); }
+.gh-pending,.gh-in_progress { color: var(--amber); }
+.gh-success,.gh-passed { color: var(--green); }
+.ghPager { flex: none; padding: 9px 10px; border-top: 1px solid var(--thin); justify-content: space-between; font-size: 12px; color: var(--grey); }
+.ghLinks,.ghTaskBar { font-size: 12px; padding: 8px 16px; color: var(--grey); background: var(--bg); overflow-x: auto; flex: none; white-space: nowrap; }
+.ghLinks button,.ghTaskBar [aria-pressed=true] { color: var(--blue); }
+.ghRight .githubDetail,.thread .githubDetail { height: auto; }
+.ghHub .githubIntake[open] { max-height: 34%; overflow-y: auto; flex: none; }
+.ghImport { line-height: 1.6; border-radius: 8px; background: var(--note); padding: 10px; color: var(--grey); overflow-wrap: anywhere; }

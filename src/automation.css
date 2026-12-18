@@ -1,0 +1,26 @@
+.automationOptions .row { gap: 12px; }
+.automationOptions .inline select { flex: 0 0 auto; }
+.automationStatus {
+  margin-top: 14px;
+  border-top: 1px solid var(--thin);
+  padding-top: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--grey);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.automationStatus .row { justify-content: space-between; }
+.automationStatus .passed { color: var(--green); }
+.automationStatus .failed { color: var(--red); }
+.automationStatus .running { color: var(--blue); }
+.automationStatus summary { cursor: pointer; }
+.automationStatus code,
+.automationStatus pre {
+  user-select: text;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow: auto;
+}

@@ -11,12 +11,13 @@
     "start": "npm run build && electron .",
     "test": "npm run build && node --test tests/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
-    "test:ui": "npm run build && node scripts/smoke.mjs"
+    "test:ui": "npm run build && node scripts/smoke.mjs && node scripts/preview-smoke.mjs && node scripts/github-smoke.mjs && node scripts/workbench-smoke.mjs && node scripts/workflows-smoke.mjs && node scripts/integrations-smoke.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.118.1",
     "@agentclientprotocol/codex-acp": "2.16.1",
     "@agentclientprotocol/sdk": "2.15.0",
+    "qrcode.react": "4.2.0",
     "smol-toml": "1.9.1"
   },
   "devDependencies": {

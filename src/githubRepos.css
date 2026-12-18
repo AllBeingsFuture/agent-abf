@@ -1,0 +1,71 @@
+.ghCloneTrigger {
+  flex: none;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  gap: 6px;
+}
+.ghCloneTrigger:hover { background: var(--hover); }
+.ghCloneTrigger span, .ghViewer, .ghResult strong, .ghResult p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ghCloneTrigger span { max-width: 90px; color: var(--sub); }
+@media (max-width: 1140px) {
+  .ghCloneTrigger span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    color: transparent;
+    background: var(--green);
+  }
+}
+.ghRepoPicker {
+  width: min(570px, 88vw);
+  max-height: 86vh;
+  padding: 23px;
+  overflow: hidden;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--white);
+  box-shadow: 0 20px 60px #0003;
+  font-size: 13px;
+}
+.ghRepoPicker[open] { display: flex; flex-direction: column; gap: 15px; }
+.ghRepoPicker::backdrop { background-color: #10152660; }
+.ghViewer { max-width: 180px; color: var(--grey); }
+.ghSource { border-bottom: 1px solid var(--line); gap: 23px; }
+.ghSource button {
+  padding: 6px 0 11px;
+  border-bottom: 2px solid transparent;
+  color: var(--grey);
+}
+.ghSource button[aria-pressed="true"] { color: var(--blue); border-color: currentColor; }
+.ghRepoPicker input {
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  height: 34px;
+  padding: 0 10px;
+}
+.ghRepoPicker input:focus { border-color: var(--blue); }
+.ghRepoPicker .error { margin: 0; user-select: text; }
+.ghCenter {
+  padding: 26px 0;
+  color: var(--grey);
+  text-align: center;
+  justify-content: center;
+  user-select: text;
+}
+.ghResults { overflow: auto; min-height: 0; margin-top: -8px; }
+.ghResult { padding: 11px 3px; gap: 16px; }
+.ghResult + .ghResult { border-top: 1px solid var(--thin); }
+.ghResult .spacer { min-width: 0; }
+.ghResult .inline { gap: 4px; color: var(--grey); font-size: 11px; }
+.ghResult p, .ghHelp, .ghPages { color: var(--grey); font-size: 12px; }
+.ghResult p { margin: 4px 0 0; }
+.ghHelp { overflow-wrap: anywhere; line-height: 1.5; }
+.ghPages { justify-content: center; gap: 18px; }

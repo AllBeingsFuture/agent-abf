@@ -1,4 +1,4 @@
-import type { Task } from './shared.js'
+import type { SessionControl, Task } from './shared.js'
 
 export const defaultTaskMode = 'agent-full-access'
 export const codexModes = {
@@ -8,6 +8,9 @@ export const codexModes = {
   'read-only': { name: '只读', detail: '修改文件或联网前请求授权。' },
 }
 export type CodexMode = keyof typeof codexModes
+export function readMode(mode: SessionControl) {
+  return ['read-only', 'plan', 'read'].find(id => mode.options.some(o => o.id === id))
+}
 export function isCodexMode(value: unknown): value is CodexMode {
   return typeof value === 'string' && Object.hasOwn(codexModes, value)
 }

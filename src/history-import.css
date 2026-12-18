@@ -1,0 +1,23 @@
+.historyImport {
+  width: min(620px, 90vw);
+  padding: 22px;
+  color: var(--text);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px #0002;
+  -webkit-app-region: no-drag;
+}
+.historyImport::backdrop { background: #10183055; }
+.historyImport .form { max-height: 76vh; gap: 14px; }
+.historyImport h2 { margin: 0; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.historySource { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.historySource :is(label,select,button) { min-width: 0; width: 100%; }
+.historyImport .historyRows { min-height: 0; overflow: auto; }
+.historyRows button { width: 100%; justify-content: space-between; padding: 12px 6px; border-top: 1px solid var(--thin); }
+.historyRows button:hover { background: var(--bg); }
+.historyRows span { overflow: hidden; text-overflow: ellipsis; }
+.historyRows small { color: var(--grey); }
+.historyRows pre { font: inherit; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.historyRows b { color: var(--blue); }
+.historyImport .error { max-height: 90px; overflow: auto; }

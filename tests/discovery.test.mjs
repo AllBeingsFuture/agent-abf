@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { cliPath, discover, macPath } from '../build/discovery.js'
@@ -77,4 +77,36 @@ if [ "$1" = --version ]; then echo 1.2.3; else echo "Not logged in"; exit 1; fi`
   assert.equal(await check('profile="work"\n[profiles.work]\nmodel_provider="proxy"\n' + provider), 'external')
   assert.equal(await check('model_provider="proxy"\n' + provider.replace('false','true')), 'out')
   assert.equal(await check('invalid ['), 'out')
+})
+
+test('installed ACP command presets are local, explicit and never request bypass flags', async ctx => {
+  const { home, file } = fixture(ctx)
+  const commands = {
+    'cursor-agent': ['acp'], goose: ['acp'], qwen: ['--acp'], kimi: ['acp'],
+    auggie: ['--acp'], 'kiro-cli': ['acp'], kilocode: ['acp'], 'vibe-acp': [],
+    droid: ['exec', '--output-format', 'acp-daemon'], grok: ['agent', 'stdio'], kimchi: ['--mode', 'acp'],
+    omp: ['acp'], mcode: ['acp'], mimo: ['acp'], devin: ['acp'],
+    interpreter: ['acp', '-c', 'check_for_update_on_startup=false'], stakpak: ['acp'],
+    'prime-agent': ['--mode', 'acp'], openhands: ['acp'],
+  }
+  for (const key of Object.keys(commands)) file(key, '#!/bin/sh\necho 1.2.3')
+  const results = await discover(home, home, {})
+  assert.deepEqual(Object.fromEntries(results.map(c => [c.id, c.args])), commands)
+  assert.ok(results.every(c => c.auth === 'unknown'))
+})
+
+test('short ACP names only suggest paths, with explicit safe arguments', async ctx => {
+  const { home, file } = fixture(ctx)
+  const marker = join(home, 'started')
+  for (const short of ['dsh', 'fx', 'kilo']) file(short, '#!/bin/sh\n/usr/bin/touch "' + marker + '"')
+  const scan = await discover(home, home, {})
+  assert.deepEqual(scan.map(c => [c.path, c.args, c.unverified]), [
+    [join(home, 'kilo'), ['acp'], true], [join(home, 'dsh'), ['--profile', 'acp'], true],
+    [join(home, 'fx'), ['acp', '--permission-mode', 'ask'], true],
+  ])
+  assert.equal(existsSync(marker), false)
+  const defaultPath = file('kilocode', '#!/bin/sh\necho 7.7.5')
+  assert.equal(cliPath('kilocode', home, home, {}), defaultPath)
+  assert.equal((await discover(home, home, {})).filter(c => c.id === 'kilocode').length, 1)
+  assert.equal(existsSync(marker), false)
 })

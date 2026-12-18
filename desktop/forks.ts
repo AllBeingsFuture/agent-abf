@@ -1,0 +1,74 @@
+import type { Agent, Message, Project, Task, Workflow } from './shared.js'
+import { git } from './git.js'
+import { isCodexMode, type CodexMode } from './permissions.js'
+
+type Source = { task: Task; project: Project }
+type Query = { index: number; head?: string; chat: boolean; agent: string; text: string; mode?: CodexMode }
+
+function ready(t: Task) {
+  return !t.archived && !t.folded && ['review', 'done', 'paused', 'failed'].includes(t.phase)
+}
+
+export function forkHistory(t: Task, index: number) {
+  if (!Number.isInteger(index) || !ready(t) || t.messages[index]?.role !== 'agent')
+    throw Error('请选择空闲会话中的一条回复。')
+  const history: Message[] = []
+  let left = 16000
+  for (let i = index; i >= 0 && history.length < 12 && left > 0; i--) {
+    const m = t.messages[i]
+    if (m.role !== 'user' && m.role !== 'agent') continue
+    const text = m.text.slice(-left)
+    if (text) history.unshift({ role: m.role, text, agent: m.role === 'agent' ? m.agent ?? t.agent : undefined })
+    left -= text.length
+  }
+  return history
+}
+
+export async function forkOptions({ task: t, project }: Source, index: number) {
+  const history = forkHistory(t, index)
+  if (t.project === 'chat' || project.removed || t.github?.sha || t.legacyImport?.sha || !project.base || !t.branch)
+    return { history, head: '', dirty: false }
+  const ref = 'refs/heads/' + t.branch
+  const head = await git(project.path, 'rev-parse', '--verify', ref)
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) throw Error('无法读取任务分支。')
+  const dirty = t.cwd && (
+    (await git(t.cwd, 'symbolic-ref', '-q', 'HEAD').catch(() => '')) !== ref ||
+    await git(t.cwd, '--no-optional-locks', 'status', '--porcelain').catch(() => 'unknown')
+  )
+  return { history, head, dirty: !!dirty }
+}
+
+export async function forkSession(engine: {
+  project(id: string): Project
+  agent(id: string): Agent
+  create(project: string, agent: string, title: string, text: string, role: 'worker', workflow: Workflow): Task
+  quitting: boolean
+  busy: Set<string>
+  jobs: Set<string>
+}, t: Task, query: Query) {
+  const { index, mode, chat, agent } = query
+  if (typeof query.text !== 'string' || !query.text.trim() || query.text.length > 24000 ||
+      typeof chat !== 'boolean' || (mode != null && !isCodexMode(mode))) throw Error('请检查分支设置和新指令。')
+  const project = engine.project(t.project)
+  const text = query.text.trim()
+  const revision = t.updated
+  const { head, history } = chat ? { head: '', history: forkHistory(t, index) }
+    : await forkOptions({ task: t, project }, index)
+  if (!chat && (!head || head !== query.head)) throw Error('代码起点已变化，请重新打开分支窗口。')
+  if (engine.quitting || project.removed || !ready(t) || t.updated !== revision ||
+      engine.busy.has(t.id) || engine.jobs.has(t.id)) throw Error('会话状态已变化，请重试。')
+  engine.agent(agent)
+  const next = engine.create(chat ? 'chat' : t.project, agent, '分支 · ' + text, text, 'worker', {
+    executor: agent, codexMode: mode ?? 'workspace-write', rules: chat ? undefined : t.workflow?.rules,
+    workerRules: chat ? undefined : t.workflow?.workerRules,
+    reviewerRules: chat ? undefined : t.workflow?.reviewerRules,
+    baseBranch: chat ? undefined : t.base,
+  })
+  next.forkOf = { id: t.id, seq: t.seq, index, head: head || undefined }
+  next.handoff = history.map(m => m.role + ' ' + m.text).join('\n')
+  next.messages.unshift(...history, {
+    role: 'system', text: '分支自 AG-' + t.seq + ' · ' +
+      (head ? '工作区基于 ' + head.slice(0, 8) : '独立聊天') + ' · 以上为交接的对话文本',
+  })
+  return next.id
+}
