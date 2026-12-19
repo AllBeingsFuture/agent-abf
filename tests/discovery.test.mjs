@@ -32,7 +32,7 @@ if [ "$1" = --version ]; then echo '2.4.6 (Claude Code)'; else echo '{"loggedIn"
   assert.deepEqual(results.map((x) => [x.id, x.version, x.auth]), [
     ['codex', '1.2.3', 'out'], ['claude', '2.4.6', 'in'], ['gemini', '1.0.0', 'unknown'],
   ])
-  assert.deepEqual(results[2].args, ['--acp'])
+  assert.ok(results.every(c => !('args' in c)))
   assert.ok(!JSON.stringify(results).includes('private'))
   rmSync(codex)
   assert.equal((await scan()).length, 2)
@@ -79,30 +79,22 @@ if [ "$1" = --version ]; then echo 1.2.3; else echo "Not logged in"; exit 1; fi`
   assert.equal(await check('invalid ['), 'out')
 })
 
-test('installed ACP command presets are local, explicit and never request bypass flags', async ctx => {
+test('detected tools are informational and do not supply launch arguments', async ctx => {
   const { home, file } = fixture(ctx)
-  const commands = {
-    'cursor-agent': ['acp'], goose: ['acp'], qwen: ['--acp'], kimi: ['acp'],
-    auggie: ['--acp'], 'kiro-cli': ['acp'], kilocode: ['acp'], 'vibe-acp': [],
-    droid: ['exec', '--output-format', 'acp-daemon'], grok: ['agent', 'stdio'], kimchi: ['--mode', 'acp'],
-    omp: ['acp'], mcode: ['acp'], mimo: ['acp'], devin: ['acp'],
-    interpreter: ['acp', '-c', 'check_for_update_on_startup=false'], stakpak: ['acp'],
-    'prime-agent': ['--mode', 'acp'], openhands: ['acp'],
-  }
-  for (const key of Object.keys(commands)) file(key, '#!/bin/sh\necho 1.2.3')
+  for (const key of ['qwen', 'goose', 'kimi']) file(key, '#!/bin/sh\necho 1.2.3')
   const results = await discover(home, home, {})
-  assert.deepEqual(Object.fromEntries(results.map(c => [c.id, c.args])), commands)
+  assert.deepEqual(results.map(c => c.id).sort(), ['goose', 'kimi', 'qwen'])
+  assert.ok(results.every(c => !('args' in c)))
   assert.ok(results.every(c => c.auth === 'unknown'))
 })
 
-test('short ACP names only suggest paths, with explicit safe arguments', async ctx => {
+test('short CLI names only suggest paths', async ctx => {
   const { home, file } = fixture(ctx)
   const marker = join(home, 'started')
   for (const short of ['dsh', 'fx', 'kilo']) file(short, '#!/bin/sh\n/usr/bin/touch "' + marker + '"')
   const scan = await discover(home, home, {})
-  assert.deepEqual(scan.map(c => [c.path, c.args, c.unverified]), [
-    [join(home, 'kilo'), ['acp'], true], [join(home, 'dsh'), ['--profile', 'acp'], true],
-    [join(home, 'fx'), ['acp', '--permission-mode', 'ask'], true],
+  assert.deepEqual(scan.map(c => [c.path, c.unverified]), [
+    [join(home, 'kilo'), true], [join(home, 'dsh'), true], [join(home, 'fx'), true],
   ])
   assert.equal(existsSync(marker), false)
   const defaultPath = file('kilocode', '#!/bin/sh\necho 7.7.5')

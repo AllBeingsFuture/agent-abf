@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('existing project notes stay out of new prompts and handoffs', async ctx => {
+test('existing project notes stay out of new prompts', async ctx => {
   const { Engine } = await import('../build/engine.js')
   const dir = mkdtempSync(join(tmpdir(), 'abf-memory-turn-'))
   const engine = new Engine(dir, process.cwd(), process.execPath, () => {})
@@ -21,9 +21,5 @@ test('existing project notes stay out of new prompts and handoffs', async ctx =>
   const t = engine.create(project, 'codex', 'task', 'original prompt')
   await engine.run(t)
   assert.deepEqual(prompts, ['original prompt'])
-  await engine.command('handoff', { id: t.id, agent: 'claude' })
-  t.pending = 'continue task'
-  await engine.run(t)
-  assert.match(prompts[1], /original prompt[\s\S]*continue task/)
   assert.doesNotMatch(JSON.stringify([prompts, t]), /use desktop UI/)
 })

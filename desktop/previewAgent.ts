@@ -2,7 +2,7 @@ import { browserInstructions, browserResult } from './prompts.js'
 import { randomUUID } from 'node:crypto'
 import type { Link } from './acp.js'
 import type { BrowserAction, BrowserResult } from './previewTypes.js'
-import type { Followup, Message, Task } from './shared.js'
+import type { Message, Task } from './shared.js'
 
 type Request = { key: number; id: string; grant: string; action: BrowserAction }
 type Reply = { key: number; result?: BrowserResult; error?: string }
@@ -58,7 +58,7 @@ class PreviewReply {
 
 export class PreviewAgent {
   private grants = new Map<string, string>()
-  private authorized = new WeakMap<Task | Followup, string>()
+  private authorized = new WeakMap<Task, string>()
   private replies = new Map<string, PreviewReply>()
   private pending = new Map<number, { id: string; finish: (reply: Reply) => void }>()
   private serial = 0
@@ -77,21 +77,10 @@ export class PreviewAgent {
     this.cancelPending(id)
   }
 
-  // Only desktop user messages received after opt-in qualify. Neither queued
-  // messages nor persisted tasks can inherit a later grant or a different one.
-  authorize(t: Task, item: Followup) {
+  // Only an explicit user message can start an authorized browser turn.
+  authorize(t: Task) {
     const grant = this.grants.get(t.id)
-    if (grant && t.role === 'worker') this.authorized.set(item, grant)
-  }
-
-  prepare(t: Task, item: Followup) {
-    this.authorized.delete(t)
-    const grant = this.authorized.get(item)
-    if (grant && !item.sender) this.authorized.set(t, grant)
-  }
-
-  controlling(t: Task) {
-    return this.authorized.has(t) || this.replies.has(t.id) || this.grants.has(t.id)
+    if (grant && t.role === 'worker') this.authorized.set(t, grant)
   }
 
   chunk(id: string, text: string) {

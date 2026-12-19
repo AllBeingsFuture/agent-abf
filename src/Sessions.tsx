@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, Check, Pencil, Pin, PinOff, Search, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, Trash2, X } from 'lucide-react'
 import type { CleanupRow, State, Task } from '../desktop/shared'
 import { phases } from '../desktop/shared'
-import { HistoryImport } from './HistoryImport'
 import './sessions.css'
 
 export const recentFirst = (a: Task, b: Task) =>
@@ -72,87 +71,40 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
   </div>
 }
 
-function SessionRow({ t, name, open, call, removed }: Omit<Props, 'state'> & { t: Task; name: string; removed?: boolean }) {
-  const [edit, setEdit] = useState('')
-  const [title, setTitle] = useState(t.title)
-  async function run(action: string) {
-    const ok = await call('session', { id: t.id, action, title, confirm: action === 'delete' ? t.id : undefined })
-    if (ok) setEdit('')
+function ArchivedSession({ t, call, open }: Omit<Props, 'state'> & { t: Task }) {
+  const [deleting, confirm] = useState(false)
+  function run(action: string) {
+    return call('session', { id: t.id, action, confirm: action === 'delete' ? t.id : undefined })
   }
-  return (
-    <div className="sessionRow">
-      {edit === 'rename' ? (
-        <form className="row" onSubmit={e => { e.preventDefault(); void run('rename') }}>
-          <input autoFocus aria-label="会话名称" maxLength={100} value={title}
-            onChange={e => setTitle(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Escape') setEdit('') }} />
-          <button title="保存" disabled={!title.trim()}><Check size={16} /></button>
-          <button type="button" title="取消" onClick={() => setEdit('')}><X size={16} /></button>
-        </form>
-      ) : (
-        <div className="row">
-          <button className="sessionName" disabled={t.archived || (t.folded && !!removed)} onClick={() => open(t)}>
-            <strong title={t.title}>{t.title}</strong>
-            <span>{name} · AG-{t.seq} · {t.approvals[0]?.fields ? '等待回答' : phases[t.phase]} · {new Date(t.updated).toLocaleDateString()}</span>
-          </button>
-          {t.folded && !t.archived ? (
-            <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
-          ) : t.archived ? <>
-            <button title="恢复" onClick={() => run('restore')}><ArchiveRestore size={16} /></button>
-            <button title="删除" onClick={() => setEdit('delete')}><Trash2 size={16} /></button>
-          </> : <>
-            <button title={t.pinned ? '取消置顶' : '置顶'} aria-pressed={!!t.pinned} onClick={() => run('pin')}>
-              {t.pinned ? <PinOff size={16} /> : <Pin size={16} />}
-            </button>
-            <button title="重命名" onClick={() => { setTitle(t.title); setEdit('rename') }}><Pencil size={16} /></button>
-            <button title="归档" onClick={() => run('archive')}><Archive size={16} /></button>
-          </>}
-        </div>
-      )}
-      {edit === 'delete' && (
-        <div className="row">
-          <span className="spacer">永久删除本地会话和附件？工作目录及文件会保留。</span>
-          <button onClick={() => setEdit('')}>取消</button>
-          <button className="deleteSession" onClick={() => run('delete')}>确认删除</button>
-        </div>
-      )}
+  return <div className="sessionRow">
+    <div className="row">
+      <button className="sessionName" disabled={t.archived} onClick={async () => { if (await run('restore')) open({ ...t, folded: false }) }}>
+        <strong title={t.title}>{t.title}</strong>
+        <span>AG-{t.seq} · {phases[t.phase]} · {new Date(t.updated).toLocaleDateString()}</span>
+      </button>
+      <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
+      {t.archived ? <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
+        : <button title="结束会话并允许清理工作区" onClick={() => run('archive')}><Archive size={16} />完成归档</button>}
     </div>
-  )
+    {deleting && <div className="row">
+      <span className="spacer">永久删除本地会话和附件？工作目录及文件会保留。</span>
+      <button onClick={() => confirm(false)}>取消</button>
+      <button className="deleteSession" onClick={() => run('delete')}>确认删除</button>
+    </div>}
+  </div>
 }
 
-export function Sessions({ state, open, call, scope, close }: Props & { scope?: string; close?: () => void }) {
-  const [query, setQuery] = useState('')
-  const [archived, setArchived] = useState(!!scope)
-  const names = new Map(state.projects.map(p => [p.id, p.name]))
-  names.set('chat', '独立聊天')
-  const q = query.trim().toLowerCase()
-  const visible = state.tasks.filter(t => (!scope || t.project === scope) && !!(t.archived || t.folded) === archived && (
-    !q || [names.get(t.project), t.title, t.branch, 'AG-' + t.seq].join(' ').toLowerCase().includes(q)
-      || t.messages.some(m => m.text.toLowerCase().includes(q))
-  )).sort(recentFirst)
-  return (
-    <div className="page sessions">
-      {scope ? <div className="row">
-        <h2 className="spacer">已归档会话 · {names.get(scope)}</h2>
-        <button title="关闭" onClick={close}><X size={18} /></button>
-      </div> : <div className="row"><h1 className="spacer">全部会话</h1>
-        <HistoryImport state={state} open={open} />
-      </div>}
-      <div className="row">
-        <label className="search">
-          <Search size={15} />
-          <input id={scope ? 'archiveSearch' : 'sessionSearch'} autoFocus type="search" placeholder="搜索项目、标题或消息"
-            value={query} onChange={e => setQuery(e.target.value)} />
-        </label>
-        {!scope && <button className="secondary" aria-pressed={archived} onClick={() => setArchived(!archived)}>
-          <Archive size={15} />{archived ? '返回会话' : '已归档'}
-        </button>}
-      </div>
-      {archived && <p className="hint">归档会话不会自动删除。取消归档会恢复所属项目。</p>}
-      {archived && <Cleanup key={q} tasks={visible} call={call}/>}
-      {visible.map(t => <SessionRow key={t.id} t={t} open={task => { close?.(); open(task) }} call={call}
-        removed={state.projects.some(p => p.id === t.project && p.removed)} name={names.get(t.project) || t.project} />)}
-      {!visible.length && <div className="blank">{q ? '没有找到匹配的会话' : archived ? '暂无归档' : '暂无会话'}</div>}
+export function Sessions({ state, open, call, scope, close }: Props & { scope: string; close: () => void }) {
+  const name = scope === 'chat' ? '独立聊天' : state.projects.find(p => p.id === scope)?.name
+  const visible = state.tasks.filter(t => t.project === scope && (t.archived || t.folded)).sort(recentFirst)
+  return <div className="page sessions">
+    <div className="row">
+      <h2 className="spacer">已归档会话 · {name}</h2>
+      <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
-  )
+    <p className="hint">归档会话不会自动删除。完成归档后可删除记录。</p>
+    <Cleanup tasks={visible} call={call}/>
+    {visible.map(t => <ArchivedSession key={t.id} t={t} open={task => { close(); open(task) }} call={call} />)}
+    {!visible.length && <div className="blank">暂无归档</div>}
+  </div>
 }

@@ -1,4 +1,4 @@
-export type Agent = { id: string; name: string; exe?: string; args?: string[] }
+export type Agent = { id: string; name: string }
 export type ProjectGroup = { id: string; name: string; projects: string[]; revision: number }
 export type Workflow = {
   codexMode?: import('./permissions.js').CodexMode
@@ -35,14 +35,12 @@ export type Phase =
 export type DraftImage = { preview: string; data: string }
 export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
-export type Followup = { sender?: number; id: string; text: string; images?: StoredImage[] }
+export type TeamMessage = { sender: number; id: string; text: string }
 export type Message = {
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
-  steered?: boolean; toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
+  toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
   role: 'user' | 'agent' | 'tool' | 'system'; text: string; key?: string
 }
-export type HistoryEntry = { key: string; title: string; updated?: number; imported?: boolean }
-export type HistoryPreview = { key: string; token: string; title: string; messages: Message[]; clipped: boolean }
 export type Choice = { id: string; name: string }
 export type SessionControl = {
   key: string
@@ -51,9 +49,8 @@ export type SessionControl = {
   options: (Choice & { description?: string })[]
   legacy?: boolean
 }
-export type Approval = { id: string; title: string; detail: string; choices: Choice[]; fields?: import('./questions.js').QuestionField[] }
-export type PlanStep = { title: string; brief: string; agent: string; after?: number; model?: string }
-export type Contender = { agent: string; model?: string }
+export type QuestionRequest = { id: string } & import('./questions.js').QuestionForm
+export type PlanStep = { title: string; brief: string; agent: string; after?: number }
 export type CommandRun = { status: 'running' | 'failed' | 'passed' | 'cancelled'; output: string; started: number; finished?: number }
 export type CleanupRow = { id: string; status: 'ready' | 'skipped' | 'released'; reason?: string }
 export type Pull = {
@@ -69,12 +66,8 @@ export type Pull = {
   checkedAt?: number
 }
 export type Task = {
-  batch?: { id: string; group: string; head: string }
-  mobilePending?: boolean
-  steerTurn?: string
   rewindPoints?: { index: number; token: string }[]
   rewindPending?: string
-  historyKey?: string
   scheduleId?: string
   scheduleMode?: string
   supportsResume?: boolean
@@ -84,13 +77,8 @@ export type Task = {
   suggestions?: string[]
   commands?: { name: string; description: string; hint?: string }[]
   forkOf?: { id: string; seq: number; index: number; head?: string }
-  notifiedReady?: string
   github?: import('./githubTypes.js').GitHubSource
   legacyImport?: { sha?: string }
-  startedAt?: number
-  lastActivity?: number
-  competition?: { base: string; winner?: string; comparing?: boolean }
-  proposalBase?: string
   teamTemplate?: boolean
   auto?: { work?: string; verifying?: boolean }
   teamBase?: string
@@ -116,15 +104,15 @@ export type Task = {
   start: string
   pending: string
   pendingImages?: StoredImage[]
-  followups?: Followup[]
+  teamInbox?: TeamMessage[]
   session?: string
   contextUsage?: { used: number; size: number }
   turnUsage?: { cacheHit?: number; tokensPerSecond?: number }
   model?: string
   models?: (Choice & { description?: string })[]
   controls?: SessionControl[]
-  handoff?: string
-  approvals: Approval[]
+  forkContext?: string
+  questions: QuestionRequest[]
   parent?: string
   after?: string
   steps?: PlanStep[]
@@ -132,33 +120,22 @@ export type Task = {
   summary?: boolean
   error?: string
   pr?: Pull
-  prTracking?: 'linked' | 'watch'
+  prTracking?: 'watch'
   ignoredPull?: string
   archived?: boolean
   folded?: boolean
   pinned?: boolean
   origin?: string
-  extra?: string
-}
-export type Notice = {
-  id: string
-  task: string
-  at: number
-  label: string
-  kind: 'attention' | 'review' | 'ready' | 'closed' | 'done'
-  pr?: number
-  read?: boolean
 }
 export type State = {
-  notices?: Notice[]; notifications?: boolean; schedules?: import('./schedules.js').Schedule[]
+  schedules?: import('./schedules.js').Schedule[]
   lastSeq?: number; agents: Agent[]; projects: Project[]; projectGroups?: ProjectGroup[]; tasks: Task[]; gh: boolean
 }
 export type Probe = {
   name: string; version: string; auth: Choice[]
-  load: boolean; images: boolean; history: boolean; steering: boolean; systemPrompt: boolean
+  load: boolean; images: boolean; systemPrompt: boolean
 }
 export type Bridge = {
-  onNotice: (f: (id: string) => void) => () => void
   onPreview: (f: (id: string, origin: string) => void) => () => void
   call: <T = any>(op: string, data?: any) => Promise<T>
   on: (f: (s: State) => void) => () => void
@@ -166,7 +143,7 @@ export type Bridge = {
 export const phases: Record<Phase, string> = {
   queued: '排队中',
   running: '进行中',
-  waiting: '等待授权',
+  waiting: '等待回答',
   paused: '已暂停',
   failed: '需处理',
   review: '待验收',
@@ -174,16 +151,6 @@ export const phases: Record<Phase, string> = {
   plan: '确认计划',
   team: '协作中',
 }
-export function lane(s: Phase) {
-  return ['waiting', 'failed', 'paused', 'plan'].includes(s)
-    ? 0
-    : s === 'review'
-      ? 2
-      : s === 'done'
-        ? 3
-        : 1
-}
-
 export type LocalCli = {
   id: string
   name: string
@@ -191,16 +158,11 @@ export type LocalCli = {
   unverified?: boolean
   version?: string
   auth: 'in' | 'out' | 'external' | 'unknown'
-  args?: string[]
 }
 
 export type DevServerState = {
   script?: { script: string; command: string }
   url?: string
-  suggestion?: string
   starting?: boolean
   error?: string
 }
-
-export type Device = { platform: 'ios' | 'android'; serial: string; name: string }
-export type DeviceList = { devices: Device[]; notes: string[] }

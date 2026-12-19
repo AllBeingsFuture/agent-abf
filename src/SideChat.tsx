@@ -13,7 +13,7 @@ type Props = { t: Task; state: State; onInsert: (suggestion: string) => void }
 
 export function SideChat({ t, state, onInsert }: Props) {
   const [chat, setChat] = useState<SideState>()
-  const [agent, setAgent] = useState(t.agent)
+  const [agent, setAgent] = useState(() => state.agents.find(a => a.id === t.agent)?.id ?? '')
   const [model, setModel] = useState('')
   const [catalog, setCatalog] = useState<Choice[]>()
   const [error, setError] = useState('')
@@ -21,14 +21,12 @@ export function SideChat({ t, state, onInsert }: Props) {
   const [confirm, setConfirm] = useState(false)
   const [draft, setDraft] = useState('')
   const [context, setContext] = useState(true)
-  const [patch, setPatch] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
   const models = catalog ?? (agent === t.agent ? t.models : undefined) ?? []
   const busy = !!pending || !!chat?.running
-  const canSharePatch = !!(t.branch && t.cwd)
-  const ready = !!chat && !busy && !!draft.trim()
+  const ready = !!agent && !!chat && !busy && !!draft.trim()
   const request = (action: string, data = {}) =>
     window.relay.call<SideState>('sidechat', { id: t.id, action, ...data })
 
@@ -64,7 +62,7 @@ export function SideChat({ t, state, onInsert }: Props) {
     setConfirm(false)
     try {
       const next = await request(action, action === 'send'
-        ? { agent, model, text: draft, context, patch: patch && canSharePatch }
+        ? { agent, model, text: draft, context }
         : { agent })
       if (action === 'send') {
         follow.current = true
@@ -90,6 +88,7 @@ export function SideChat({ t, state, onInsert }: Props) {
           setModel('')
           setCatalog(undefined)
         }}>
+          {!agent && <option value="">请重新选择 Agent</option>}
           {state.agents.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}
         </select>
         <select value={model} aria-label="侧聊模型" disabled={busy} onChange={e => setModel(e.target.value)}>
@@ -97,7 +96,7 @@ export function SideChat({ t, state, onInsert }: Props) {
           {model && !models.some(m => m.id === model) && <option value={model}>{model}</option>}
           {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
-        <button title="读取侧聊模型" disabled={busy} onClick={() => run('models')}><RefreshCw size={14} /></button>
+        <button title="读取侧聊模型" disabled={busy || !agent} onClick={() => run('models')}><RefreshCw size={14} /></button>
       </div>
       <div className="sideHistory" ref={scroll} onScroll={e => {
         const el = e.currentTarget
@@ -132,7 +131,6 @@ export function SideChat({ t, state, onInsert }: Props) {
         <button onClick={() => setConfirm(false)}>取消</button>
       </div> : <div className="row">
         <label><input type="checkbox" checked={context} onChange={e => setContext(e.target.checked)} />任务上下文</label>
-        {canSharePatch && <label><input type="checkbox" checked={patch} onChange={e => setPatch(e.target.checked)} />代码差异</label>}
         <span className="spacer" />
         <button disabled={busy || !chat?.turns.length} title="清空侧聊" onClick={() => setConfirm(true)}>
           <Trash2 size={14} />

@@ -1,3 +1,4 @@
+import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
@@ -28,7 +29,7 @@ async function setup(ctx) {
   await run('commit', '-m', 'feature')
   const head = await run('rev-parse', 'HEAD')
   await run('switch', 'main')
-  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  const e = new Engine(dir, offline(dir), process.execPath, () => {})
   ctx.after(async () => {
     e.shutdown()
     await until(() => !e.jobs.size)
@@ -71,7 +72,6 @@ test('local branch selection is literal, persists as a default and can be reset 
   assert.equal(b.base, 'main')
   assert.equal(await git(path, 'branch', '--show-current'), 'main')
   assert.equal(e.project(project).workflow.baseBranch, 'feature/一')
-  await assert.rejects(call('merge', { id: a.id }), /feature/)
 })
 
 test('initialize once before work, isolate role instructions and models, ignore outdated review settings for siblings', async ctx => {
@@ -112,7 +112,7 @@ test('initialize once before work, isolate role instructions and models, ignore 
   assert.equal(e.state.tasks.filter(t => t.origin === a.id).length, 0)
 })
 
-test('invalid setup rejected, errors block ACP, editing or skipping unblocks the original task', async ctx => {
+test('invalid setup rejected, errors block ACP, editing or skipping allows a new instruction', async ctx => {
   const { call, create, settle, turns } = await setup(ctx)
   for (const bad of [{ setupCommand: 'touch X; false' }, { workerRules: 5 }, { plannerModel: true }])
     await assert.rejects(create(bad))
@@ -122,34 +122,19 @@ test('invalid setup rejected, errors block ACP, editing or skipping unblocks the
   assert.equal(turns.length, 0)
   assert.match(task.setupRun.output, /退出码 3.*123/s)
   await call('setupSettings', { id: task.id, setupCommand: 'node --version' })
-  await call('resume', { id: task.id })
+  await call('send', { id: task.id, text: 'new instruction' })
   await settle()
   assert.equal(task.setupRun.status, 'passed')
   assert.equal(turns.length, 1)
   await assert.rejects(call('setupSettings', { id: task.id, setupCommand: '' }))
-  const other = await create({ setupCommand: 'node -e "setInterval(()=>{},10000)"' })
-  await until(() => other.setupRun?.status === 'running')
-  await call('stop', { id: other.id })
+  const other = await create({ setupCommand: 'node -e "process.exit(3)"' })
   await settle()
-  assert.equal(other.setupRun.status, 'cancelled')
+  assert.equal(other.setupRun.status, 'failed')
   await call('setupSettings', { id: other.id, setupCommand: '' })
-  await call('resume', { id: other.id })
+  await call('send', { id: other.id, text: 'new instruction' })
   await settle()
   assert.equal(other.phase, 'review')
   assert.equal(turns.length, 2)
-})
-
-test('competition proposals and judge start at the chosen commit', async ctx => {
-  const { e, create, settle, head } = await setup(ctx)
-  const lead = await create({ baseBranch: 'feature/一', plannerRules: 'Judge rules' }, {
-    team: true, contenders: [{ agent: 'codex' }, { agent: 'claude' }],
-  })
-  await settle()
-  for (const t of e.state.tasks) {
-    assert.equal(t.start, head)
-    assert.equal(t.base, 'feature/一')
-  }
-  assert.match(e.sessionInstructions(lead), /Judge rules/)
 })
 
 test('archived workspace scan preserves locked, dirty, dependent and unmerged worktrees and rechecks the selection', async ctx => {
@@ -205,7 +190,6 @@ test('cleanup excludes ignored and index-hidden files and a running side chat', 
   await git(task.cwd, 'update-index', '--assume-unchanged', 'setup.cjs')
   assert.match(await reason(), /跳过检查/)
   await git(task.cwd, 'update-index', '--no-assume-unchanged', 'setup.cjs')
-  await call('adapter', { name: 'offline', exe: process.execPath, args: [join(process.cwd(), 'tests/fake.mjs')] })
   await call('sidechat', { id, agent: e.state.agents.at(-1).id, action: 'send', text: 'hold-test' })
   assert.match(await reason(), /侧聊/)
   await call('sidechat', { id, action: 'stop' })

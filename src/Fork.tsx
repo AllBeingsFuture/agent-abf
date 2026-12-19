@@ -15,7 +15,7 @@ export function Fork({ task, index, agents, close, open }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [options, setOptions] = useState<Options>()
-  const [agent, choose] = useState(task.agent)
+  const [agent, choose] = useState(() => agents.find(a => a.id === task.agent)?.id ?? '')
   const [mode, setMode] = useState<CodexMode>('workspace-write')
   const [chat, setChat] = useState(false)
   const [text, edit] = useState('')
@@ -33,7 +33,7 @@ export function Fork({ task, index, agents, close, open }: {
     return () => { current = false }
   }, [id, index])
   async function submit() {
-    if (saving || !text.trim() || !options) return
+    if (saving || !agent || !text.trim() || !options) return
     wait(true)
     try {
       open(await window.relay.call('fork', { id, index, text, mode, agent, chat, head: options.head }))
@@ -42,7 +42,7 @@ export function Fork({ task, index, agents, close, open }: {
       wait(false)
     }
   }
-  return <dialog className="changeComment forkDialog" ref={dialog} aria-label="新建会话分支"
+  return <dialog className="forkDialog" ref={dialog} aria-label="新建会话分支"
     onCancel={e => { if (saving) e.preventDefault() }} onClose={close}>
     <form className="form" onSubmit={e => { e.preventDefault(); void submit() }}>
       <div className="row"><GitFork size={17} /><h2 className="spacer">从这条回复分支</h2>
@@ -65,7 +65,8 @@ export function Fork({ task, index, agents, close, open }: {
             '代码从当前分支的已提交版本开始，交付时会包含继承的提交。未提交改动留在原工作区。选择较早回复只影响对话范围。'}</p>
         <div className="row">
           <label className="spacer">执行 Agent
-            <select value={agent} disabled={saving} onChange={e => choose(e.target.value)}>
+            <select required value={agent} disabled={saving} onChange={e => choose(e.target.value)}>
+              {!agent && <option value="">请重新选择 Agent</option>}
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
@@ -75,10 +76,10 @@ export function Fork({ task, index, agents, close, open }: {
             </select>
           </label>}
         </div>
-        <p className="hint">{agent === 'codex' ? codexModes[mode].detail : '权限取决于适配器，请确认所选 Agent 可信。'}</p>
+        {agent && <p className="hint">{agent === 'codex' ? codexModes[mode].detail : '权限取决于适配器，请确认所选 Agent 可信。'}</p>}
         <textarea placeholder="在这个分支里尝试什么？" aria-label="分支指令" value={text}
           maxLength={24000} onChange={e => edit(e.target.value)} disabled={saving} autoFocus />
-        <button className="primary" disabled={saving || !text.trim()}>创建分支并发送</button>
+        <button className="primary" disabled={saving || !agent || !text.trim()}>创建分支并发送</button>
       </> : !error && <p>正在核对分支…</p>}
       {error && <p role="alert" className="error">{error}</p>}
     </form>

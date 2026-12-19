@@ -1,23 +1,19 @@
+import { offline } from './offline.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Engine } from '../build/engine.js'
 
-test('advertised ACP controls and one-turn handoff preserve the workspace and attribution', async (ctx) => {
+test('advertised ACP controls preserve the workspace and attribution', async (ctx) => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-controls-'))
-  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  const e = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
   ctx.after(() => {
     e.shutdown()
     e.db.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  for (const agent of e.state.agents) {
-    agent.exe = process.execPath
-    agent.args = [fileURLToPath(new URL('./controls-agent.mjs', import.meta.url))]
-  }
   const project = await e.command('add', { path: dir })
   const id = await e.command('create', { project, agent: 'codex', text: 'original-text' })
   const t = e.task(id)
@@ -52,31 +48,17 @@ test('advertised ACP controls and one-turn handoff preserve the workspace and at
   assert.equal(t.controls.find(c => c.kind === 'reasoning').value, 'high')
   assert.equal(t.controls.find(c => c.kind === 'mode').value, 'agent')
   await e.command('config', { id, key: 'mode', value: 'read-only' })
-  await e.command('handoff', { id, agent: 'claude' })
-  assert.equal(t.session, undefined)
-  assert.equal(t.controls, undefined)
-  assert.equal(t.messages.find((m) => m.role === 'agent').agent, 'codex')
-  await e.command('send', { id, text: 'continue' })
-  await finish()
+  await assert.rejects(e.command('handoff', { id, agent: 'claude' }))
+  assert.equal(t.agent, 'codex')
   assert.equal(t.cwd, cwd)
-  assert.equal(t.messages.at(-1).agent, 'claude')
-  assert.match(t.messages.at(-1).text, /original-text/)
-  assert.equal(t.handoff, undefined)
-  await e.command('send', { id, text: 'next' })
-  await finish()
-  assert.doesNotMatch(t.messages.at(-1).text, /original-text/)
-  await e.command('handoff', { id, agent: 'codex' })
-  await e.command('send', { id, text: 'back to Codex' })
-  await finish()
   assert.equal(t.controls.find(c => c.kind === 'mode').value, 'read-only')
 })
 
 test('legacy ACP models work across configuration changes, rejection and native session restore', async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-legacy-models-'))
-  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  const e = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
   ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
-  Object.assign(e.state.agents[0], { exe: process.execPath,
-    args: [fileURLToPath(new URL('./controls-agent.mjs', import.meta.url)), '--legacy-models'] })
+  e.root = offline(dir, ['--legacy-models'], ['codex'])
   const id = await e.command('chat', { agent: 'codex', text: 'first' })
   const t = e.task(id)
   async function finished() {
@@ -122,24 +104,6 @@ test('unadvertised controls stay hidden and legacy modes work independently of m
   assert.equal(controls.length, 1)
   await link.setControl(controls[0], 'write')
   assert.equal(controls[0].value, 'write')
-})
-
-test('Stakpak keeps a working ACP process and never accepts a load that loses context', async ctx => {
-  const { Link } = await import('../build/acp.js')
-  const dir = mkdtempSync(join(tmpdir(), 'abf-context-'))
-  const exe = join(dir, 'stakpak')
-  writeFileSync(exe, '#!/usr/bin/env node\nvoid import(' + JSON.stringify(new URL('./controls-agent.mjs', import.meta.url).href) + ')', { mode: 0o755 })
-  const replies = []
-  const link = new Link({ exe, args: ['acp'], name: 'Test', id: 'local' }, dir, process.cwd(), process.execPath, {
-    update: m => replies.push(m.content.text), ask: async () => null,
-  })
-  ctx.after(() => { link.close(); rmSync(dir, { recursive: true, force: true }) })
-  assert.equal((await link.init()).load, false)
-  await assert.rejects(link.start(dir, 'previous'), /新会话/)
-  await link.start(dir)
-  await link.send('one')
-  await link.send('two')
-  assert.deepEqual(replies, ['one', 'two'])
 })
 
 test('DeepSeek-style JSON model ids and reasoning levels pass through the ACP controls unchanged', async () => {

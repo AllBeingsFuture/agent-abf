@@ -22,7 +22,7 @@ test('worktree delivery instructions are scoped to branch workers and preserve c
   assert.match(policy, /"branch":"relay\/task","base":"main"/)
   assert.match(policy, /commit on the task branch, merge into the local target branch, then push from that local branch/)
   assert.match(policy, /uncommitted changes or conflicts, stop delivery/)
-  for (const other of [{ role: 'reviewer' }, { role: 'lead' }, { branch: '' }, { competition: {} },
+  for (const other of [{ role: 'reviewer' }, { role: 'lead' }, { branch: '' },
     { scheduleId: 'daily' }, { github: { sha: 'pin' } }, { legacyImport: {} }, { workflow: { codexMode: 'read-only' } }])
     assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree/)
 })

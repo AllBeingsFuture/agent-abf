@@ -40,7 +40,7 @@ async function discover(engine: Engine, project: Project, batch: Task[]) {
       totalCount nodes { ...ObservedPull }
     }`)
   }
-  if (!candidates.length || engine.quitting || engine.detached || project.removed || !engine.state.gh ||
+  if (!candidates.length || engine.quitting || project.removed || !engine.state.gh ||
       !engine.state.projects.includes(project)) return
   const query = `query(${params.join(',')}) {
     repository(owner:$owner, name:$name) { nameWithOwner isFork ${fields.join('\n')} }
@@ -80,7 +80,7 @@ async function discover(engine: Engine, project: Project, batch: Task[]) {
       checks.push({ name: '更多检查待刷新', status: 'PENDING' })
     const snapshot = pullStatus({ ...pr, latestReviews: [], statusCheckRollup: checks })
     if (await localHead(project, cwd, branch, repo).catch(() => undefined) !== sha) continue
-    if (engine.quitting || engine.detached || !engine.state.gh || !engine.state.projects.includes(project) || project.removed ||
+    if (engine.quitting || !engine.state.gh || !engine.state.projects.includes(project) || project.removed ||
         !engine.state.tasks.includes(task) || !eligible(task) || engine.busy.has(task.id) ||
         task.project !== project.id || task.cwd !== cwd || task.branch !== branch || task.base !== base ||
         (task.github && task.github.repo.toLowerCase() !== repo)) continue
@@ -103,7 +103,7 @@ export async function pollGitHub(engine: Engine) {
     const due = (p: Project) => timers.get(p)?.due ?? 0
     let budget = 6
     for (const project of projects.sort((a, b) => due(a) - due(b))) {
-      if (due(project) > now || !budget || engine.quitting || engine.detached || !engine.state.gh) break
+      if (due(project) > now || !budget || engine.quitting || !engine.state.gh) break
       const tasks = engine.state.tasks.filter(t => t.project === project.id && eligible(t) && !engine.busy.has(t.id))
       if (!tasks.length) continue
       budget--

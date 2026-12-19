@@ -157,13 +157,13 @@ async function accessWorkspace(op: string, t: Task, d: any) {
 }
 
 // Keep the branch and task transcript so a later follow-up can reopen the same branch.
-export async function cleanupTree(t: Task, p: Project, tasks: Task[], dir: string, archived = false,
+export async function cleanupTree(t: Task, p: Project, tasks: Task[], dir: string,
   recheck?: () => void) {
   const cwd = t.cwd
   if (writing.has(cwd)) throw Error('工作区正在保存或清理，请稍后重试。')
   writing.add(cwd)
   try {
-    await checkTree(t, p, tasks, dir, archived)
+    await checkTree(t, p, tasks, dir)
     recheck?.()
     await git(p.path, 'worktree', 'remove', '--', cwd)
     t.cwd = ''
@@ -174,17 +174,16 @@ export async function cleanupTree(t: Task, p: Project, tasks: Task[], dir: strin
   }
 }
 
-export async function checkTree(t: Task, p: Project, tasks: Task[], dir: string, archived = false) {
+export async function checkTree(t: Task, p: Project, tasks: Task[], dir: string) {
   const target = join(dir, 'trees', p.id, t.id)
-  if (archived ? !(t.archived || t.folded) || !['done', 'review'].includes(t.phase) :
-      t.role !== 'worker' || t.phase !== 'done')
+  if (!(t.archived || t.folded) || !['done', 'review'].includes(t.phase))
     throw Error('请先完成任务。')
   if (t.cwd !== target || !p.base || !t.branch || t.branch !== 'relay/' + t.seq + '-' + t.id.slice(0, 6))
     throw Error('仅可清理已完成任务的独立工作区')
   const full = await realpath(target).catch(() => '')
   if (!full || full !== join(await realpath(dir), 'trees', p.id, t.id))
     throw Error('工作区不存在或路径已变化。')
-  if (tasks.some((x) => x.id !== t.id && (x.cwd === target || (x.after === t.id && x.phase !== 'done'))))
+  if (tasks.some((x) => x.id !== t.id && (x.cwd === target || (x.after === t.id && !x.archived && x.phase !== 'done'))))
     throw Error('其他任务仍依赖此工作区')
   if ((await git(target, 'branch', '--show-current')) !== t.branch)
     throw Error('工作分支已变更')

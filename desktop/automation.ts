@@ -43,7 +43,7 @@ export function automationOptions(w: Workflow): Workflow {
   }
 }
 
-const repairTitles = { tests: '本地测试失败', ci: 'CI 失败', feedback: 'PR 审查意见', conflict: 'PR 合并冲突' }
+const repairTitles = { ci: 'CI 失败', feedback: 'PR 审查意见', conflict: 'PR 合并冲突' }
 
 function repair(t: Task, kinds: RepairKind[], details: string) {
   const title = kinds.map(k => repairTitles[k]).join('、')
@@ -63,7 +63,7 @@ export async function routeFeedback(t: Task, quitting: () => boolean) {
   const pr = t.pr
   const w = t.workflow
   if (!pr || !w || t.prTracking === 'watch' || !pr.headRefOid || pr.state !== 'OPEN' || !t.branch || !t.cwd ||
-      t.archived || t.phase !== 'review' || t.role !== 'worker' || t.followups?.length) return
+      t.archived || t.phase !== 'review' || t.role !== 'worker' || t.teamInbox?.length) return
   const events: [RepairKind, string][] = []
   if (w.autoCI && pr.ci === 'failed') events.push(['ci', pr.failures || pr.checks])
   if (w.autoFeedback && pr.feedback) events.push(['feedback', pr.feedback])
@@ -140,7 +140,6 @@ export class WorkspaceCommands {
     }, 300_000)
     let output = ''
     const collect = (chunk: string) => {
-      t.lastActivity = Date.now()
       output = (output + chunk).slice(-8000)
     }
     child.stdout.setEncoding('utf8').on('data', collect)
@@ -168,7 +167,7 @@ export class WorkspaceCommands {
       run.output = (error || '测试进程意外中断。') + '\n' + run.output
       t.messages.push({ role: 'system', text: '本地测试未完成，请检查测试命令和环境。' })
     } else {
-      repair(t, ['tests'], 'Exit code ' + code + '\n' + run.output)
+      t.messages.push({ role: 'system', text: '本地测试失败，请在 Agent 设置中查看输出。' })
       run.output = '退出码 ' + code + '\n' + run.output
     }
     return false

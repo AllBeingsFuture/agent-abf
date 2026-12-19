@@ -5,36 +5,36 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import type { LocalCli } from './shared.js'
 
-type Spec = { id: string; name: string; override?: string; args?: string[]; alias?: string; pathOnly?: boolean }
+type Spec = { id: string; name: string; override?: string; alias?: string; pathOnly?: boolean }
 const catalog: Spec[] = [
   { id: 'codex', name: 'Codex', override: 'CODEX_PATH' },
   { id: 'claude', name: 'Claude Code', override: 'CLAUDE_CODE_EXECUTABLE' },
-  { id: 'opencode', name: 'OpenCode', args: ['acp'] },
-  { id: 'gemini', name: 'Gemini CLI', args: ['--acp'] },
-  { id: 'copilot', name: 'GitHub Copilot', args: ['--acp'] },
-  { id: 'cursor-agent', name: 'Cursor Agent', args: ['acp'] },
-  { id: 'goose', name: 'Goose', args: ['acp'] },
-  { id: 'qwen', name: 'Qwen Code', args: ['--acp'] },
-  { id: 'kimi', name: 'Kimi CLI', args: ['acp'] },
-  { id: 'auggie', name: 'Auggie', args: ['--acp'] },
-  { id: 'kiro-cli', name: 'Kiro CLI', args: ['acp'] },
-  { id: 'kilocode', name: 'Kilo Code', alias: 'kilo', args: ['acp'] },
-  { id: 'vibe-acp', name: 'Mistral Vibe', args: [] },
-  { id: 'droid', name: 'Factory Droid', args: ['exec', '--output-format', 'acp-daemon'] },
-  { id: 'grok', name: 'Grok Build', args: ['agent', 'stdio'] },
-  { id: 'kimchi', name: 'Kimchi', args: ['--mode', 'acp'] },
-  { id: 'omp', name: 'OMP', args: ['acp'] },
-  { id: 'mcode', name: 'MiniMax Code', args: ['acp'] },
-  { id: 'mimo', name: 'MiMo Code', args: ['acp'] },
-  { id: 'devin', name: 'Devin', args: ['acp'] },
-  { id: 'interpreter', name: 'Open Interpreter', args: ['acp', '-c', 'check_for_update_on_startup=false'] },
-  { id: 'stakpak', name: 'Stakpak', args: ['acp'] },
-  { id: 'prime-agent', name: 'Prime Agent', args: ['--mode', 'acp'] },
-  { id: 'openhands', name: 'OpenHands', args: ['acp'] },
+  { id: 'opencode', name: 'OpenCode' },
+  { id: 'gemini', name: 'Gemini CLI' },
+  { id: 'copilot', name: 'GitHub Copilot' },
+  { id: 'cursor-agent', name: 'Cursor Agent' },
+  { id: 'goose', name: 'Goose' },
+  { id: 'qwen', name: 'Qwen Code' },
+  { id: 'kimi', name: 'Kimi CLI' },
+  { id: 'auggie', name: 'Auggie' },
+  { id: 'kiro-cli', name: 'Kiro CLI' },
+  { id: 'kilocode', name: 'Kilo Code', alias: 'kilo' },
+  { id: 'vibe-acp', name: 'Mistral Vibe' },
+  { id: 'droid', name: 'Factory Droid' },
+  { id: 'grok', name: 'Grok Build' },
+  { id: 'kimchi', name: 'Kimchi' },
+  { id: 'omp', name: 'OMP' },
+  { id: 'mcode', name: 'MiniMax Code' },
+  { id: 'mimo', name: 'MiMo Code' },
+  { id: 'devin', name: 'Devin' },
+  { id: 'interpreter', name: 'Open Interpreter' },
+  { id: 'stakpak', name: 'Stakpak' },
+  { id: 'prime-agent', name: 'Prime Agent' },
+  { id: 'openhands', name: 'OpenHands' },
   // These short names are also used by unrelated tools. Finding a path must
   // not execute a distributed shell, a JSON viewer or an editor at startup.
-  { id: 'dsh', name: 'DeepSeek Harness', args: ['--profile', 'acp'], pathOnly: true },
-  { id: 'fx', name: 'Vercel fx', args: ['acp', '--permission-mode', 'ask'], pathOnly: true },
+  { id: 'dsh', name: 'DeepSeek Harness', pathOnly: true },
+  { id: 'fx', name: 'Vercel fx', pathOnly: true },
 ]
 
 function versions(root: string, preferred = '') {
@@ -127,8 +127,8 @@ function skipsOpenAILogin(home: string, env: NodeJS.ProcessEnv) {
 }
 
 async function inspect(spec: Spec, file: string, path: string, cwd: string, env: NodeJS.ProcessEnv): Promise<LocalCli> {
-  const { id, name, args } = spec
-  if (unverified(spec, file)) return { id, name, args, path: file, auth: 'unknown', unverified: true }
+  const { id, name } = spec
+  if (unverified(spec, file)) return { id, name, path: file, auth: 'unknown', unverified: true }
   const run = (...args: string[]) => query(file, args, path, cwd)
   const raw = await run('--version')
   const version = raw.match(/\b(?:v)?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1]
@@ -145,7 +145,7 @@ async function inspect(spec: Spec, file: string, path: string, cwd: string, env:
       if (typeof loggedIn === 'boolean') auth = loggedIn ? 'in' : 'out'
     } catch {}
   }
-  return { id, name, path: file, version, auth, args }
+  return { id, name, path: file, version, auth }
 }
 
 export async function discover(path = macPath(), home = homedir(), env = process.env) {

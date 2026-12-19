@@ -17,7 +17,6 @@
     "@agentclientprotocol/claude-agent-acp": "0.118.1",
     "@agentclientprotocol/codex-acp": "2.16.1",
     "@agentclientprotocol/sdk": "2.15.0",
-    "qrcode.react": "4.2.0",
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
@@ -25,8 +24,6 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0",
     "electron": "45.8.1",
     "lucide-react": "^0.577.0",
     "playwright-core": "^1.59.0",

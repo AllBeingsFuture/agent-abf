@@ -4,8 +4,8 @@ import type { Attachments } from './attachments.js'
 
 type DraftWrite = { text: string; images?: DraftImage[]; version: string }
 
-// Drafts are local to the desktop. Keep full images out of State, agent history,
-// and the mobile API. Typing should never rewrite a large image blob.
+// Drafts are local to the desktop. Keep full images out of State and agent history.
+// Typing should never rewrite a large image blob.
 export class Drafts {
   constructor(private db: DatabaseSync, private attachments: Attachments) {
     db.exec(`

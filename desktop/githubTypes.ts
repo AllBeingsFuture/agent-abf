@@ -34,10 +34,6 @@ export type GitHubSource = {
   baseSha?: string
 }
 export type GitHubDraft = { source: GitHubSource; text: string; title: string; review?: boolean }
-export type PullPreview = {
-  repo: string; number: number; url: string; title: string; head: string; base: string; sha: string; baseSha: string
-  watch: boolean
-}
 export type GitHubItem = {
   number: number
   title: string

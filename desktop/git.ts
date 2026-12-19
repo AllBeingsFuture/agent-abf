@@ -85,10 +85,10 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
     t.cwd = p.path
     return
   }
-  if (!dir) throw Error('请先继续任务以重新打开工作区。')
+  if (!dir) throw Error('请先发送消息以重新打开工作区。')
   const target = join(dir, 'trees', p.id, t.id)
   if (t.branch) {
-    // Manual cleanup retains the local branch. Never create another branch on resume.
+    // Archive cleanup retains the local branch. Reopen that same branch.
     await git(p.path, 'rev-parse', '--verify', 'refs/heads/' + t.branch)
     await addTree(p.path, '--', target, t.branch)
     t.cwd = target
@@ -97,7 +97,7 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
     throw Error('前置任务仍有未提交改动。提交后请重试。')
   t.base = previous?.branch || t.workflow?.baseBranch || p.base
-  t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.proposalBase || t.competition?.base || t.batch?.head || t.teamBase ||
+  t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.teamBase ||
     await localHead(p, t.base)
   const branch = 'relay/' + t.seq + '-' + t.id.slice(0, 6)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })
@@ -106,10 +106,10 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   t.branch = branch
 }
 export async function diff(t: Task) {
-  const { patch, truncated } = await diffSnapshot(t, 'preview')
+  const { patch, truncated } = await diffSnapshot(t)
   return patch + (truncated ? '\n… 差异过长，已截断。' : '')
 }
-export async function diffSnapshot(t: Task, purpose: 'preview' | 'review') {
+async function diffSnapshot(t: Task) {
   if (!t.branch) return { patch: '', truncated: false }
   const output = [await git(t.cwd, 'diff', '--no-ext-diff', '--no-textconv', t.start, '--')]
   const paths = (await git(t.cwd, 'ls-files', '--others', '--exclude-standard', '-z'))
@@ -118,7 +118,6 @@ export async function diffSnapshot(t: Task, purpose: 'preview' | 'review') {
   const fileLimit = 50
   const charLimit = 350000
   let truncated = paths.length > fileLimit
-  if (truncated && purpose === 'review') return { patch: '', truncated }
   let length = output[0].length
   for (const path of paths.slice(0, fileLimit)) {
     const { stdout } = await exec(
@@ -150,97 +149,23 @@ export async function diffSnapshot(t: Task, purpose: 'preview' | 'review') {
   const patch = output.join('\n').trim()
   return { patch: patch.slice(0, charLimit), truncated: truncated || patch.length > charLimit }
 }
-export async function deliver(t: Task, p: Project, op: string) {
-  if (!t.branch || t.role !== 'worker') throw Error('仅工作分支支持交付。')
-  if (op === 'publish' && t.prTracking === 'watch') throw Error('此 PR 仅跟踪状态，请先取消关联。')
-  if ((t.github?.sha || t.legacyImport?.sha) && op !== 'commit') throw Error('导入的提交快照只允许本地提交，无法直接交付到原分支。')
-  if (t.legacyImport && op === 'publish') throw Error('此来源已停用，不能推送。')
-  await workspace(t, p, '')
-  if (op === 'commit') {
-    await git(t.cwd, 'add', '-A', '--', '.')
-    return git(t.cwd, 'commit', '-m', t.title)
-  }
-  if (await git(t.cwd, 'status', '--porcelain')) throw Error('请先检查并提交当前改动。')
-  if (op === 'merge') {
-    if (
-      (await git(p.path, 'branch', '--show-current')) !== t.base ||
-      (await git(p.path, 'status', '--porcelain'))
-    )
-      throw Error('请先将项目切回 ' + t.base + ' 并清理未提交的改动。')
-    // Preflight in Git's object store so a detected conflict leaves the user's checkout clean.
-    const head = await git(p.path, 'rev-parse', 'HEAD')
-    const tip = await git(t.cwd, 'rev-parse', 'HEAD')
-    try {
-      await git(p.path, 'merge-tree', '--write-tree', head, tip)
-    } catch {
-      throw Error('发现冲突或当前 Git 不支持合并预检。请先在任务分支解决冲突。')
-    }
-    if (
-      (await git(p.path, 'rev-parse', 'HEAD')) !== head ||
-      (await git(p.path, 'branch', '--show-current')) !== t.base ||
-      (await git(p.path, 'status', '--porcelain'))
-    )
-      throw Error('项目状态已改变，请重试。')
-    return git(p.path, 'merge', '--no-edit', '--', tip)
-  }
-  if (op === 'publish') {
-    const urls = await git(t.cwd, 'remote', 'get-url', '--push', '--all', 'origin')
-    const origin = await git(t.cwd, 'remote', 'get-url', 'origin')
-    if (urls !== origin || !/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)[\w-]+\/[\w.-]+\/?$/i.test(origin))
-      throw Error('仅支持推送到与 origin 一致的 GitHub 仓库。')
-    await git(t.cwd, 'push', '--set-upstream', 'origin', t.branch)
-    if (!t.pr) {
-      const existing = await cmd(
-        t.cwd,
-        'gh',
-        'pr',
-        'list',
-        '--head',
-        t.branch,
-        '--json',
-        'url',
-        '--limit',
-        '1',
-      )
-      if (!JSON.parse(existing).length)
-        await cmd(
-          t.cwd,
-          'gh',
-          'pr',
-          'create',
-          '--head',
-          t.branch,
-          '--base',
-          t.base,
-          '--title',
-          t.title,
-          '--body',
-          t.messages
-            .filter((m) => m.role === 'agent')
-            .at(-1)
-            ?.text.slice(0, 4000) || t.title,
-        )
-    }
-  }
-  return pull(t)
-}
 export async function pull(t: Task): Promise<Pull> {
   // An imported PR lives on a detached copy of its head, with an unrelated local branch name.
   const linked = t.pr && /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(t.pr.url)
-  if (t.pr && !linked) throw Error('不支持的 PR 地址')
+  if (!linked) throw Error('不支持的 PR 地址')
   const data = JSON.parse(
     await cmd(
       t.cwd,
       'gh',
       'pr',
       'view',
-      ...(linked ? [linked[2], '--repo', 'github.com/' + linked[1]] : [t.branch]),
+      linked[2], '--repo', 'github.com/' + linked[1],
       '--json',
       'url,number,state,statusCheckRollup,reviewDecision,latestReviews,mergeable,mergeStateStatus,isDraft,headRefOid',
     ),
   )
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(data.url)
-  if (!match || (t.pr && t.pr.url !== data.url))
+  if (!match || t.pr?.url !== data.url)
     throw Error('不支持的 PR 地址')
   let threads = []
   if (data.state === 'OPEN' && t.workflow?.autoFeedback) {

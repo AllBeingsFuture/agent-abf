@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { basename, dirname, join } from 'node:path'
+import { stopGroup } from './children.js'
+import { dirname, join } from 'node:path'
 import { cliPath, macPath } from './discovery.js'
 export { macPath } from './discovery.js'
 import { Readable, Writable } from 'node:stream'
@@ -8,7 +9,6 @@ import {
   ndJsonStream,
   PROTOCOL_VERSION,
   type ClientConnection,
-  type RequestPermissionRequest,
   type CreateElicitationRequest,
   type SessionUpdate,
   type SessionConfigOption,
@@ -30,7 +30,6 @@ export interface Hooks {
   question?: (q: CreateElicitationRequest, signal: AbortSignal) => Promise<import('./questions.js').AnswerResult>
   usage?: (tokens?: import('./usageTypes.js').ReportedTokens) => void
   update: (u: SessionUpdate) => void
-  ask: (q: RequestPermissionRequest) => Promise<string | null>
 }
 
 // Earlier ACP providers expose models beside modes. New config options take
@@ -58,11 +57,7 @@ export class Link {
   closed = false
   load = false
   private restoreMethod?: 'session/load' | 'session/resume'
-  private readonly stakpak: boolean
   supportsImages = false
-  supportsHistory = false
-  supportsSteering = false
-  private reading?: { id: string; update: (value: SessionUpdate) => void }
   private supportsSystemPrompt = false
   private earlyCommands?: { id: string; update: SessionUpdate }
   private firstPromptPrefix = ''
@@ -74,32 +69,20 @@ export class Link {
     private hooks: Hooks,
     codexMode: import('./permissions.js').CodexMode = 'workspace-write',
   ) {
-    const builtin = !agent.exe
-    const args = builtin
-      ? [
-          join(
-            root,
-            'node_modules',
-            '@agentclientprotocol',
-            agent.id === 'codex' ? 'codex-acp' : 'claude-agent-acp',
-            'dist/index.js',
-          ),
-        ]
-      : agent.args || []
-    this.stakpak = basename(agent.exe || '') === 'stakpak' && args[0] === 'acp'
+    if (agent.id !== 'codex' && agent.id !== 'claude') throw Error('仅支持内置 Agent。')
+    const adapter = agent.id === 'codex' ? 'codex-acp' : 'claude-agent-acp'
+    const entry = join(root, 'node_modules', '@agentclientprotocol', adapter, 'dist/index.js')
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: macPath() }
     for (const k of Object.keys(env))
       if (k.startsWith('RELAY_') || k === 'NODE_OPTIONS' || k.startsWith('ELECTRON_')) delete env[k]
-    if (builtin) {
-      env.ELECTRON_RUN_AS_NODE = '1'
-      const file = cliPath(agent.id, env.PATH)
-      if (file) {
-        env.PATH = dirname(file) + ':' + env.PATH
-        env[agent.id === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH'] = file
-      }
+    env.ELECTRON_RUN_AS_NODE = '1'
+    const file = cliPath(agent.id, env.PATH)
+    if (file) {
+      env.PATH = dirname(file) + ':' + env.PATH
+      env[agent.id === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH'] = file
     }
     if (agent.id === 'codex') env.INITIAL_AGENT_MODE = codexMode
-    this.child = spawn(agent.exe || host, args, {
+    this.child = spawn(host, [entry], {
       cwd,
       env,
       stdio: 'pipe',
@@ -117,10 +100,6 @@ export class Link {
     const app = new ClientApp()
       .onNotification('session/update', ({ params }) => {
         if (this.closed) return
-        if (this.reading?.id === params.sessionId) {
-          this.reading.update(params.update)
-          return
-        }
         if (this.session && params.sessionId === this.session) hooks.update(params.update)
         // Some adapters advertise commands before returning session/new.
         // Never replay history or permission requests from session/load.
@@ -132,15 +111,8 @@ export class Link {
             !('sessionId' in params) || params.sessionId !== this.session) return { action: 'cancel' as const }
         return hooks.question(params, signal)
       })
-      .onRequest('session/request_permission', async ({ params }) => {
-        const id =
-          params.sessionId === this.session && !this.closed ? await hooks.ask(params) : null
-        return {
-          outcome: id
-            ? { outcome: 'selected' as const, optionId: id }
-            : { outcome: 'cancelled' as const },
-        }
-      })
+      // Never grant an additional tool permission on behalf of the user.
+      .onRequest('session/request_permission', async () => ({ outcome: { outcome: 'cancelled' as const } }))
     this.conn = app.connect(
       ndJsonStream(
         Writable.toWeb(this.child.stdin) as any,
@@ -164,40 +136,22 @@ export class Link {
     )
     if (info.protocolVersion !== PROTOCOL_VERSION) throw Error('ACP 协议版本不兼容')
     this.supportsSystemPrompt = !!info.agentCapabilities?.sessionCapabilities?.systemPrompt
-    // The Stakpak ACP preset can acknowledge loadSession without restoring
-    // context. Keep its live process instead of parking a lossy connection.
-    this.restoreMethod = info.agentCapabilities?.loadSession && !this.stakpak ? 'session/load' :
+    this.restoreMethod = info.agentCapabilities?.loadSession ? 'session/load' :
       info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : undefined
     this.load = !!this.restoreMethod
     this.supportsImages = !!info.agentCapabilities?.promptCapabilities?.image
-    const read = info._meta?.sessionRead as { supported?: unknown } | undefined
-    this.supportsHistory = !!info.agentCapabilities?.sessionCapabilities?.list && read?.supported === true
-    this.supportsSteering = (info._meta?.steering as { supported?: unknown } | undefined)?.supported === true
     return {
       name: info.agentInfo?.name || 'ACP',
       version: info.agentInfo?.version || '',
       load: this.load,
       images: this.supportsImages,
-      history: this.supportsHistory,
-      steering: this.supportsSteering,
       systemPrompt: this.supportsSystemPrompt,
       auth: (info.authMethods || []).map((x) => ({ id: x.id, name: x.name })),
     }
   }
-  async readHistory(cwd: string, id: string, update: (value: SessionUpdate) => void) {
-    if (!this.supportsHistory || this.session || this.reading) throw Error('无法只读查看历史。')
-    // This extension replays session/update frames without taking a writer
-    // lock or starting a prompt. Never use session/load as an import fallback.
-    this.reading = { id, update }
-    try {
-      await deadline(this.conn.agent.request('_session/read', { cwd, sessionId: id }), 30000, '读取历史')
-    } finally {
-      this.reading = undefined
-    }
-  }
   async start(cwd: string, previous?: string, instructions = '') {
     if (previous && !this.restoreMethod)
-      throw Error('此适配器不支持恢复。请选择「新会话继续」带入最近的对话。')
+      throw Error('此连接无法恢复。请新建会话或从之前的回复创建分支。')
     const p = {
       cwd, mcpServers: [],
       ...(instructions && this.supportsSystemPrompt ? {
@@ -292,15 +246,6 @@ export class Link {
     if (!this.session || !this.hooks.cursors || this.closed) throw Error('当前连接无法回退。')
     await deadline(this.conn.agent.request('session/rewind', { sessionId: this.session, cursorId }), 20000, '会话回退')
   }
-  async steer(text: string) {
-    if (!this.supportsSteering || !this.session || this.closed) throw Error('当前连接不支持即时补充。')
-    const result = await deadline(this.conn.agent.request<{ outcome: string }>('_session/steering', {
-      sessionId: this.session, prompt: [{ type: 'text', text }],
-      _meta: { steering: { idleBehavior: 'promptRequired' } },
-    }), 15000, '即时补充')
-    if (result?.outcome === 'promptRequired') throw Error('本轮已经结束，草稿已保留。')
-    if (result?.outcome !== 'injected') throw Error('无法确认是否送达，草稿已保留，请先核对会话。')
-  }
   async send(text: string, images: string[] = []) {
     if (images.length && !this.supportsImages) throw Error('当前 Agent 未声明支持图片，请更换 Agent 或仅发送文字。')
     const started = performance.now()
@@ -333,17 +278,6 @@ export class Link {
     this.closed = true
     this.conn.close()
     this.child.stdin.end()
-    const pid = this.child.pid
-    if (pid) {
-      const kill = (sig: NodeJS.Signals) => {
-        try {
-          process.kill(-pid, sig)
-        } catch {}
-      }
-      kill('SIGTERM')
-      setTimeout(() => {
-        if (this.child.exitCode === null && this.child.signalCode === null) kill('SIGKILL')
-      }, 900).unref()
-    }
+    stopGroup(this.child.pid)
   }
 }

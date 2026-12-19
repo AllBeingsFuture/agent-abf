@@ -3,12 +3,10 @@ import { createInterface } from 'node:readline'
 import { appendFileSync, writeFileSync } from 'node:fs'
 const send = (p) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...p }) + '\n')
 const result = (id, result) => send({ id, result })
-const history = process.argv.includes('--history')
 const resumeOnly = process.argv.includes('resume-only')
 let waiting, loaded, previewStep, forms, question
 let cursorClient, previousMessage, turn = 0, rewindMode
 const cursorMessages = new Map()
-let steered
 const settings = { model: '6.3 Astra', effort: 'medium' }
 if (process.argv.includes('--modes')) settings.mode = 'write'
 function configOptions() {
@@ -38,29 +36,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'initialize')
     result(id, {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: !resumeOnly, sessionCapabilities: resumeOnly ? { resume: {} } : history ? { list: {}, systemPrompt: {} } :
+      agentCapabilities: { loadSession: !resumeOnly, sessionCapabilities: resumeOnly ? { resume: {} } :
         process.argv[4] === 'modern' ? { systemPrompt: {} } : {}, promptCapabilities: { image: true } },
-      _meta: history ? { sessionRead: { supported: true }, steering: { supported: true } } : {},
       agentInfo: { name: 'Local fixture', version: '1' },
     })
-  else if (history && method === 'session/list') {
-    result(id, params.cursor ? { sessions: [
-      { cwd: params.cwd, title: '接口改版', sessionId: 'earlier', updatedAt: '2026-12-15T07:10:00Z' },
-    ] } : { sessions: [
-      { cwd: '/not-this-project', title: 'other', sessionId: 'other' },
-      { cwd: params.cwd, title: 'hidden', sessionId: 'archived', archived: true },
-    ], nextCursor: 'page-two' })
-  } else if (history && method === '_session/read') {
-    const chunk = (sessionId, sessionUpdate, text) => send({ method: 'session/update', params: { sessionId, update: {
-      sessionUpdate, content: { type: 'text', text },
-    } } })
-    chunk('other', 'user_message_chunk', 'outside')
-    chunk('earlier', 'user_message_chunk', '检查接口')
-    chunk('earlier', 'agent_thought_chunk', 'private')
-    chunk('earlier', 'agent_message_chunk', '已完成')
-    chunk('earlier', 'agent_message_chunk', '检查。')
-    result(id, {})
-  } else if (method === 'session/new' || method === 'session/load' || method === 'session/resume') {
+  else if (method === 'session/new' || method === 'session/load' || method === 'session/resume') {
     if (method === 'session/load' && resumeOnly) throw Error('agent only supports resume')
     loaded = method !== 'session/new' && params.sessionId === 'test'
     send({ method: 'session/update', params: { sessionId: 'test', update: {
@@ -75,16 +55,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (method === 'session/set_config_option') {
     settings[params.configId] = params.value
     result(id, { configOptions: configOptions() })
-  }
-  else if (history && method === '_session/steering') {
-    if (params._meta?.steering?.idleBehavior !== 'promptRequired') throw Error('missing idle guard')
-    if (!steered || params.prompt[0].text === 'late') result(id, { outcome: 'promptRequired' })
-    else {
-      finish(steered, 'supplement received')
-      steered = undefined
-      await new Promise(resolve => setTimeout(resolve, 80))
-      result(id, { outcome: 'injected' })
-    }
   }
   else if (method === 'session/rewind') {
     if (rewindMode === 'refuse') {
@@ -152,11 +122,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       } })
       continue
     }
-    if (history && p.includes('steer-test')) {
-      steered = id
-      continue
-    }
-    if (history && p.includes('paging-test')) {
+    if (p.includes('paging-test')) {
       const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
       for (let n = 0; n < 105; n++) {
         emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'history-record-' + n + '.' } })

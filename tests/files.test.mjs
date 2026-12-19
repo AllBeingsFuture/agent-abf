@@ -65,7 +65,7 @@ test('workspace mentions enumerate local names and skill entry points without re
   assert.deepEqual(refs.paths.sort(), ['.agents/skills/check/SKILL.md', '.codex/skills/demo/SKILL.md', 'README.md', 'src/Order Page.tsx'])
 })
 
-test('manual cleanup requires a merged, completely clean worktree and allows reopening', async (ctx) => {
+test('archive cleanup requires a merged, completely clean worktree and allows reopening', async (ctx) => {
   const { dir, cwd } = await fixture(ctx)
   await git(cwd, 'init', '-b', 'main')
   await git(cwd, 'config', 'user.name', 'test')
@@ -74,7 +74,7 @@ test('manual cleanup requires a merged, completely clean worktree and allows reo
   await git(cwd, 'add', '.gitignore')
   await git(cwd, 'commit', '-m', 'initial')
   const p = await project(cwd)
-  const t = { id: 'abcdef', seq: 1, role: 'worker', phase: 'done' }
+  const t = { id: 'abcdef', seq: 1, role: 'worker', phase: 'done', archived: true }
   await workspace(t, p, dir)
   const original = t.cwd
   await git(t.cwd, 'commit', '--allow-empty', '-m', 'changes')

@@ -32,7 +32,7 @@ function IntakeForm({ project }: { project: Project }) {
         {options?.error || (enabled ? '已启用 · ' + options.repo : '已关闭')}
       </span>
     </summary>
-    <p>每 5 分钟检查最近 30 条匹配的开放 Issue，每次最多新收 5 条。只添加到「待处理」，确认继续后才会启动只读 Codex。</p>
+    <p>每 5 分钟检查最近 30 条匹配的开放 Issue，每次最多新收 5 条。可在项目侧栏查看，点击「只读分析」后才会启动 Codex。</p>
     <div className="intakeFields">
       <label>标签<input value={label} maxLength={50} placeholder="例如 bug" onChange={e => setLabel(e.target.value)}/></label>
       <label>负责人<input value={assignee} maxLength={100} placeholder="GitHub 登录名，不带 @" onChange={e => setAssignee(e.target.value)}/></label>

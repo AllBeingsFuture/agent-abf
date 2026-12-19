@@ -1,22 +1,21 @@
+import { stripVTControlCharacters } from 'node:util'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { stripVTControlCharacters } from 'node:util'
 import { macPath } from './discovery.js'
-import { terminal } from './terminal.js'
+import { stopGroup } from './children.js'
 import type { Task, DevServerState } from './shared.js'
 
 const host = '127.0.0.1'
 type Script = { script: string; command: string }
-type Run = { key: string; child?: ChildProcess; port?: number; status: DevServerState }
+type Run = { child?: ChildProcess; port?: number; status: DevServerState }
 const runs = new Map<string, Run>()
 
 export function activeDevServer(id: string) {
   const run = runs.get(id)
-  if (run && !run.status.error) return { key: run.key, url: run.status.url }
+  return !!run && !run.status.error
 }
 
 // Discover known CLI shapes only. Never pass arbitrary package text to a shell
@@ -34,16 +33,6 @@ function detect(cwd: string): Script | undefined {
         return { script, command }
     }
   } catch {}
-}
-
-// Offer only a loopback origin, never paths, query strings, or terminal output.
-function suggestion(t: Task) {
-  const history = terminal('terminal', t, { cmd: 'read' })
-  if (history === true || !history.running) return
-  const lines = stripVTControlCharacters(history.text.slice(-8192))
-  const hits = lines.match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}(?=[/?#\s]|$)/gi)
-  const last = hits?.at(-1)
-  if (last && URL.canParse(last)) return new URL(last).origin
 }
 
 function availablePort() {
@@ -70,20 +59,10 @@ function accepting(port: number) {
   })
 }
 
-function terminate(child?: ChildProcess) {
-  const pid = child?.pid
-  if (!pid) return
-  const signal = (sig: NodeJS.Signals) => {
-    try { process.kill(-pid, sig) } catch {}
-  }
-  signal('SIGTERM')
-  setTimeout(() => signal('SIGKILL'), 600).unref()
-}
-
 export function closeDevServer(id: string) {
   const run = runs.get(id)
   runs.delete(id)
-  terminate(run?.child)
+  stopGroup(run?.child?.pid)
 }
 
 export function closeDevServers() {
@@ -95,7 +74,7 @@ async function launch(t: Task, script: Script, run: Run) {
   const fail = (error: string) => {
     if (runs.get(t.id) !== run || run.status.error) return
     run.status = { script, error }
-    terminate(run.child)
+    stopGroup(run.child?.pid)
     run.child = undefined
   }
   try {
@@ -127,13 +106,13 @@ async function launch(t: Task, script: Script, run: Run) {
         return
       }
     }
-    if (live()) fail('服务器启动超时，请在任务终端检查项目。')
+    if (live()) fail('服务器启动超时，请检查项目依赖。')
   } catch {
     fail('无法启动开发服务器，请检查本地端口和项目依赖。')
   }
 }
 
-export function devserver(t: Task, d: { action: string; script?: string; command?: string; key?: string }): DevServerState {
+export function devserver(t: Task, d: { action: string; script?: string; command?: string }): DevServerState {
   if (!isAbsolute(t.cwd) || t.archived) throw Error('任务工作目录不可用。')
   const run = runs.get(t.id)
   if (d.action === 'start') {
@@ -141,16 +120,15 @@ export function devserver(t: Task, d: { action: string; script?: string; command
     const script = detect(t.cwd)
     if (!script || script.script !== d.script || script.command !== d.command)
       throw Error('开发命令已变化，请刷新后重试。')
-    const next = { key: randomUUID(), status: { script, starting: true } }
+    const next = { status: { script, starting: true } }
     runs.set(t.id, next)
     void launch(t, script, next)
     return next.status
   }
   if (d.action === 'stop') {
-    if (d.key !== undefined && run?.key !== d.key) throw Error('开发服务器已更换。')
     closeDevServer(t.id)
   }
   else if (d.action !== 'state') throw Error('不支持此服务器操作。')
   else if (run && !run.status.error) return run.status
-  return { script: detect(t.cwd), suggestion: suggestion(t), error: runs.get(t.id)?.status.error }
+  return { script: detect(t.cwd), error: runs.get(t.id)?.status.error }
 }

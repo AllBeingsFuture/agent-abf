@@ -49,7 +49,7 @@ export function Schedules({ state, call, open }: Props) {
     setDraft({
       id: item?.id, title: item?.title ?? template?.title ?? '', text: item?.text ?? (template ? reportPrompt(template.goal) : ''),
       project: item?.project ?? selected.id,
-      agent: item?.agent ?? selected.workflow?.executor ?? state.agents[0]?.id,
+      agent: item ? state.agents.find(a => a.id === item.agent)?.id ?? '' : selected.workflow?.executor ?? state.agents[0]?.id,
       time: item?.time ?? template?.time ?? '09:00', day: item?.day ?? template?.day ?? -1,
       weekdays: item?.weekdays ?? [1, 3, 5],
       zone: item?.zone ?? localZone(), fixedZone: item?.fixedZone ?? false,
@@ -79,7 +79,7 @@ export function Schedules({ state, call, open }: Props) {
           <Plus size={16} />新建定时任务
         </button>}
       </div>
-      <p>请保持 abf 运行和电脑唤醒。错过的任务不会补跑，上次任务仍在执行或暂停时会跳过本次。</p>
+      <p>请保持 abf 运行和电脑唤醒。错过的任务不会补跑，上次任务仍在执行时会跳过本次。上次执行已中断时会新建会话。</p>
       {!draft && projects.length > 0 && <div className="scheduleStarters">
         {templates.map(t => <button key={t.title} disabled={busy} onClick={() => start(undefined, t)}>
           <t.icon size={16} /><strong>{t.title}</strong><span>{days[t.day + 2]} {t.time} · 使用模板</span>
@@ -99,7 +99,7 @@ export function Schedules({ state, call, open }: Props) {
           </label>
           <label>执行 Agent
             <select required value={draft.agent} onChange={e => setDraft({...draft, agent: e.target.value})}>
-              {!state.agents.some(a => a.id === draft.agent) && <option value="">请选择 Agent</option>}
+              {!draft.agent && <option value="">请重新选择 Agent</option>}
               {state.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
@@ -161,21 +161,22 @@ export function Schedules({ state, call, open }: Props) {
       </div>}
       {schedules.map(item => {
         const last = state.tasks.find(t => t.id === item.lastTask)
-        const active = last && !last.archived && (!['done', 'review', 'failed'].includes(last.phase) || !!last.followups?.length)
+        const agent = state.agents.find(a => a.id === item.agent)
+        const active = last && !last.archived && (!['done', 'review', 'failed', 'paused'].includes(last.phase) || !!last.teamInbox?.length)
         return (
         <section className="setup" key={item.id}>
           <div className="row scheduleHeader">
             <strong className="scheduleTitle">{item.title}</strong>
             {!draft && <>
-              <button className="secondary" disabled={busy || active} onClick={() => { setRun(item.id); setDeleting('') }}>
+              <button className="secondary" disabled={busy || active || !agent} onClick={() => { setRun(item.id); setDeleting('') }}>
                 <Play size={13}/>{active ? '等待上次结束' : '立即运行'}
               </button>
-              <button className="secondary" disabled={busy} onClick={() => change('toggle', {id:item.id})}>{item.enabled ? '暂停' : '启用'}</button>
+              <button className="secondary" disabled={busy || !agent} onClick={() => change('toggle', {id:item.id})}>{item.enabled ? '暂停' : '启用'}</button>
               <button className="secondary" disabled={busy} onClick={() => start(item)}>编辑</button>
               <button disabled={busy} onClick={() => { setDeleting(item.id); setRun('') }}>删除</button>
             </>}
           </div>
-          <p>{state.projects.find(p => p.id === item.project)?.name ?? '项目不可用'} · {state.agents.find(a => a.id === item.agent)?.name ?? 'Agent 不可用'} · {frequency(item)} {item.time} {item.fixedZone ? item.zone : '本地时间'}
+          <p>{state.projects.find(p => p.id === item.project)?.name ?? '项目不可用'} · {agent?.name ?? '请编辑日程并重新选择 Agent'} · {frequency(item)} {item.time} {item.fixedZone ? item.zone : '本地时间'}
             {item.continueLast && ' · 沿用会话'}{item.readOnly && ' · 报告模式'} · {item.enabled ? '本地下次 ' + when(item.next) : '已暂停'}</p>
           {run === item.id && <div className="row scheduleConfirm">
             <span className="spacer">运行一次可能消耗额度，原定时设置保持不变。</span>

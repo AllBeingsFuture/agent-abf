@@ -1,3 +1,4 @@
+import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -7,20 +8,18 @@ import { Engine } from '../build/engine.js'
 
 test('independent chats have distinct folders and safe session management', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chats-'))
-  const engine = new Engine(dir, process.cwd(), process.execPath, () => {})
+  const engine = new Engine(dir, offline(dir), process.execPath, () => {})
   ctx.after(() => {
     engine.shutdown()
     engine.db.close()
     rmSync(dir, { recursive: true, force: true })
   })
   const agent = engine.state.agents[0]
-  agent.exe = process.execPath
-  agent.args = [resolve('tests/fake.mjs')]
   const chat = async text => engine.task(await engine.command('chat', { agent: agent.id, text }))
   const a = await chat('first')
   const b = await chat('second')
   const change = (action, extra = {}) => engine.command('session', { id: b.id, action, ...extra })
-  await assert.rejects(change('archive'), /先停止/)
+  await assert.rejects(change('archive'), /等待当前任务/)
   assert.equal(engine.state.projects.length, 0)
   assert.notEqual(a.cwd, b.cwd)
   assert.equal(b.cwd, resolve(dir, 'chats', b.id))
@@ -57,15 +56,14 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
   test('fixed instructions stay out of follow-ups and restored chats · ' + mode, async ctx => {
     const dir = mkdtempSync(resolve(tmpdir(), 'abf-prompts-'))
     const log = resolve(dir, 'requests')
-    const engine = new Engine(dir, process.cwd(), process.execPath, () => {})
+    const engine = new Engine(dir, offline(dir), process.execPath, () => {})
     ctx.after(() => {
       engine.shutdown()
       engine.db.close()
       rmSync(dir, { recursive: true, force: true })
     })
     const agent = engine.state.agents[0]
-    agent.exe = process.execPath
-    agent.args = [resolve('tests/fake.mjs'), '--record', log, mode]
+    engine.root = offline(dir, ['--record', log, mode])
     const id = await engine.command('chat', { agent: agent.id, text: '你好' })
     async function finished() {
       for (let i = 0; i < 200 && engine.jobs.size; i++)
@@ -100,7 +98,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
 
 test('retired imports keep their history and local snapshot protections after restart', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-import-'))
-  const open = () => new Engine(dir, process.cwd(), process.execPath, () => {})
+  const open = () => new Engine(dir, offline(dir), process.execPath, () => {})
   let engine = open()
   ctx.after(() => {
     engine.shutdown()
@@ -123,7 +121,44 @@ test('retired imports keep their history and local snapshot protections after re
   assert.equal(engine.project('p').gitlabIntake, undefined)
   assert.equal(engine.project('p').gitlabServer, undefined)
   assert.deepEqual(engine.project('p').githubIntake, githubIntake)
-  for (const op of ['publish', 'merge']) await assert.rejects(engine.command(op, { id: task.id }, true), /快照/)
+  for (const op of ['publish', 'merge']) await assert.rejects(engine.command(op, { id: task.id }, true), /未知操作/)
   await assert.rejects(engine.command('create', { project: 'p', agent: 'codex', text: 'stale', gitlab: source }, true), /已停用/)
   assert.equal(engine.state.tasks.length, 1)
+})
+
+test('upgrade keeps history without launching old providers, queued messages or team work', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-upgrade-'))
+  const open = () => new Engine(dir, offline(dir), process.execPath, () => {})
+  let engine = open()
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const old = engine.create('chat', 'codex', 'Existing', '原始请求')
+  Object.assign(old, {
+    phase: 'waiting', agent: 'custom', approvals: [{ id: 'obsolete' }],
+    followups: [{ text: '未发送' }], prTracking: 'linked',
+  })
+  engine.state.agents.push({ id: 'custom', name: 'Old', exe: 'removed' })
+  engine.state.projects.push({ id: 'p', workflow: { executor: 'custom', model: 'old', rules: '保留规则' } })
+  engine.state.schedules = [{ id: 's', agent: 'custom', enabled: true, next: 1 }]
+  const lead = engine.create('chat', 'codex', 'Lead', '不要自动发送', 'lead')
+  lead.phase = 'team'
+  lead.teamLog = [{ key: 'internal', status: 'queued' }]
+  const member = engine.create('chat', 'claude', 'Member', 'result')
+  Object.assign(member, { phase: 'review', parent: lead.id, teamInbox: [{ id: 'internal', text: 'check', sender: 2 }] })
+  engine.save()
+  engine.db.close()
+  engine = open()
+  assert.deepEqual(engine.state.agents.map(a => a.id), ['codex', 'claude'])
+  assert.equal(engine.state.schedules[0].enabled, false)
+  assert.deepEqual(engine.project('p').workflow, { rules: '保留规则' })
+  assert.equal(engine.task(old.id).prTracking, 'watch')
+  assert.equal(engine.task(old.id).messages[0].text, '原始请求')
+  assert.match(engine.task(old.id).messages[1].text, /未发送/)
+  assert.deepEqual(engine.task(old.id).questions, [])
+  assert.equal(engine.task(lead.id).phase, 'paused')
+  assert.equal(engine.task(lead.id).teamLog[0].status, 'cancelled')
+  await assert.rejects(engine.command('send', { id: old.id, text: 'new' }), /Agent/)
+  engine.pump()
+  assert.equal(engine.jobs.size, 0)
+  assert.equal(engine.links.size, 0)
+  assert.equal(engine.task(old.id).messages.length, 2)
 })

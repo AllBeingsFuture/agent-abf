@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Engine } from '../build/engine.js'
@@ -95,7 +95,7 @@ test('Auto directly executes simple requests with normal worker settings, even w
   assert.equal(t.workflow.codexMode, 'workspace-write')
   assert.equal(t.setupRun.status, 'passed')
   assert.equal(t.testRun.status, 'passed')
-  assert.match(await e.command('diff', { id }), /output.txt/)
+  assert.ok(existsSync(join(t.cwd, 'output.txt')))
   assert.equal(prompts.length, 1)
   assert.match(prompts[0].instructions, /规划要求[\s\S]+执行要求[\s\S]+isolated Git worktree/)
   assert.match(prompts[0].text, /By default answer or complete the work yourself/)
@@ -180,7 +180,7 @@ test('Auto can work alongside children, delegate again and verify failed assignm
   release()
   await settle(e)
   assert.equal(lead.phase, 'review')
-  assert.match(await e.command('diff', { id }), /core.txt/)
+  assert.ok(existsSync(join(lead.cwd, 'core.txt')))
   assert.equal(calls.length, 5)
   assert.match(calls.at(-1), /Verify the team results/)
   assert.match(calls.at(-1), /A finished/)

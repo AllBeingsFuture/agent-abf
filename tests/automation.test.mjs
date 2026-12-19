@@ -53,58 +53,29 @@ test('test command is opt-in, preserves quoted parameters and never invokes a sh
   assert.equal(t.testRun, undefined)
 })
 
-test('a failing project test runs again after the worker fixes it, with bounded output', async ctx => {
-  const { e, path, prompts, create, project } = await setup(ctx)
-  writeFileSync(join(path, 'run.cjs'), `
-    const fs = require('node:fs')
-    if (!fs.existsSync('fixed')) {
-      console.log('failing')
-      process.exit(1)
-    }
-    console.log('x'.repeat(12_000))
-  `)
-  await e.command('workflow', { project, workflow: { testCommand: 'node run.cjs' } })
-  const connect = e.connect
-  e.connect = async t => {
-    if (prompts.length) writeFileSync(join(path, 'fixed'), '')
-    return connect(t)
-  }
-  const t = await create({})
-  await wait(() => !e.jobs.size)
-  assert.equal(t.phase, 'review')
-  assert.equal(t.testRun.status, 'passed')
-  assert.ok(t.testRun.output.length <= 8000)
-  assert.equal(prompts.length, 2)
-  assert.match(prompts[1], /failing/)
-  assert.equal(t.fixCount, 1)
-})
-
-test('repeated failures use the shared fix budget, zero disables all repairs', async ctx => {
+test('local failures are reported once without spending the remote fix budget', async ctx => {
   const { e, prompts, create } = await setup(ctx)
-  for (const n of [0, 2]) {
-    const t = await create({ testCommand: 'node -e "process.exit(1)"', maxFixes: n })
+  for (const maxFixes of [0, 2]) {
+    const t = await create({ testCommand: 'node -e "console.log(123);process.exit(1)"', maxFixes, autoCI: true })
     await wait(() => !e.jobs.size)
-    assert.equal(t.testRun.status, 'failed')
     assert.equal(t.phase, 'review')
-    assert.equal(prompts.length, n + 1)
-    assert.match(t.messages.at(-1).text, /上限/)
+    assert.equal(t.testRun.status, 'failed')
+    assert.match(t.testRun.output, /123/)
+    assert.equal(prompts.length, 1)
+    assert.equal(t.fixCount || 0, 0)
     prompts.length = 0
   }
 })
 
-test('stop cancels local tests and resume runs only the interrupted test', async ctx => {
+test('shutdown cancels local tests without retrying', async ctx => {
   const { e, path, prompts, create } = await setup(ctx)
   writeFileSync(join(path, 'run.cjs'), 'setInterval(() => {}, 1000)')
   const t = await create({ testCommand: 'node run.cjs' })
   await wait(() => t.testRun?.status === 'running')
-  await e.command('stop', { id: t.id })
+  e.shutdown()
   await wait(() => !e.jobs.size)
   assert.equal(t.phase, 'paused')
   assert.equal(t.testRun.status, 'cancelled')
-  writeFileSync(join(path, 'run.cjs'), 'console.log("ok")')
-  await e.command('resume', { id: t.id })
-  await wait(() => !e.jobs.size)
-  assert.equal(t.testRun.status, 'passed')
   assert.equal(prompts.length, 1)
 })
 
@@ -173,6 +144,7 @@ test('refresh sends a single prompt for a matching PR and never runs remote text
     url: 'https://github.com/org/repo/pull/4', state: 'OPEN', headRefOid,
     statusCheckRollup: [{ name: 'test', conclusion: 'FAILURE' }],
   }
+  t.pr = { ...pr, number: 4 }
   const reviewThreads = { nodes: [{
     path: 'main.ts', line: 42, isResolved: false, isOutdated: false,
     comments: { nodes: [{ body: 'touch should-not-be-run' }] },

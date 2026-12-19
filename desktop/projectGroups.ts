@@ -1,15 +1,10 @@
-import { prompts } from './prompts.js'
 import { randomUUID } from 'node:crypto'
-import { localHead } from './git.js'
 import type { Engine } from './engine.js'
-import type { ProjectGroup, Workflow } from './shared.js'
+import type { ProjectGroup } from './shared.js'
 
-type Member = { project: string; agent: string; branch: string; extra: string }
 type Operation =
   | { action: 'save'; id?: string; revision?: number; name: string; projects: string[] }
   | { action: 'delete'; id: string; revision: number }
-  | { action: 'dispatch'; id: string; revision: number; request: string; text: string; members: Member[]
-      mode: 'read-only' | 'workspace-write' }
 
 function repository(e: Engine, id: string) {
   const p = e.project(id)
@@ -46,45 +41,5 @@ export async function projectGroup(e: Engine, d: Operation) {
     e.save()
     return entry.id
   }
-  if (!group || d.action !== 'dispatch') throw Error('无效的项目组操作。')
-  if (!Array.isArray(d.members) || typeof d.text !== 'string' || !d.text.trim() || d.text.length > 24000 ||
-      typeof d.request !== 'string' || !/^[0-9a-f-]{36}$/.test(d.request) ||
-      !['read-only', 'workspace-write'].includes(d.mode)) throw Error('请检查分派内容与执行权限。')
-  validateProjects(d.members.map(m => m?.project))
-  const check = () => {
-    if (e.quitting || !e.state.projectGroups?.includes(group)) throw Error('项目组已更改，请重新打开。')
-    if (e.state.tasks.some(t => t.batch?.id === d.request)) throw Error('本次需求已经分派，请在看板查看。')
-    return d.members.map(m => {
-      if (!group.projects.includes(m.project) || typeof m.extra !== 'string' || m.extra.length > 4000)
-        throw Error('请核对仓库和各自的要求。')
-      const p = repository(e, m.project)
-      if (m.branch !== (p.workflow?.baseBranch || p.base))
-        throw Error(p.name + ' 的起始分支已更改，请重新打开。')
-      e.agent(m.agent)
-      return p
-    })
-  }
-  // Validate all repositories before publishing the first task. Pin each local
-  // commit so a later branch update cannot move a queued worker's starting point.
-  const projects = check()
-  const heads = await Promise.all(projects.map((p, i) => localHead(p, d.members[i].branch)
-    .catch(() => { throw Error(p.name + ' 无法读取起始分支，请检查项目默认配置。') })))
-  check()
-  const ids = projects.map((p, i) => {
-    const member = d.members[i]
-    const defaults = p.workflow
-    const workflow: Workflow = {
-      executor: member.agent, codexMode: d.mode, baseBranch: member.branch,
-      model: defaults?.executor === member.agent ? defaults.model : undefined,
-      rules: defaults?.rules, workerRules: defaults?.workerRules,
-    }
-    const extra = member.extra.trim()
-    const prompt = d.text.trim() + (extra ? prompts.repository + extra : '')
-    const t = e.create(p.id, member.agent, p.name + ' · ' + d.text.trim(), prompt, 'worker', workflow)
-    t.batch = { id: d.request, group: group.name, head: heads[i] }
-    return t.id
-  })
-  e.save()
-  e.pump()
-  return ids
+  throw Error('无效的项目组操作。')
 }

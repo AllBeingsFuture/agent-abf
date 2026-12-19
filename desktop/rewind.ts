@@ -7,7 +7,7 @@ type Cursor = { anchor: Message; after: boolean; allowed: boolean; token: string
 const stale = () => Error('回退位置已失效，请检查当前会话。')
 export function rewindable(t: Task) {
   const w = t.workflow
-  return t.role === 'worker' && !t.parent && !t.teamLog && !t.scheduleId && !t.competition &&
+  return t.role === 'worker' && !t.parent && !t.teamLog && !t.scheduleId &&
     !w?.testCommand && !w?.autoCI && !w?.autoFeedback && !w?.autoConflict
 }
 
@@ -52,7 +52,7 @@ export class Timeline {
     for (const c of [...this.cursors.values()].reverse()) {
       if (!c.allowed) continue
       const from = this.boundary(c), m = t.messages[from]
-      if (from > 0 && m?.role === 'user' && !m.steered && !points.has(from)) points.set(from, c.token)
+      if (from > 0 && m?.role === 'user' && !points.has(from)) points.set(from, c.token)
       if (points.size >= 40) break
     }
     t.rewindPoints = points.size ? Array.from(points, ([index, token]) => ({ index, token })) : undefined
@@ -71,7 +71,7 @@ export class Timeline {
     if (index < 0 || index > t.messages.length) throw stale()
     const tail = t.messages.slice(index)
     // Persist the exact removed transcript before modifying the live copy.
-    // Keep history out of all later prompts, mobile sharing and raw state IPC.
+    // Keep history out of all later prompts and state IPC.
     if (tail.length) {
       const key = randomUUID()
       db.prepare('INSERT INTO rewind_history(task, id, at, body) VALUES(?,?,?,?)')

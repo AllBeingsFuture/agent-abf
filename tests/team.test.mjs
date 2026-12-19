@@ -27,6 +27,8 @@ for (const chat of [false,true]) test('team routing and active leader ' + (chat?
     const token=text.match(/ABF-[0-9a-f-]+/)?.[0]
     if(t.role==='lead' && !t.coordinating && !t.summary)
       reply=JSON.stringify({tasks:['A','B'].map(title=>({title,brief:title,agent:'codex'}))})
+    else if(t.title==='B' && t.pending==='B')
+      reply='sent\n'+token+' {"to":1,"text":"coordinate"}'
     else if(t.coordinating && text.endsWith('coordinate'))
       reply='forwarded\n'+token+' {"to":2,"text":"change color"}'
     else if(t.title==='A' && t.pending==='A') {
@@ -42,18 +44,18 @@ for (const chat of [false,true]) test('team routing and active leader ' + (chat?
   await e.command('launch',{id})
   const first=e.state.tasks.find(t=>t.title==='A')
   await wait(()=>calls.some(([title])=>title==='A'))
-  await e.command('send',{id,text:'coordinate'})
-  await wait(()=>lead.phase==='team' && lead.teamLog.length===1)
+  await assert.rejects(e.command('send',{id,text:'coordinate'}), /正在执行/)
   assert.equal(first.phase,'running')
+  await wait(()=>lead.phase==='team' && lead.teamLog.length===2)
   assert.notEqual(lead.cwd,first.cwd)
   await wait(()=>calls.some(([title])=>title==='B'))
   await e.command('teamAdd',{id,agent:'claude',text:'C'})
   release()
   await wait(()=>lead.phase==='done')
   assert.ok(calls.some(([title,text])=>title==='B'&&text.endsWith('check layout')))
-  assert.ok(calls.some(([title,text])=>title==='A'&&text.endsWith('change color')))
   assert.ok(calls.some(([title])=>title==='C'))
-  assert.deepEqual(lead.teamLog.map(m=>m.status),['sent','sent'])
+  assert.ok(calls.some(([title,text])=>title==='A'&&text.endsWith('change color')))
+  assert.deepEqual(lead.teamLog.map(m=>m.status),['sent','sent','sent'])
   await assert.rejects(e.command('teamAdd',{id,agent:'codex',text:'late'}))
 })
 test('only exact per-turn envelopes at end of reply are routed',()=>{
@@ -72,7 +74,7 @@ test('Auto only accepts a current, final and valid assignment for a permitted ag
   assert.equal(assignment('ok\nnow ' + data, 'now', agents).body, 'ok')
 })
 
-test('Auto chat answers directly, then confirms later delegation and handles user updates during collaboration', async ctx => {
+test('Auto chat answers directly, then confirms later delegation and rejects user updates during collaboration', async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-auto-chat-'))
   const e = new Engine(dir, process.cwd(), process.execPath, () => {})
   const { promise, resolve } = Promise.withResolvers()
@@ -86,7 +88,7 @@ test('Auto chat answers directly, then confirms later delegation and handles use
     else if (text.endsWith('delegate')) {
       const token = text.match(/ABF_AUTO_[a-f0-9-]+/)?.[0]
       reply = token + ' ' + JSON.stringify({ tasks: [{ title: 'A', agent: 'codex', brief: 'Research' }] })
-    } else if (text.endsWith('progress?')) reply = 'still working'
+    }
     t.messages.push({ role: 'agent', text: reply })
   } })
   const id = await e.command('chat', { auto: true, agent: 'codex', text: 'hello' })
@@ -100,8 +102,7 @@ test('Auto chat answers directly, then confirms later delegation and handles use
   const child = e.state.tasks.find(t => t.parent === id)
   await wait(() => child.phase === 'running')
   assert.notEqual(lead.cwd, child.cwd)
-  await e.command('send', { id, text: 'progress?' })
-  await wait(() => lead.phase === 'team' && lead.messages.at(-1).text === 'still working')
+  await assert.rejects(e.command('send', { id, text: 'progress?' }), /正在执行/)
   resolve()
   await wait(() => lead.phase === 'review')
   assert.equal(lead.messages.at(-1).text, 'checked')
@@ -109,4 +110,29 @@ test('Auto chat answers directly, then confirms later delegation and handles use
   await wait(() => lead.phase === 'review')
   assert.equal(lead.messages.at(-1).text, 'direct')
   assert.equal(e.state.tasks.length, 2)
+})
+
+test('a failed dependency skips downstream assignments and the team can finish and archive', async ctx => {
+  const dir = mkdtempSync(join(tmpdir(), 'abf-team-error-'))
+  const e = new Engine(dir, dir, process.execPath, () => {})
+  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const received = []
+  e.connect = async task => ({ send: async text => {
+    received.push(task.title)
+    if (task.title === 'A') throw Error('local failure')
+    if (task.role === 'lead') {
+      assert.match(text, /Assignment failed.*local failure/)
+      assert.match(text, /前置任务/)
+    }
+    task.messages.push({ role: 'agent', text: 'finished' })
+  } })
+  const project = await e.command('add', { path: dir })
+  const template = ['A', 'B', 'C', 'D'].map((title, i) => ({
+    title, brief: title, agent: 'codex', after: i === 1 || i === 2 ? i : undefined,
+  }))
+  const id = await e.command('create', { project, text: 'lead', team: true, agent: 'codex', template })
+  await wait(() => !e.jobs.size)
+  assert.equal(e.task(id).phase, 'done', e.task(id).error)
+  assert.deepEqual(received.sort(), ['A', 'D', 'lead'])
+  for (const t of e.state.tasks) await e.command('session', { id: t.id, action: 'archive' })
 })

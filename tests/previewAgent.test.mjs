@@ -73,7 +73,7 @@ test('browser actions use fresh markers, pass screenshots to ACP and omit privat
   assert.doesNotMatch(f.snapshots.join(''), /ABF_BROWSER|desktop-grant|private-/)
 })
 
-test('no opt-in, non-desktop delivery, expired queued messages and resume have no browser grant', async ctx => {
+test('no opt-in, non-desktop delivery, rejected sends have no browser grant', async ctx => {
   const gate = Promise.withResolvers()
   const f = await setup(ctx, async (_, step) => {
     if (step === 1) await gate.promise
@@ -82,15 +82,13 @@ test('no opt-in, non-desktop delivery, expired queued messages and resume have n
   await f.send()
   await until(() => f.prompts.length === 1)
   f.grant()
-  await f.send('queued while granted')
+  await assert.rejects(f.send('busy'), /正在执行/)
   f.grant('replacement')
   gate.resolve()
   await f.idle()
-  await f.send('mobile', false)
+  await f.send('programmatic', false)
   await f.idle()
-  await f.engine.command('resume', { id: f.t.id }, true)
-  await f.idle()
-  assert.equal(f.prompts.length, 4)
+  assert.equal(f.prompts.length, 2)
   assert.ok(f.prompts.every(p => !p.token))
   assert.equal(f.requests.length, 0)
 })
@@ -121,7 +119,7 @@ test('failed connections cannot carry permission into a retry', async ctx => {
   await f.idle()
   assert.equal(f.t.phase, 'failed')
   f.engine.connect = connect
-  await f.engine.command('resume', { id: f.t.id }, true)
+  await f.send('new message', false)
   await f.idle()
   assert.equal(f.prompts.length, 1)
   assert.equal(f.prompts[0].token, undefined)
@@ -140,16 +138,16 @@ test('failed browser actions remain bounded and invite a final answer without fu
   assert.equal(f.t.messages.filter(m => m.toolKind === 'browser' && m.text.endsWith('失败')).length, 8)
 })
 
-for (const mode of ['stop', 'revoke']) test(mode + ' cancels an outstanding browser operation', async ctx => {
+for (const mode of ['shutdown', 'revoke']) test(mode + ' cancels an outstanding browser operation', async ctx => {
   const f = await setup(ctx, token => token ? token + ' {"action":"snapshot"}' : 'ok', () => null)
   f.grant()
   await f.send()
   await until(() => f.requests.length === 1)
-  if (mode === 'stop') await f.engine.command('stop', { id: f.t.id })
+  if (mode === 'shutdown') f.engine.shutdown()
   else f.grant('')
   await f.idle()
   f.preview.reply({ key: f.requests[0].key, result: { text: 'late-result' } })
-  assert.equal(f.t.phase, mode === 'stop' ? 'paused' : 'review')
-  assert.equal(f.prompts.length, mode === 'stop' ? 1 : 2)
+  assert.equal(f.t.phase, mode === 'shutdown' ? 'paused' : 'review')
+  assert.equal(f.prompts.length, mode === 'shutdown' ? 1 : 2)
   assert.doesNotMatch(JSON.stringify(f.prompts), /late-result/)
 })

@@ -1,8 +1,5 @@
 import { autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
 import { projectGroup } from './projectGroups.js'
-import { insights } from './insights.js'
-import { changes } from './changes.js'
-import { NoticeFeed, editNotices } from './notices.js'
 import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
 import { AgentActivity } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
@@ -10,35 +7,29 @@ import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidec
 import { devserver, closeDevServer, closeDevServers } from './devserver.js'
 import { defaultTaskMode, initialCodexMode, isCodexMode, readMode } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
-import { prepareCompetition, queueComparison, comparisonPrompt } from './competition.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
 import { UsageLedger } from './usage.js'
 import { forkOptions, forkSession } from './forks.js'
 import { automationOptions, routeFeedback, WorkspaceCommands } from './automation.js'
 import type { PreviewAgent } from './previewAgent.js'
-import type { Followup } from './shared.js'
-import { files, cleanupTree } from './files.js'
+import { files } from './files.js'
 import { archivedWorkspaces } from './archive.js'
-import { sessionHistory } from './history.js'
 import { extensions } from './extensions.js'
 import { issues } from './issues.js'
 import { github, prepareGitHubTask } from './github.js'
-import { previewPull, trackPull, trackedPull } from './pullTracking.js'
 import { githubIntake } from './githubIntake.js'
 import { githubRepos } from './githubRepos.js'
 import { githubWrite } from './githubWrite.js'
-import { mobile, closeMobile } from './mobile.js'
-import { terminal, closeTerminal, closeTerminals } from './terminal.js'
 import { editSchedule, runSchedule } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { dirname, join, isAbsolute } from 'node:path'
-import { mkdirSync, existsSync, accessSync, constants } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { mkdirSync, existsSync } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
-import { project, workspace, diff, deliver, pull, localBranches, localHead } from './git.js'
+import { project, workspace, pull, localBranches, localHead } from './git.js'
 import type { Workflow, State, Task, Phase, Project } from './shared.js'
 
 export { parsePlan } from './team.js'
@@ -46,7 +37,6 @@ const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
 export class Engine {
   db: DatabaseSync
-  private notices: NoticeFeed
   private attachments: Attachments
   private drafts: Drafts
   private usage: UsageLedger
@@ -54,16 +44,12 @@ export class Engine {
   state: State
   links = new Map<string, Link>()
   private timelines = new WeakMap<Link, Timeline>()
-  private idle = new Map<string, NodeJS.Timeout>()
   jobs = new Set<string>()
-  resolving = new Map<string, (id: string | null) => void>()
   private questions = new Map<string, (answer: AnswerResult) => void>()
   timer?: NodeJS.Timeout
   quitting = false
-  detached = false
   busy = new Set<string>()
   cleaning = new Set<string>()
-  private steering = new Map<string, Promise<void>>()
   logins = new Set<ReturnType<typeof spawn>>()
   scan?: ReturnType<typeof discover>
   probes = new Set<Link>()
@@ -83,26 +69,50 @@ export class Engine {
     )
     this.db.exec('CREATE TABLE IF NOT EXISTS rewind_history(task TEXT, id TEXT, at INTEGER, body TEXT, PRIMARY KEY(task,id))')
     const row = this.db.prepare('SELECT data FROM state WHERE id=1').get()
-    this.state = row
-      ? JSON.parse(row.data as string)
-      : {
-          agents: [
-            { id: 'codex', name: 'Codex' },
-            { id: 'claude', name: 'Claude Code' },
-          ],
-          projects: [],
-          tasks: [],
-          gh: false,
-        }
+    const agents = [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude Code' }]
+    this.state = row ? JSON.parse(row.data as string) : { agents, projects: [], tasks: [], gh: false }
+    this.state.agents = agents
+    const supported = (id: string) => agents.some(a => a.id === id)
+    for (const schedule of this.state.schedules ?? []) {
+      if (!supported(schedule.agent)) { schedule.enabled = false; schedule.next = 0 }
+    }
     this.state.gh = macPath()
       .split(':')
       .some((p) => existsSync(join(p, 'gh')))
     for (const p of this.state.projects) {
+      if (p.workflow?.executor && !supported(p.workflow.executor)) {
+        delete p.workflow.executor
+        delete p.workflow.model
+      }
+      if (p.workflow?.planner && !supported(p.workflow.planner)) {
+        delete p.workflow.planner
+        delete p.workflow.plannerModel
+      }
       if (p.workflow && 'autoReview' in p.workflow) delete p.workflow.autoReview
       if ('gitlabIntake' in p) delete p.gitlabIntake
       if ('gitlabServer' in p) delete p.gitlabServer
     }
     for (const t of this.state.tasks) {
+      // Old commands and unsent drafts must never run automatically on upgrade.
+      const prior = t as Task & {
+        followups?: { text: string; images?: Task['pendingImages'] }[]
+        competition?: unknown; handoff?: string; approvals?: unknown
+      }
+      for (const item of prior.followups ?? [])
+        t.messages.push({ role: 'system', text: '旧版未发送消息 · ' + item.text, images: item.images })
+      if (prior.competition) {
+        t.phase = 'done'
+        t.summary = true
+        delete t.steps
+      }
+      if (prior.handoff && t.forkOf) t.forkContext = prior.handoff
+      delete prior.followups
+      delete prior.competition
+      delete prior.handoff
+      delete prior.approvals
+      t.questions = []
+      // Retired manual links keep their status, without automatic write access.
+      if (t.prTracking) t.prTracking = 'watch'
       // Retire pending reviews without deleting transcripts or re-running the original task.
       if (t.workflow && 'autoReview' in t.workflow) delete t.workflow.autoReview
       if ('autoReviewId' in t && t.autoReviewId) {
@@ -111,7 +121,6 @@ export class Engine {
       }
       if (t.role === 'reviewer' && !['done', 'failed'].includes(t.phase)) {
         t.phase = 'done'
-        t.approvals = []
       }
       // Preserve the pinned commit and delivery restrictions of old imports.
       const saved = t as Task & { gitlab?: Task['legacyImport']; gitlabWatch?: unknown }
@@ -122,36 +131,18 @@ export class Engine {
       if (t.rewindPending) uncertainRewind(t)
       delete t.suggestions
       delete t.agentNotices
-      if (active(t.phase)) {
-        delete t.steerTurn
-        this.commands.stop(t)
-        t.phase = 'paused'
-        t.approvals = []
-      }
+      this.interrupt(t)
     }
-    this.notices = new NoticeFeed(this.state)
-    this.pump()
     this.save()
   }
   save() {
     clearTimeout(this.timer)
     this.timer = undefined
-    if (!this.quitting) this.notices.observe(this.state)
     this.db.prepare('INSERT OR REPLACE INTO state VALUES (1,?)').run(JSON.stringify(this.state))
     this.emit(this.state)
   }
   notify() {
     if (!this.timer) this.timer = setTimeout(() => this.save(), 75)
-  }
-  async checkNotices() {
-    if (this.quitting) return
-    if (this.notices.observe(this.state)) this.save()
-    const candidates = this.state.tasks.filter(t => !t.archived && !t.folded && t.phase === 'review' &&
-      t.pr?.state === 'OPEN' && t.pr.ci === 'passed' && t.pr.review === 'APPROVED' &&
-      t.notifiedReady !== t.pr.number + ':' + t.pr.headRefOid)
-    if (!candidates.length) return
-    const { stats } = await insights({ ...this.state, tasks: candidates })
-    if (!this.quitting && this.notices.ready(this.state, stats)) this.save()
   }
   agent(id: string) {
     const a = this.state.agents.find((x) => x.id === id)
@@ -248,7 +239,7 @@ export class Engine {
       pending: text,
       updated: Date.now(),
       messages: [{ role: 'user', text }],
-      approvals: [],
+      questions: [],
       cwd: '',
       branch: '',
       base: '',
@@ -266,8 +257,8 @@ export class Engine {
       roleRules && prompts.roleRules + roleRules,
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
-      t.role === 'worker' && !t.competition && workerPolicy,
-      t.role === 'worker' && !t.competition && t.branch && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
+      t.role === 'worker' && workerPolicy,
+      t.role === 'worker' && t.branch && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
         t.workflow?.codexMode !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
   }
@@ -314,8 +305,8 @@ export class Engine {
               if (t.rewindPending === u.cursorId) delete t.rewindPending
               lastMessageId = undefined
             } catch {
-              if (active(t.phase)) this.stop(t)
-              else this.release(t.id)
+              this.interrupt(t)
+              this.release(t.id)
               uncertainRewind(t)
             }
             this.save()
@@ -346,16 +337,14 @@ export class Engine {
           if (activity.update(u)) {
             if (u.sessionUpdate === 'compaction_update' || u.sessionUpdate === 'compaction_summary_chunk')
               timeline?.entity('compaction', u.compactionId, activity.compaction(u.compactionId))
-            if (active(t.phase)) t.lastActivity = Date.now()
             this.notify()
             return
           }
           if (!active(t.phase)) return
-          t.lastActivity = Date.now()
           if (u.sessionUpdate === 'usage_update') {
             t.contextUsage = { used: u.used, size: u.size }
           } else if (u.sessionUpdate === 'user_message_chunk' && u.content.type === 'text') {
-            const user = t.messages.findLast(m => m.role === 'user' && !m.steered)
+            const user = t.messages.findLast(m => m.role === 'user')
             if (user?.text === t.pending && user.text && u.content.text.endsWith(user.text))
               timeline?.entity('user_message', u.messageId, user)
           } else if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text') {
@@ -388,7 +377,7 @@ export class Engine {
           this.notify()
         },
         question: async (request, signal) => {
-          if (this.quitting || !active(t.phase) || this.links.get(t.id) !== link || signal.aborted || t.approvals.length >= 12)
+          if (this.quitting || !active(t.phase) || this.links.get(t.id) !== link || signal.aborted || t.questions.length >= 12)
             return { action: 'cancel' }
           let form
           try { form = questionForm(request) }
@@ -398,7 +387,7 @@ export class Engine {
             return { action: 'decline' }
           }
           const id = randomUUID()
-          t.approvals.push({ ...form, id, choices: [] })
+          t.questions.push({ ...form, id })
           t.phase = 'waiting'
           return new Promise<AnswerResult>(resolve => {
             const abort = () => {
@@ -414,27 +403,6 @@ export class Engine {
             this.save()
           })
         },
-        ask: (q) =>
-          new Promise((resolve) => {
-            if (!active(t.phase) || this.quitting || this.links.get(t.id) !== link) {
-              resolve(null)
-              return
-            }
-            const id = randomUUID()
-            t.approvals.push({
-              id,
-              title: q.toolCall.title || '请求操作权限',
-              detail: JSON.stringify(
-                q.toolCall.rawInput || q.toolCall.content || '',
-                null,
-                2,
-              ).slice(0, 5000),
-              choices: q.options.map((o) => ({ id: o.optionId, name: o.name })),
-            })
-            t.phase = 'waiting'
-            this.resolving.set(id, resolve)
-            this.save()
-          }),
       },
       initialCodexMode(t),
     )
@@ -456,10 +424,6 @@ export class Engine {
     t.supportsResume = link.load
     if (wanted && wanted !== t.model && info.models.some((x) => x.id === wanted)) {
       Object.assign(t, await link.setModel(wanted))
-    }
-    if (t.proposalBase && !configuring && wanted && wanted !== t.model) {
-      t.model = wanted
-      throw Error('此方案的模型 ID 不可用，请切换模型后重试。')
     }
     if (!configuring && wanted && wanted !== t.model) {
       t.messages.push({ role: 'system', text: '适配器未提供模型 ' + wanted +
@@ -485,38 +449,40 @@ export class Engine {
     const resolve = this.questions.get(id)
     if (!resolve) throw Error('此问题已过期，请刷新。')
     this.questions.delete(id)
-    t.approvals = t.approvals.filter(q => q.id !== id)
-    if (!t.approvals.length && t.phase === 'waiting') t.phase = 'running'
-    t.lastActivity = Date.now()
+    t.questions = t.questions.filter(q => q.id !== id)
+    if (!t.questions.length && t.phase === 'waiting') t.phase = 'running'
     resolve(result)
   }
   clear(t: Task) {
-    for (const q of t.approvals) {
+    for (const q of t.questions) {
       this.questions.get(q.id)?.({ action: 'cancel' })
       this.questions.delete(q.id)
-      this.resolving.get(q.id)?.(null)
-      this.resolving.delete(q.id)
     }
-    t.approvals = []
+    t.questions = []
   }
-  stop(t: Task) {
-    delete t.steerTurn
-    delete t.rewindPoints
+  private cancelTeamMessages(t: Task) {
+    if (!t.teamInbox?.length) return
+    const lead = t.parent ? this.state.tasks.find(c => c.id === t.parent) : t
+    for (const item of t.teamInbox) {
+      const entry = lead?.teamLog?.find(m => m.key === item.id)
+      if (entry) entry.status = 'cancelled'
+    }
+    delete t.teamInbox
+  }
+  private interrupt(t: Task) {
+    this.cancelTeamMessages(t)
+    if (!active(t.phase) && t.phase !== 'team') return
     this.commands.stop(t)
     this.preview?.stop(t)
-    this.unpark(t.id)
-    t.phase = 'paused'
     this.clear(t)
-    const link = this.links.get(t.id)
-    if (link) {
-      link.cancel()
-      this.links.delete(t.id)
-      setTimeout(() => link.close(), 300)
-    }
+    t.phase = 'paused'
+    if (t.teamLog) t.summary = true
+    delete t.coordinating
+    delete t.rewindPoints
   }
   plan(t: Task) {
     const executor = t.workflow?.executor
-    const list = executor ? [executor] : ['codex', 'claude', t.agent]
+    const list = executor ? [executor] : this.state.agents.map(a => a.id)
     return planPrompt(executor || t.agent, list, t.pending)
   }
   private slots(t: Task) {
@@ -524,25 +490,24 @@ export class Engine {
   }
   launch(t: Task) {
     if (!t.steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
+    this.agent(t.agent)
     if (t.steps.length > this.slots(t)) throw Error('每组最多 6 个子任务。')
     if (t.auto && t.steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
     for (const step of t.steps) this.agent(step.agent)
     const made: Task[] = []
-    const images = (t.competition || t.teamTemplate || t.auto) && t.pendingImages
+    const images = (t.teamTemplate || t.auto) && t.pendingImages
       ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview }))
       : []
     for (const step of t.steps) {
-      const options = t.competition ? { ...t.workflow, executor: step.agent, model: step.model } : t.workflow
-      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', options)
+      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', t.workflow)
       child.parent = t.id
       if (t.auto && t.start) child.teamBase = t.start
-      if (t.competition) child.proposalBase = t.competition.base
       if (images.length) child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
       if (step.after) child.after = made[step.after - 1].id
       made.push(child)
     }
     t.phase = 'team'
-    if (!t.competition) t.teamLog ??= []
+    t.teamLog ??= []
     if (t.auto) {
       delete t.rewindPoints
       this.attachments.remove(t.id, t.pendingImages)
@@ -559,23 +524,11 @@ export class Engine {
     }
     this.save()
   }
-  private unpark(id: string) {
-    clearTimeout(this.idle.get(id))
-    this.idle.delete(id)
-  }
   private release(id: string) {
-    this.unpark(id)
     const task = this.state.tasks.find(t => t.id === id)
     if (task) delete task.rewindPoints
     this.links.get(id)?.close()
     this.links.delete(id)
-  }
-  private park(id: string) {
-    this.idle.set(id, setTimeout(() => {
-      const visible = this.state.tasks.some(t => t.id === id && t.rewindPoints?.length)
-      this.release(id)
-      if (visible && !this.quitting) this.notify()
-    }, 300000).unref())
   }
   private async finishWorker(t: Task) {
     if (t.workflow?.testCommand && !(await this.commands.run(t, () => this.save()))) return
@@ -596,19 +549,15 @@ export class Engine {
     for (const { to, text } of messages) {
       const target = members.find(m => m.seq === to)
       if (!target || target === t || target.phase === 'done' || target.phase === 'failed' || this.busy.has(target.id) ||
-          leader.teamLog.length >= 24 || (target.followups?.length ?? 0) >= 12) {
+          leader.teamLog.length >= 24 || (target.teamInbox?.length ?? 0) >= 12) {
         t.messages.push({ role: 'system', text: '未投递给 AG-' + to + '，目标不可用或已达到通信上限。' })
         continue
       }
       const key = randomUUID()
       leader.teamLog.push({ from: t.seq, to, text, time: Date.now(), key, status: 'queued' })
-      ;(target.followups ??= []).push({ id: key, sender: t.seq, text })
+      ;(target.teamInbox ??= []).push({ id: key, sender: t.seq, text })
       t.messages.push({ role: 'system', text: '已发往 AG-' + to + ' · ' + text })
     }
-  }
-  private markDelivery(t: Task, key: string, status: 'sent' | 'cancelled') {
-    const entry = (t.parent ? this.task(t.parent) : t).teamLog?.find(m => m.key === key)
-    if (entry) entry.status = status
   }
   private separateCoordinator(t: Task) {
     if (t.project === 'chat' || this.project(t.project).base || !t.coordinating) return
@@ -621,14 +570,12 @@ export class Engine {
     t.contextUsage = t.turnUsage = undefined
   }
   async run(t: Task) {
-    this.unpark(t.id)
     this.jobs.add(t.id)
     t.phase = 'running'
     t.progress = undefined
     t.plans = undefined
     t.suggestions = undefined
     t.agentNotices = undefined
-    t.startedAt = t.lastActivity = Date.now()
     t.error = undefined
     t.updated = Date.now()
     this.save()
@@ -653,11 +600,6 @@ export class Engine {
         if (!active(t.phase)) return
         this.save()
       }
-      // Resuming an interrupted local test should not replay the completed worker prompt.
-      if (t.role === 'worker' && t.testRun?.status === 'cancelled') {
-        await this.finishWorker(t)
-        return
-      }
       const link = await this.connect(t)
       if (!active(t.phase)) return
       const from = t.messages.length
@@ -667,32 +609,28 @@ export class Engine {
       const token = leader.teamLog && !leader.summary && (t.coordinating || t.parent || t.auto)
         ? 'ABF-' + randomUUID() : ''
       const autoToken = t.auto && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
-      const available = autoToken ? this.state.agents.filter(a => t.workflow?.executor ? a.id === t.workflow.executor
-        : [t.agent, 'codex', 'claude'].includes(a.id)) : []
+      const available = this.state.agents.filter(a => !t.workflow?.executor || a.id === t.workflow.executor)
       if (t.auto?.verifying) {
         text = await teamVerification(this.state, t)
         if (!active(t.phase)) return
       }
       if (plan) text = this.plan(t)
-      else if (t.competition?.comparing) {
-        text = await comparisonPrompt(t, this.state.tasks)
-        if (!active(t.phase)) return
-      }
-      else if (t.competition) text = prompts.judge + text
       t.turnUsage = undefined
-      if (t.handoff)
-        text = prompts.handoff +
-          t.handoff + prompts.request + text
+      if (t.forkContext)
+        text = prompts.forkContext +
+          t.forkContext + prompts.request + text
       if (token) {
-        const request = leader.auto ? leader.messages.findLast(m => m.role === 'user' && !m.steered) : undefined
+        const request = leader.auto ? leader.messages.findLast(m => m.role === 'user') : undefined
         text = teamPrompt(this.state, t, token) + prompts.original +
           (request || leader.messages[0]).text.slice(0, 4000) + prompts.request + text
       }
       if (autoToken) text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), !!t.branch || t.project === 'chat') + prompts.task + text
       const images = this.attachments.load(t.id, t.pendingImages)
-      const usage = await this.prompt(t, link, text, images)
+      const usage = await (this.preview
+        ? this.preview.send(t, link, text, images, () => this.notify())
+        : link.send(text, images))
       if (!active(t.phase)) return
-      t.handoff = undefined
+      t.forkContext = undefined
       t.turnUsage = usage
       const last = t.messages.slice(from).findLast(m => m.role === 'agent')
       if (autoToken && t.auto && last) {
@@ -710,7 +648,6 @@ export class Engine {
       }
       this.attachments.remove(t.id, t.pendingImages)
       t.pendingImages = undefined
-      if (t.competition) t.competition.comparing = false
       const reply = t.messages
         .slice(from)
         .filter((m) => m.role === 'agent')
@@ -718,7 +655,7 @@ export class Engine {
         .join('')
       if (token && last) this.teamReply(t, last.text, token)
       if (t.auto && token) {
-        const verified = t.auto.verifying && this.teamReady(t) && !t.followups?.some(item => item.sender)
+        const verified = t.auto.verifying && this.teamReady(t) && !t.teamInbox?.length
         t.auto.verifying = false
         if (!verified) {
           t.phase = 'team'
@@ -730,10 +667,7 @@ export class Engine {
         t.coordinating = false
         t.phase = 'team'
       } else if (plan) {
-        t.steps = parsePlan(
-          reply,
-          this.state.agents.filter((a) => ['codex', 'claude', t.agent, t.workflow?.executor].includes(a.id)),
-        )
+        t.steps = parsePlan(reply, this.state.agents)
         if (t.workflow?.executor) for (const step of t.steps) step.agent = t.workflow.executor
         t.messages = t.messages.filter((m, i) => i < from || m.role !== 'agent')
         t.messages.push({ role: 'system', text: '已拆分为 ' + t.steps.length + ' 个任务。' })
@@ -753,100 +687,75 @@ export class Engine {
       }
       this.release(t.id)
     } finally {
+      if (t.phase === 'failed') {
+        this.cancelTeamMessages(t)
+        if (t.teamLog) t.summary = true
+        delete t.coordinating
+      }
       this.clear(t)
       this.jobs.delete(t.id)
       t.updated = Date.now()
-      if (!this.quitting && this.links.get(t.id)?.load) this.park(t.id)
       this.save()
       this.pump()
     }
   }
-  private async prompt(t: Task, link: Link, text: string, images: string[]) {
-    if (link.supportsSteering && t.role === 'worker' && !this.preview?.controlling(t)) {
-      t.steerTurn = randomUUID()
-      this.notify()
-    }
-    try {
-      return await (this.preview
-        ? this.preview.send(t, link, text, images, () => this.notify())
-        : link.send(text, images))
-    } finally {
-      delete t.steerTurn
-      // ACP can acknowledge a supplement after the prompt response. Settle it
-      // before starting repairs or a later queued turn.
-      await this.steering.get(t.id)
-    }
-  }
-  private async steer(t: Task, d: { text: string; turn: string; draftVersion?: string; images?: unknown[] }) {
-    const link = this.links.get(t.id)
-    if (!t.steerTurn || t.steerTurn !== d.turn || !link?.supportsSteering || t.role !== 'worker' ||
-        t.phase !== 'running' || !this.jobs.has(t.id) || this.steering.has(t.id) || t.approvals.length ||
-        this.preview?.controlling(t)) throw Error('当前轮次无法即时补充，草稿已保留。')
-    const text = typeof d.text === 'string' ? d.text.trim() : ''
-    if (!text || text.length > 24000 || text.startsWith('/') || d.images?.length)
-      throw Error('即时补充仅支持 24000 字以内的普通文字。')
-    const marker: Task['messages'][number] = { role: 'system', text: '正在补充本轮要求…' }
-    t.messages.push(marker)
-    const delivery = link.steer(text).then(() => {
-      Object.assign(marker, { role: 'user', text, steered: true })
-      if (typeof d.draftVersion === 'string') this.drafts.remove(t.id, d.draftVersion)
-    })
-    this.steering.set(t.id, delivery.catch(() => {}))
-    this.notify()
-    try {
-      await delivery
-      return true
-    } catch (error) {
-      marker.text = '即时补充未确认，未自动重发。请核对草稿。'
-      throw error
-    } finally {
-      this.steering.delete(t.id)
-      if (!this.quitting) this.save()
-    }
-  }
-  private followup(t: Task, d: any, desktop: boolean): Followup {
+  private sendMessage(t: Task, d: { text?: string; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
     const images = this.attachments.validate(d.images)
     const text = d.text?.trim() || (images.length ? prompts.image : '')
     if (!text) throw Error('请输入消息。')
     if (images.length && this.links.get(t.id)?.supportsImages === false && t.session)
       throw Error('当前 Agent 不支持图片。')
-    const item = { id: randomUUID(), text, images: this.attachments.store(t.id, images) }
-    if (desktop) this.preview?.authorize(t, item)
-    return item
+    const stored = this.attachments.store(t.id, images)
+    this.attachments.remove(t.id, t.pendingImages)
+    t.pendingImages = stored
+    t.messages.push({ role: 'user', text, images: stored })
+    if (desktop) this.preview?.authorize(t)
+    this.startTurn(t, text)
   }
-  private prepareFollowup(t: Task, item: Followup) {
-    if (t.competition) t.competition.comparing = false
+  private deliverTeamMessage(t: Task) {
+    const item = t.teamInbox!.shift()!
+    const entry = (t.parent ? this.task(t.parent) : t).teamLog?.find(m => m.key === item.id)
+    if (entry) entry.status = 'sent'
+    t.messages.push({ role: 'system', text: 'AG-' + item.sender + ' → ' + item.text })
+    this.startTurn(t, teamMessage(item.sender, item.text))
+  }
+  private startTurn(t: Task, text: string) {
     if (t.auto) {
       delete t.auto.verifying
       delete t.auto.work
       delete t.steps
     }
-    this.preview?.prepare(t, item)
-    this.attachments.remove(t.id, t.pendingImages)
-    if (item.sender) this.markDelivery(t, item.id, 'sent')
-    t.pending = item.sender ? teamMessage(item.sender, item.text) : item.text
-    t.pendingImages = item.images
+    t.pending = text
+    t.error = undefined
     t.fixCount = 0
     t.testRun = undefined
-    t.messages.push(item.sender ? { role: 'system', text: 'AG-' + item.sender + ' → ' + item.text }
-      : { role: 'user', text: item.text, images: item.images })
     t.phase = 'queued'
   }
   private teamReady(t: Task) {
     return this.state.tasks.every(c => c.parent !== t.id || c.archived ||
       (!this.jobs.has(c.id) && !this.busy.has(c.id) && (c.phase === 'failed' ||
-        (!c.followups?.length && ['review', 'done'].includes(c.phase)))))
+        (!c.teamInbox?.length && ['review', 'done'].includes(c.phase)))))
   }
   pump() {
     if (this.quitting) return
+    // Dependencies only point to earlier assignments. Propagate failure before summarizing.
+    for (const t of [...this.state.tasks].reverse()) {
+      if (t.phase !== 'queued' || !t.after) continue
+      const previous = this.task(t.after)
+      if (!['failed', 'paused'].includes(previous.phase)) continue
+      t.phase = 'failed'
+      t.error = '前置任务 AG-' + previous.seq + ' 未完成，当前任务未启动。'
+      t.messages.push({ role: 'system', text: t.error })
+      this.cancelTeamMessages(t)
+    }
     for (const t of this.state.tasks) {
-      if (t.phase === 'review' && t.role === 'worker' && t.followups?.length &&
+      if (t.phase === 'review' && t.role === 'worker' && t.teamInbox?.length &&
           !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id))
-        this.prepareFollowup(t, t.followups.shift()!)
+        this.deliverTeamMessage(t)
     }
     for (const t of this.state.tasks) {
       if (t.auto && t.phase === 'team' && !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
-        if (t.followups?.length) this.prepareFollowup(t, t.followups.shift()!)
+        if (t.teamInbox?.length) this.deliverTeamMessage(t)
         else if (this.teamReady(t)) {
           t.auto.verifying = true
           t.phase = 'queued'
@@ -855,20 +764,14 @@ export class Engine {
         continue
       }
       if (t.archived || t.role !== 'lead' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
-      if (((t.phase === 'team' && !t.competition) || t.phase === 'done') && t.followups?.length) {
+      if (t.phase === 'team' && t.teamInbox?.length) {
         t.coordinating = !t.summary
-        this.prepareFollowup(t, t.followups.shift()!)
+        this.deliverTeamMessage(t)
         continue
       }
       if (t.phase !== 'team') continue
       const group = this.state.tasks.filter((c) => c.parent === t.id)
-      if (t.competition) {
-        if (group.length && group.every(c =>
-          c.phase === 'failed' || (!c.followups?.length && ['done', 'review'].includes(c.phase))
-        )) queueComparison(t)
-        continue
-      }
-      if (!group.length || group.some((c) => c.followups?.length || !['done', 'review'].includes(c.phase))) continue
+      if (!group.length || !this.teamReady(t)) continue
       t.summary = true
       t.phase = 'queued'
       t.pending =
@@ -881,7 +784,8 @@ export class Engine {
               ' [' +
               c.branch +
               ']\n' +
-              (c.messages.filter((m) => m.role === 'agent').at(-1)?.text || prompts.noReport).slice(-5000) +
+              (c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) :
+                (c.messages.findLast(m => m.role === 'agent')?.text || prompts.noReport).slice(-5000)) +
               (c.testRun ? prompts.localTests + c.testRun.status : ''),
           )
           .join('\n')
@@ -906,7 +810,6 @@ export class Engine {
     }
     if (op === 'state') return this.state
     if (desktop && op === 'projectGroup') return projectGroup(this, d)
-    if (desktop && op === 'history') return sessionHistory(this, d)
     if (desktop && op === 'archiveWorkspaces')
       return archivedWorkspaces(this, d, id => this.release(id))
     if (desktop && op === 'localBranches') return localBranches(this.project(d.project))
@@ -917,23 +820,7 @@ export class Engine {
       if (d.action === 'save') return this.drafts.save(d.id, d)
       throw Error('未知草稿操作。')
     }
-    if (op === 'insights') {
-      const report = await insights(this.state, d.project)
-      if (!this.quitting && this.notices.ready(this.state, report.stats)) this.save()
-      return report
-    }
-    if (op === 'notices') {
-      editNotices(this.state, d)
-      this.save()
-      return true
-    }
     if (op === 'sidechat') return sidechat(this, d)
-    if (op === 'notifications') {
-      this.state.notifications = d.enabled === true
-      this.save()
-      return
-    }
-    if (op === 'mobile') return mobile(this, d)
     if (op === 'issues') return issues(this.project(d.project))
     if (desktop && op === 'github') {
       const p = this.project(d.project)
@@ -1001,33 +888,6 @@ export class Engine {
       this.save()
       return p.id
     }
-    if (op === 'adapter') {
-      if (
-        !d.name?.trim() ||
-        !isAbsolute(d.exe) ||
-        !Array.isArray(d.args) ||
-        !d.args.every((a: any) => typeof a === 'string')
-      )
-        throw Error('请填写名称、可执行文件绝对路径和有效参数。')
-      accessSync(d.exe, constants.X_OK)
-      const id = randomUUID()
-      this.state.agents.push({ id, name: d.name.trim(), exe: d.exe, args: d.args })
-      this.save()
-      return id
-    }
-    if (op === 'remove') {
-      if (this.state.schedules?.some(s => s.agent === d.id))
-        throw Error('请先更改引用此 Agent 的定时任务。')
-      const uses = (w?: Workflow) => !!w && [w.planner, w.executor].includes(d.id)
-      if (this.state.projects.some((p) => uses(p.workflow)) ||
-          this.state.tasks.some((t) => uses(t.workflow) || t.steps?.some((s) => s.agent === d.id)))
-        throw Error('此 Agent 仍由项目或任务引用。')
-      if (!this.agent(d.id).exe || this.state.tasks.some((t) => t.agent === d.id))
-        throw Error('内置或已有会话的 Agent 无法删除。')
-      this.state.agents = this.state.agents.filter((a) => a.id !== d.id)
-      this.save()
-      return
-    }
     if (op === 'claudeLogin') {
       if (this.logins.size) throw Error('登录已在进行中。')
       const file = cliPath('claude') || join(
@@ -1063,7 +923,6 @@ export class Engine {
     if (op === 'probe' || op === 'auth') {
       const link = new Link(this.agent(d.id), this.dir, this.root, this.host, {
         update: () => {},
-        ask: async () => null,
       })
       this.probes.add(link)
       try {
@@ -1098,9 +957,9 @@ export class Engine {
       const p = this.project(d.project)
       if (!d.text?.trim()) throw Error('请输入任务')
       if (d.gitlab) throw Error('此导入来源已停用。')
-      if (d.github && (!desktop || d.team || d.auto || d.contenders || d.template))
+      if (d.github && (!desktop || d.team || d.auto || d.template))
         throw Error('GitHub 导入请使用桌面端单 Agent 任务。')
-      if (d.auto && (d.contenders || d.template)) throw Error('请选择一种团队模式。')
+      if (d.contenders || (d.template && (!d.team || d.auto))) throw Error('不支持的任务模式。')
       const workflow = this.workflow(d.workflow, d.github ? {
         rules: p.workflow?.rules, workerRules: p.workflow?.workerRules,
         codexMode: 'read-only',
@@ -1111,14 +970,10 @@ export class Engine {
       }
       if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
-      if ((d.contenders || d.template) && (!d.team || (d.contenders && d.template)))
-        throw Error('请选择一种团队模式。')
-      const race = d.contenders ? await prepareCompetition({ ...p, base: workflow.baseBranch || p.base },
-        this.state.agents, d.contenders, d.text.trim()) : undefined
       const imported = d.github ? await prepareGitHubTask(p, d.github) : undefined
       if (this.quitting || p.removed) throw Error('项目不可用。')
       const template = d.template ? parsePlan(JSON.stringify({ tasks: d.template }), this.state.agents) : undefined
-      if (race || template) {
+      if (template) {
         workflow.executor = undefined
         workflow.model = undefined
       }
@@ -1138,14 +993,13 @@ export class Engine {
       }
       t.pendingImages = t.messages[0].images = this.attachments.store(t.id, images)
       t.manual = !!d.manual
-      if (race || template) {
-        if (race) t.competition = { base: race.base }
-        else t.teamTemplate = true
-        t.steps = race?.steps ?? template?.map(step => ({
+      if (template) {
+        t.teamTemplate = true
+        t.steps = template.map(step => ({
           ...step, brief: step.brief + prompts.original + d.text.trim(),
         }))
         t.phase = 'plan'
-        if (race || !t.manual) this.launch(t)
+        if (!t.manual) this.launch(t)
       }
       this.save()
       this.pump()
@@ -1170,7 +1024,7 @@ export class Engine {
         if (t.project !== 'chat') this.project(t.project).removed = false
       } else if (d.action === 'archive' || d.action === 'delete') {
         if (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id))
-          throw Error('请先停止执行中的任务。')
+          throw Error('请等待当前任务结束。')
         if (t.parent && !this.task(t.parent).summary)
           throw Error('请等协作任务结束。')
         if (d.action === 'delete') {
@@ -1184,7 +1038,6 @@ export class Engine {
           this.usage.remove(t.id)
           this.state.tasks = this.state.tasks.filter(c => c.id !== t.id)
         } else t.archived = true
-        closeTerminal(t.id)
         closeDevServer(t.id)
         closeSidechat(this, t.id, d.action === 'delete')
         this.release(t.id)
@@ -1192,10 +1045,8 @@ export class Engine {
       this.save()
       return true
     }
-    if (t.archived && op !== 'path' && op !== 'diff') throw Error('请先恢复已归档的会话。')
-    if (desktop && op === 'steer') return this.steer(t, d)
+    if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
     if (desktop && op === 'rewindHistory') return readRewind(this.db, t.id, d.key, d.offset)
-    if (desktop && op === 'previewPull') return previewPull(t, this.project(t.project), d.value)
     if (desktop && op === 'forkOptions')
       return forkOptions({ task: t, project: this.project(t.project) }, d.index)
     if (desktop && op === 'fork') {
@@ -1204,33 +1055,11 @@ export class Engine {
       this.pump()
       return id
     }
-    if (op === 'competitionWinner' || op === 'compareAgain') {
-      if (!t.competition || !t.summary || active(t.phase) || this.jobs.has(t.id))
-        throw Error('请等待本轮评比结束。')
-      const group = this.state.tasks.filter(c => c.parent === t.id && !c.archived)
-      if (op === 'competitionWinner') {
-        const selected = group.find(c => c.id === d.winner)
-        if (!selected || !['review', 'done'].includes(selected.phase) || !selected.branch)
-          throw Error('请选择已返回的方案。')
-        t.competition.winner = selected.id
-        t.messages.push({ role: 'system', text: '已选定 AG-' + selected.seq + '。可在该方案的会话中查看改动。' })
-      } else {
-        if (group.length < 2 || group.some(c => !['review','done','failed'].includes(c.phase)))
-          throw Error('请等待至少两个未归档的方案结束。')
-        queueComparison(t)
-      }
-      t.updated = Date.now()
-      this.save()
-      this.pump()
-      return true
-    }
     if (op === 'devserver') return devserver(t, d)
-    if (op === 'terminal') return terminal(op, t, d)
     if (desktop && op === 'fileReferences') return files(op, t, {})
     if (['fileList', 'fileArtifacts', 'fileRead', 'fileSave', 'filePath'].includes(op))
       return files(op, t, d)
     if (op === 'teamAdd') {
-      if (t.competition) throw Error('竞技开始后不能追加成员。')
       if ((!t.auto && t.role !== 'lead') || t.summary || !(t.phase === 'team' || t.coordinating))
         throw Error('仅可向协作中的团队添加成员。')
       if (!this.slots(t)) throw Error('每组最多 6 个子任务。')
@@ -1243,255 +1072,108 @@ export class Engine {
       this.pump()
       return child.id
     }
-    if (op === 'unqueue') {
-      const item = t.followups?.find((entry) => entry.id === d.key)
-      if (!item) throw Error('该消息已开始执行或已取消。')
-      this.markDelivery(t, item.id, 'cancelled')
-      t.followups = t.followups!.filter((entry) => entry !== item)
-      this.attachments.remove(t.id, item.images)
-      this.save()
-      return
-    }
-    if (op === 'editQueue') {
-      const queue = t.followups ?? []
-      const index = queue.findIndex(item => item.id === d.key)
-      const item = queue[index]
-      if (!item) throw Error('该消息已开始执行或已取消。')
-      if (item.sender != null) throw Error('无法修改团队消息。')
-      if (d.action === 'edit') {
-        if (typeof d.text !== 'string' || !d.text.trim() || d.text.length > 256000) throw Error('请输入有效的消息。')
-        item.text = d.text.trim()
-      } else if (d.action === 'up' || d.action === 'down') {
-        const next = index + (d.action === 'up' ? -1 : 1)
-        if (!queue[next] || queue[next].id !== d.neighbor || queue[next].sender != null)
-          throw Error('队列已变化或包含团队消息，请重新选择。')
-        queue[index] = queue[next]
-        queue[next] = item
-      } else throw Error('无效的队列操作。')
-      this.save()
-      return true
-    }
-    if (op === 'send' && (t.role === 'worker' || t.role === 'lead') && (active(t.phase) || t.phase === 'team')) {
-      const item = this.followup(t, d, desktop)
-      t.followups ??= []
-      t.followups.push(item)
-      this.save()
-      if (desktop && typeof d.draftVersion === 'string') this.drafts.remove(t.id, d.draftVersion)
-      this.pump()
-      return
-    }
-    if (op === 'diff') return diff(t)
-    if (op === 'changes') return changes(t, d)
     if (op === 'path') return t.cwd
     if (op === 'answer') {
-      const q = t.approvals.find(q => q.id === d.key)
-      if (!q?.fields || t.phase !== 'waiting') throw Error('此问题已过期，请刷新。')
+      const q = t.questions.find(q => q.id === d.key)
+      if (!q || t.phase !== 'waiting') throw Error('此问题已过期，请刷新。')
       this.finishQuestion(t, q.id, validateAnswer(q.fields, d.action, d.content))
       this.save()
       return true
     }
-    if (op === 'permission') {
-      const q = t.approvals.find((q) => q.id === d.key)
-      if (!q || q.fields || (d.choice && !q.choices.some((c) => c.id === d.choice)))
-        throw Error('审批请求已过期。')
-      t.approvals = t.approvals.filter((x) => x.id !== q.id)
-      this.resolving.get(q.id)?.(d.choice || null)
-      this.resolving.delete(q.id)
-      if (!t.approvals.length) t.phase = 'running'
-    } else if (op === 'stop') {
-      if (active(t.phase)) this.stop(t)
-      else if (t.phase === 'team') {
-        for (const c of this.state.tasks.filter((c) => c.parent === t.id)) {
-          if (active(c.phase)) this.stop(c)
-        }
-      }
-    } else {
-      if (active(t.phase) || this.jobs.has(t.id) || this.busy.has(t.id) || t.phase === 'team')
-        throw Error('任务正在执行，请稍后重试。')
-      this.busy.add(t.id)
-      try {
-        if (desktop && op === 'rewind') {
-          const link = this.links.get(t.id)
-          const timeline = link && this.timelines.get(link)
-          if (!link || !timeline || !this.hasLiveSession(t) || !rewindable(t) || t.phase !== 'review' ||
-              t.folded || t.rewindPending || t.followups?.length || t.pendingImages?.length || t.approvals.length ||
-              t.updated !== d.updated || activeSidechat(this, t.id)) throw Error('当前会话无法回退，请检查连接和任务状态。')
-          const cursor = timeline.target(d.index, d.token)
-          this.unpark(t.id)
-          t.rewindPending = cursor
-          this.save()
-          try {
-            await link.rewind(cursor)
-            if (t.rewindPending || !t.session) throw Error('适配器没有确认回退位置。')
-            return true
-          } catch (e: any) {
-            if (t.rewindPending) {
-              if (Number.isInteger(e.code)) delete t.rewindPending
-              else { this.release(t.id); uncertainRewind(t) }
-            } else if (t.session) return true
-            throw e
-          } finally {
-            if (!this.quitting && link.load && !link.closed) this.park(t.id)
-          }
-        } else if (op === 'cleanupTree') {
-          if (activeSidechat(this, t.id)) throw Error('请先停止侧聊。')
-          this.cleaning.add(t.id)
-          this.release(t.id)
-          closeTerminal(t.id)
-          closeDevServer(t.id)
-          await cleanupTree(t, this.project(t.project), this.state.tasks, this.dir)
-        } else if (desktop && op === 'setupSettings') {
-          if (t.role !== 'worker' || !t.cwd || !t.branch || t.github || t.legacyImport ||
-              !t.setupRun || !['failed', 'cancelled'].includes(t.setupRun.status) ||
-              !['paused', 'failed'].includes(t.phase) || typeof d.setupCommand !== 'string')
-            throw Error('只能修改尚未成功的初始化命令。')
-          t.workflow = this.workflow({ setupCommand: d.setupCommand }, t.workflow)
-          if (!t.workflow.setupCommand) {
-            t.setupRun = undefined
-            t.messages.push({ role: 'system', text: '已跳过工作区初始化，请继续任务。' })
-          }
-          return true
-        } else if (op === 'launch') {
-          if (t.phase !== 'plan') throw Error('计划已经启动。')
-          if (d.steps) t.steps = parsePlan(JSON.stringify({ tasks: d.steps }), this.state.agents)
-          this.launch(t)
-        } else if (op === 'resume' || op === 'send' || op === 'fresh') {
-          if (t.mobilePending && (!desktop || op === 'fresh')) throw Error('请在 Mac 上确认手机任务。')
-          if (op !== 'send' && t.historyKey && !t.pending)
-            throw Error('请先输入新消息，导入的对话不会自动执行。')
-          if (op === 'send') {
-            this.prepareFollowup(t, this.followup(t, d, desktop))
-            if (desktop && typeof d.draftVersion === 'string') this.drafts.remove(t.id, d.draftVersion)
-          }
-          if (op === 'fresh') {
-            this.release(t.id)
-            t.commands = undefined
-            t.session = undefined
-            t.contextUsage = t.turnUsage = undefined
-            t.pending =
-              prompts.resume +
-              t.messages
-                .filter((m) => ['agent', 'user'].includes(m.role))
-                .slice(-6)
-                .map((m) => m.role + ' ' + m.text)
-                .join('\n')
-                .slice(-10000) +
-              prompts.task +
-              t.pending
-          }
-          if (op !== 'send') t.messages.push({ role: 'system', text: t.mobilePending ? '已确认手机任务' : '继续执行' })
-          delete t.mobilePending
-          t.phase = 'queued'
-          t.error = undefined
-        } else if (op === 'done') {
-          if (t.followups?.length) throw Error('请先处理排队中的消息。')
-          delete t.mobilePending
-          t.phase = 'done'
-          this.release(t.id)
-        } else if (op === 'handoff') {
-          if (t.role !== 'worker' || t.archived) throw Error('此任务无法交接。')
-          if (t.pendingImages?.length || t.followups?.length)
-            throw Error('请先处理未发送的图片或排队消息，再切换 Agent。')
-          const next = this.agent(d.agent)
-          if (t.agent === next.id) return
-          // Preserve this worker's mode without changing the workflow shared by its siblings.
-          if (t.agent === 'codex') t.workflow = { ...t.workflow, codexMode: initialCodexMode(t) }
-          this.release(t.id)
-          t.suggestions = undefined
-          t.agentNotices = undefined
-          t.plans = undefined
-          for (const m of t.messages) if (m.role === 'agent') m.agent ??= t.agent
-          t.handoff = t.messages
-            .filter((m) => m.role === 'agent' || m.role === 'user')
-            .slice(-6)
-            .map((m) => m.role + ' ' + m.text)
-            .join('\n')
-            .slice(-10000)
-          t.agent = next.id
-          t.commands = undefined
-          t.progress = undefined
-          t.session = t.model = undefined
-          t.models = t.controls = undefined
-          t.contextUsage = t.turnUsage = undefined
-          t.error = undefined
-          t.messages.push({ role: 'system', text: '已切换至 ' + next.name + '，将在下一轮交接最近的对话。' })
-        } else if (op === 'model' || op === 'config' || op === 'loadControls') {
-          if (op === 'loadControls' && (t.controls != null || !t.session || t.agent !== 'codex')) return
-          if (op === 'model' && !t.models?.some((m) => m.id === d.model))
-            throw Error('模型不可用。')
-          if (op === 'config' && !t.controls?.some((c) =>
-            c.key === d.key && (c.kind !== 'mode' || t.role === 'worker') &&
-            c.options.some((o) => o.id === d.value)
-          )) throw Error('此选项已不可用。')
-          this.unpark(t.id)
-          try {
-            const link = await this.connect(t, true)
-            if (op === 'model') {
-              Object.assign(t, await link.setModel(d.model))
-              t.contextUsage = t.turnUsage = undefined
-            } else if (op === 'config') {
-              const control = t.controls?.find((c) => c.key === d.key)
-              if (d.reasoningOnly && control?.kind !== 'reasoning') throw Error('思考强度选项已变化。')
-              if (control?.kind === 'mode' && t.role !== 'worker') throw Error('此任务不能更改模式。')
-              Object.assign(t, await link.setControl(control, d.value))
-            }
-          } finally {
-            const link = this.links.get(t.id)
-            if (!link?.session) this.release(t.id)
-            else if (!this.quitting && link.load) this.park(t.id)
-          }
-        } else if (desktop && op === 'trackPull') {
-          return await trackPull(t, this.project(t.project), d, () => this.quitting || this.detached)
-        } else if (op === 'refresh') {
-          if (!t.pr && t.ignoredPull) throw Error('请先重新关联 PR。')
-          t.pr = t.prTracking ? await trackedPull(t, this.project(t.project)) : await pull(t)
-          if (t.prTracking === 'watch') return
-          if (t.pr.state === 'MERGED') t.phase = 'done'
-          else await routeFeedback(t, () => this.quitting || this.detached)
-        } else if (['merge', 'commit', 'publish'].includes(op)) {
-          if (op === 'publish' && t.prTracking) await trackedPull(t, this.project(t.project), true)
-          const result = await deliver(t, this.project(t.project), op)
-          if (typeof result !== 'string') t.pr = result
-          if (op === 'merge') t.phase = 'done'
-          t.messages.push({
-            role: 'system',
-            text: typeof result === 'string' ? result : '已关联 PR #' + result.number,
-          })
-          if (op === 'publish') await routeFeedback(t, () => this.quitting)
-        } else throw Error('未知操作')
-      } finally {
-        this.cleaning.delete(t.id)
-        this.busy.delete(t.id)
-        if (op !== 'loadControls') t.updated = Date.now()
+    if (active(t.phase) || this.jobs.has(t.id) || this.busy.has(t.id) || t.phase === 'team')
+      throw Error('任务正在执行，请稍后重试。')
+    this.busy.add(t.id)
+    try {
+      if (desktop && op === 'rewind') {
+        const link = this.links.get(t.id)
+        const timeline = link && this.timelines.get(link)
+        if (!link || !timeline || !this.hasLiveSession(t) || !rewindable(t) || t.phase !== 'review' ||
+            t.folded || t.rewindPending || t.teamInbox?.length || t.pendingImages?.length || t.questions.length ||
+            t.updated !== d.updated || activeSidechat(this, t.id)) throw Error('当前会话无法回退，请检查连接和任务状态。')
+        const cursor = timeline.target(d.index, d.token)
+        t.rewindPending = cursor
         this.save()
-        this.pump()
-      }
+        try {
+          await link.rewind(cursor)
+          if (t.rewindPending || !t.session) throw Error('适配器没有确认回退位置。')
+          return true
+        } catch (e: any) {
+          if (t.rewindPending) {
+            if (Number.isInteger(e.code)) delete t.rewindPending
+            else { this.release(t.id); uncertainRewind(t) }
+          } else if (t.session) return true
+          throw e
+        }
+      } else if (desktop && op === 'setupSettings') {
+        if (t.role !== 'worker' || !t.cwd || !t.branch || t.github || t.legacyImport ||
+            !t.setupRun || !['failed', 'cancelled'].includes(t.setupRun.status) ||
+            !['paused', 'failed'].includes(t.phase) || typeof d.setupCommand !== 'string')
+          throw Error('只能修改尚未成功的初始化命令。')
+        t.workflow = this.workflow({ setupCommand: d.setupCommand }, t.workflow)
+        if (!t.workflow.setupCommand) {
+          t.setupRun = undefined
+          t.messages.push({ role: 'system', text: '已跳过工作区初始化。发送新指令即可开始。' })
+        }
+        return true
+      } else if (op === 'launch') {
+        if (t.phase !== 'plan') throw Error('计划已经启动。')
+        if (d.steps) t.steps = parsePlan(JSON.stringify({ tasks: d.steps }), this.state.agents)
+        this.launch(t)
+      } else if (op === 'send') {
+        if (t.phase === 'plan') throw Error('请先确认分工。')
+        this.agent(t.agent)
+        this.sendMessage(t, d, desktop)
+        if (desktop && typeof d.draftVersion === 'string') this.drafts.remove(t.id, d.draftVersion)
+      } else if (desktop && op === 'analyzeIssue') {
+        if (t.phase !== 'paused' || t.cwd || t.session || t.github?.kind !== 'issue' ||
+            t.agent !== 'codex' || t.workflow?.codexMode !== 'read-only' || !t.pending)
+          throw Error('此 Issue 已处理或不再可用。')
+        t.phase = 'queued'
+      } else if (op === 'model' || op === 'config' || op === 'loadControls') {
+        if (op === 'loadControls' && (t.controls != null || !t.session || t.agent !== 'codex')) return
+        if (op === 'model' && !t.models?.some((m) => m.id === d.model))
+          throw Error('模型不可用。')
+        if (op === 'config' && !t.controls?.some((c) =>
+          c.key === d.key && (c.kind !== 'mode' || t.role === 'worker') &&
+          c.options.some((o) => o.id === d.value)
+        )) throw Error('此选项已不可用。')
+        try {
+          const link = await this.connect(t, true)
+          if (op === 'model') {
+            Object.assign(t, await link.setModel(d.model))
+            t.contextUsage = t.turnUsage = undefined
+          } else if (op === 'config') {
+            const control = t.controls?.find((c) => c.key === d.key)
+            if (d.reasoningOnly && control?.kind !== 'reasoning') throw Error('思考强度选项已变化。')
+            if (control?.kind === 'mode' && t.role !== 'worker') throw Error('此任务不能更改模式。')
+            Object.assign(t, await link.setControl(control, d.value))
+          }
+        } finally {
+          const link = this.links.get(t.id)
+          if (!link?.session) this.release(t.id)
+        }
+      } else if (op === 'refresh') {
+        if (!t.pr) throw Error('没有关联的 PR。')
+        t.pr = await pull(t)
+        if (t.prTracking === 'watch' || !this.state.agents.some(a => a.id === t.agent)) return
+        if (t.pr.state === 'MERGED') t.phase = 'done'
+        else await routeFeedback(t, () => this.quitting)
+      } else throw Error('未知操作')
+    } finally {
+      this.busy.delete(t.id)
+      if (op !== 'loadControls') t.updated = Date.now()
+      this.save()
+      this.pump()
     }
-    this.save()
-    this.pump()
-  }
-  detachDesktop() {
-    this.detached = true
-    this.preview?.detach()
-    closeTerminals()
-    closeDevServers()
-    closeSidechats(this)
-    closeMobile()
-    for (const child of this.logins) child.kill()
-    for (const probe of this.probes) probe.close()
   }
   shutdown() {
-    this.detachDesktop()
     this.quitting = true
-    for (const id of this.idle.keys()) this.unpark(id)
-    for (const t of this.state.tasks)
-      if (active(t.phase)) {
-        delete t.steerTurn
-        this.commands.stop(t)
-        this.preview?.stop(t)
-        t.phase = 'paused'
-        this.clear(t)
-      }
+    this.preview?.detach()
+    closeDevServers()
+    closeSidechats(this)
+    for (const child of this.logins) child.kill()
+    for (const probe of this.probes) probe.close()
+    for (const t of this.state.tasks) this.interrupt(t)
     for (const link of this.links.values()) {
       link.cancel()
       link.close()

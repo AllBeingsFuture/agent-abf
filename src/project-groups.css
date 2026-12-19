@@ -10,19 +10,14 @@
 }
 .groupEditor::backdrop { background: #10183055; }
 .groupEditor > .form { max-height: 80vh; gap: 12px; }
-.groupEditor :is(h2, strong, .groupRef, .groupMembers .hint), .groupStrip span {
+.groupEditor :is(h2, strong, .groupRef, .groupMembers .hint) {
   display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.groupEditor textarea { resize: vertical; min-height: 68px; max-height: 18vh; }
 .groupMembers { min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 .groupMembers section { padding: 10px 12px; }
 .groupMembers section + section { border-top: 1px solid var(--line); }
 .groupMembers label { min-width: 0; cursor: pointer; }
 .groupMembers .hint { padding-left: 23px; margin-top: 3px; }
 .groupMembers .groupRef { color: var(--grey); font-size: 12px; max-width: 140px; }
-.groupMembers select { width: 140px; font-size: 12px; }
-.groupMembers input[type=text] { margin-top: 8px; width: 100%; }
-.groupStrip { color: var(--grey); font-size: 12px; margin: -5px 26px 17px; }
-.groupStrip button { color: var(--blue); white-space: nowrap; }
-.heading .newGroup { color: var(--grey); gap: 4px; font-size: 12px; }
-.heading .newGroup:hover { color: var(--blue); }
+.sidetitle select { min-width: 0; max-width: 65%; text-overflow: ellipsis; color: var(--text); }
+.sidetitle button { padding: 3px; }

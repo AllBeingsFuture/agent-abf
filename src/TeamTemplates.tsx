@@ -1,8 +1,7 @@
 import { briefs } from './prompts'
 import { useState } from 'react'
-import { Check, Plus, Trash2, X } from 'lucide-react'
-import { phases, type Agent, type Contender, type PlanStep, type State, type Task } from '../desktop/shared'
-import './competition.css'
+import { Plus, Trash2, X } from 'lucide-react'
+import { type Agent, type PlanStep } from '../desktop/shared'
 
 const presets: Record<string, [string, string][]> = {
   全栈开发: [
@@ -113,66 +112,4 @@ export function TeamTemplates({ project, agents, executor, steps, update }: {
     </>}
     {note && <div role="status">{note}</div>}
   </div>
-}
-
-export function Contestants({ agents, entries, update }: {
-  agents: Agent[]; entries: Contender[]; update: (items: Contender[]) => void
-}) {
-  function edit(index: number, value: Contender) {
-    update(entries.map((item, i) => i === index ? value : item))
-  }
-  return <div className="teamTemplates">
-    <div className="row">
-      <strong>独立方案</strong><span className="spacer"/>
-      <button disabled={entries.length >= 6} onClick={() => {
-        const next = agents.find(a => !entries.some(e => a.id === e.agent)) || agents[0]
-        update([...entries, { agent: next.id }])
-      }}><Plus size={14}/>添加方案</button>
-    </div>
-    {entries.map((c, i) => <div className="raceStep" key={i}>
-      <b>{String.fromCharCode(65 + i)}</b>
-      <select value={c.agent} aria-label={'方案执行者 ' + (i + 1)}
-        onChange={e => edit(i, { agent: e.target.value })}>
-        {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
-      <input aria-label={'方案模型 ' + (i + 1)} placeholder="模型 ID · 默认模型" value={c.model ?? ''} maxLength={512}
-        onChange={e => edit(i, { ...c, model: e.target.value })} />
-      <button title="移除方案" disabled={entries.length <= 2}
-        onClick={() => update(entries.filter((_, k) => i !== k))}><X size={15}/></button>
-    </div>)}
-    <div className="hint">各方案从同一提交独立执行，评审将收到代码差异和报告。同一执行者需填写不同模型 ID。每个方案和评审都可能产生费用。</div>
-  </div>
-}
-
-export function Competition({ t, state, open, call }: {
-  t: Task; state: State; open: (task: Task) => void; call: (op: string, d: any) => Promise<any>
-}) {
-  const group = state.tasks.filter(c => c.parent === t.id && !c.archived).reverse()
-  const ready = t.summary && ['done', 'failed', 'paused'].includes(t.phase)
-  return <details open className="teamPanel raceResults">
-    <summary>多模型竞技 · {group.filter(c => ['done','review'].includes(c.phase)).length}/{group.length} 已返回</summary>
-    {group.map(c => {
-      const chosen = t.competition?.winner === c.id
-      return <div key={c.id} className="teamMember">
-        <button onClick={() => open(c)} title={'打开 ' + c.title}>
-          <small>AG-{c.seq}</small>
-          <strong>{c.title} · {state.agents.find(a => a.id === c.agent)?.name} {c.model}</strong>
-          <span>{phases[c.phase]}</span>
-        </button>
-        {['failed','paused'].includes(c.phase) ?
-          <button onClick={() => call('resume', { id: c.id })}>继续</button> :
-          ['review','done'].includes(c.phase) ?
-          <button disabled={!ready || chosen} className={chosen ? 'chosen' : 'teamAdd'}
-            onClick={() => call('competitionWinner', { id: t.id, winner: c.id })}>
-            {chosen ? <><Check size={13}/>已选定</> : '选定'}
-          </button> :
-          <button onClick={() => call('stop', { id: c.id })}>暂停</button>}
-      </div>
-    })}
-    {ready && <div className="row">
-      <span className="spacer">选定后可在对应会话中查看改动。</span>
-      <button disabled={group.length < 2} className="teamAdd"
-        onClick={() => call('compareAgain', { id: t.id })}>重新评比</button>
-    </div>}
-  </details>
 }

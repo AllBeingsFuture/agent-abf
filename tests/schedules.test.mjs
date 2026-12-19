@@ -1,3 +1,4 @@
+import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { editSchedule, tickSchedules } from '../build/schedules.js'
@@ -109,7 +110,7 @@ test('scheduled work survives engine restart and overrides project executor with
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
   const dir = mkdtempSync(join(tmpdir(), 'abf-schedule-'))
-  const start = () => new Engine(dir, process.cwd(), process.execPath, () => {})
+  const start = () => new Engine(dir, offline(dir), process.execPath, () => {})
   let engine = start()
   t.after(() => {
     engine.shutdown()
@@ -231,11 +232,11 @@ test('scheduled reports prefer declared planning mode and never reuse a manually
   const { Engine } = await import('../build/engine.js')
   const { mkdtempSync, rmSync, readFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
-  const { join, resolve } = await import('node:path')
+  const { join } = await import('node:path')
   const { setTimeout: delay } = await import('node:timers/promises')
   const dir = mkdtempSync(join(tmpdir(), 'abf-plan-'))
   const log = join(dir, 'calls')
-  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  const e = new Engine(dir, offline(dir, ['--record', log, 'modern', '--modes']), process.execPath, () => {})
   const settle = async () => {
     for (let i = 0; e.jobs.size && i < 200; i++) await delay(25)
     assert.equal(e.jobs.size, 0)
@@ -247,8 +248,6 @@ test('scheduled reports prefer declared planning mode and never reuse a manually
     rmSync(dir, { recursive: true, force: true })
   })
   const project = await e.command('add', { path: dir })
-  await e.command('adapter', { name: 'offline', exe: process.execPath,
-    args: [resolve('tests/fake.mjs'), '--record', log, 'modern', '--modes'] })
   const agent = e.state.agents.at(-1).id
   await e.command('workflow', { project, workflow: { executor: agent, model: 'missing-model', testCommand: 'bad' } })
   const id = await e.command('schedule', { ...settings, project, agent, readOnly: true, continueLast: true })
@@ -271,4 +270,15 @@ test('scheduled reports prefer declared planning mode and never reuse a manually
   assert.equal((await run()).id, first.id)
   await e.command('config', { id: first.id, key: 'mode', value: 'write' })
   assert.notEqual((await run()).id, first.id)
+})
+
+test('the next scheduled time starts a separate task after an interrupted run', async () => {
+  const { state, engine, item } = setup()
+  item.continueLast = true
+  await tickSchedules(engine, item.next)
+  state.tasks[0].phase = 'paused'
+  await tickSchedules(engine, item.next)
+  assert.equal(state.tasks.length, 2)
+  assert.equal(state.tasks[0].phase, 'paused')
+  assert.equal(item.lastTask, state.tasks[1].id)
 })

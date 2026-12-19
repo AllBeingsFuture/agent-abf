@@ -91,7 +91,7 @@ export function SetupStatus({ task, action }: { task: Task; action: Action }) {
       {changed && <button disabled={pending} className="secondary" onClick={save}>
         {command.trim() ? '保存命令' : '跳过初始化'}
       </button>}
-      <span>点「继续任务」重试保存的命令。可清空后跳过初始化。</span>
+      <span>发送新指令时会重试保存的命令。可清空后跳过初始化。</span>
     </>}
   </div>
 }

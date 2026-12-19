@@ -64,7 +64,7 @@ export async function forkSession(engine: {
     baseBranch: chat ? undefined : t.base,
   })
   next.forkOf = { id: t.id, seq: t.seq, index, head: head || undefined }
-  next.handoff = history.map(m => m.role + ' ' + m.text).join('\n')
+  next.forkContext = history.map(m => m.role + ' ' + m.text).join('\n')
   next.messages.unshift(...history, {
     role: 'system', text: '分支自 AG-' + t.seq + ' · ' +
       (head ? '工作区基于 ' + head.slice(0, 8) : '独立聊天') + ' · 以上为交接的对话文本',

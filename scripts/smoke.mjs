@@ -1,6 +1,6 @@
 import { workspaceView } from './workspace-view.mjs'
 import { execFileSync } from 'node:child_process'
-import { _electron } from 'playwright-core'
+import { launch } from './desktop-fixture.mjs'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -8,13 +8,7 @@ import assert from 'node:assert/strict'
 const dir = mkdtempSync(resolve(tmpdir(), 'relay-ui-'))
 const repo = resolve(dir, 'sample')
 mkdirSync(repo)
-const app = await _electron.launch({
-  executablePath:
-    process.argv[2] || resolve('./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
-  args: process.argv[2] ? ['--user-data-dir=' + dir] : ['.'],
-  env: { ...process.env, RELAY_DATA: dir },
-  timeout: 20000,
-})
+const app = await launch(dir)
 try {
   const page = await app.firstWindow({ timeout: 18000 })
   const startup = await app.evaluate(({ BrowserWindow }) => {
@@ -25,10 +19,12 @@ try {
   page.setDefaultTimeout(15000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.waitForSelector('.heading')
-  assert.equal(await page.locator('main > footer').count(), 0)
-  await page.locator('.empty').waitFor()
-  assert.equal(await page.locator('.card').count(), 0)
+  await page.locator('.newChat').waitFor()
+  assert.deepEqual(await page.locator('.sidebar > nav:first-of-type button').allTextContents(), ['新聊天', 'GitHub', '自动化'])
+  for (const op of ['mobile', 'device', 'resident', 'permission', 'adapter', 'history', 'steer', 'unqueue',
+    'stop', 'resume', 'done', 'handoff', 'terminal', 'diff', 'notices', 'insights', 'cleanupTree']) {
+    await assert.rejects(page.evaluate(op => window.relay.call(op), op), /不支持的操作/)
+  }
   assert.equal(await page.locator('.projectName').count(), 0)
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await page.getByRole('button', { name: 'Agent 管理', exact: true }).click()
@@ -40,9 +36,7 @@ try {
     if (await entry.locator('.auth-in, .auth-external').count()) assert.equal(await entry.getByText('登录', {exact:true}).count(), 0)
     await entry.locator('.agentExpand').click()
   }
-  await page.locator('.agentSettings > .row').getByText('添加 Agent', { exact: true }).click()
-  await page.locator('.setup.form input').first().waitFor()
-  await page.locator('.agentSettings > .row').getByText('取消', { exact: true }).click()
+  assert.equal(await page.getByText('添加 Agent', { exact: true }).count(), 0)
   for (const btn of await page.getByText('检测连接', { exact: true }).all()) await btn.click()
   await page.waitForFunction(() => document.querySelectorAll('.agentDetail > .row .ok').length === 2)
   assert.equal(await page.locator('.agentCapabilities').count(), 2)
@@ -50,11 +44,6 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
   }, repo)
-  await page.evaluate(async (data) => window.relay.call('adapter', data), {
-    name: '本地测试',
-    exe: process.execPath,
-    args: [resolve('tests/fake.mjs')],
-  })
   const newTask = page.locator('header .primary')
   const taskForm = page.locator('.taskForm')
   const prompt = taskForm.locator('.prompt')
@@ -103,19 +92,18 @@ try {
   assert.equal(await page.locator('.roleGrid select').count(), 1)
   await page.getByRole('button', { name: '自动编排', exact: true }).click()
   await page.getByLabel('分派前确认计划').check()
-  await page.locator('.modal .aselect select').selectOption({ label: '本地测试' })
+  await page.locator('.modal .aselect select').selectOption({ label: 'Claude Code' })
   await prompt.fill('permission-test')
-  assert.equal(await page.locator('.modal .aselect select option:checked').textContent(), '本地测试')
+  assert.equal(await page.locator('.modal .aselect select option:checked').textContent(), 'Claude Code')
   await page.locator('.modal .primary').click()
   await taskForm.waitFor({ state: 'hidden' })
   const active = await page.evaluate(() => window.relay.call('state'))
   assert.equal(active.tasks.length, 1)
   assert.ok(active.tasks[0].auto)
-  assert.equal(active.tasks[0].agent, active.agents.find(a => a.name === '本地测试').id)
-  await page.locator('.permission').getByText('Allow', { exact: true }).click()
+  assert.equal(active.tasks[0].agent, active.agents.find(a => a.name === 'Claude Code').id)
   await page.waitForSelector('.messages article')
   await page.waitForFunction(() =>
-    document.querySelector('.messages article')?.textContent.includes('yes'),
+    document.querySelector('.messages article')?.textContent.includes('cancelled'),
   )
   const sidebarAction = async name => {
     await page.locator('.sidebarSession').first().hover()
@@ -126,11 +114,12 @@ try {
   await page.locator('.recent .sessionPin').waitFor()
   await sidebarAction('取消置顶')
   await page.locator('.recent .sessionPin').waitFor({ state: 'hidden' })
+  await sidebarAction('重命名')
+  await page.getByLabel('会话名称').fill('已重命名')
+  await page.getByTitle('保存名称').click()
+  await page.locator('.sidebarSession').getByText('已重命名').waitFor()
   await sidebarAction('归档会话')
   await page.locator('.sidebarSession').waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: '任务看板', exact: true }).click()
-  assert.equal(await page.locator('.heading .total').textContent(), '0')
-  assert.equal(await page.locator('.card').count(), 0)
   await page.locator('.projectMore').first().click()
   await page.locator('.projectMenu:popover-open').getByText('已归档会话').click()
   const archive = page.locator('dialog.sessionArchive')
@@ -138,8 +127,7 @@ try {
   await archive.getByText('暂无归档').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.sidebarSession').waitFor()
-  assert.equal(await page.locator('.heading .total').textContent(), '1')
-  await page.locator('.card').filter({ hasText: 'permission-test' }).click()
+  await page.locator('.sidebarSession').getByText('已重命名').click()
   const add = page.locator('.addTool')
   const tools = page.locator('#composerTools')
   const draft = page.locator('.composer textarea')
@@ -283,10 +271,7 @@ try {
   assert.equal(await command.locator('.toolPanel').isVisible(), false)
   await page.locator('.jumpLatest').click()
   assert.ok(await log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2))
-  await page.getByTitle('更多选项').click()
-  await page.getByRole('button', { name: '标记完成' }).click()
-  await page.waitForSelector('.detailhead .c3', { state: 'attached' })
-  for (const [label,selector] of [['文件','.workspaceFiles'], ['预览','.localPreview'], ['产物','.workspaceFiles'], ['终端','.taskTerminal']]) {
+  for (const [label,selector] of [['文件','.workspaceFiles'], ['预览','.localPreview'], ['产物','.workspaceFiles']]) {
     await workspaceView(page, label)
     await page.waitForSelector(selector)
   }
@@ -308,11 +293,11 @@ try {
   const roles = page.locator('.roleGrid select')
   assert.equal(await roles.count(), 2)
   assert.doesNotMatch(await taskForm.innerText(), /自动审查|审查改动/)
-  await roles.nth(0).selectOption({label:'本地测试'})
+  await roles.nth(0).selectOption({label:'Claude Code'})
   await roles.nth(1).selectOption({label:'Codex'})
   if (process.env.ABF_UI_SCREEN) await page.screenshot({path:process.env.ABF_UI_SCREEN})
   await page.getByLabel('分派前确认计划').check()
-  await page.getByText('测试与自动修复', { exact: true }).click()
+  await page.getByText('本地测试与 PR 自动修复', { exact: true }).click()
   assert.equal(await page.locator('.automationOptions input[type=text]').inputValue(), '')
   assert.equal(await page.locator('.automationOptions input:checked').count(), 0)
   await page.getByText('项目规则与默认配置', { exact: true }).click()
@@ -322,7 +307,7 @@ try {
   await page.locator('.modal .prompt').fill('planning fixture')
   const saved = await page.evaluate(() => window.relay.call('state'))
   const prefs = saved.projects.find(p=>p.name==='workflow').workflow
-  assert.equal(prefs.planner, active.agents.find(a=>a.name==='本地测试').id)
+  assert.equal(prefs.planner, active.agents.find(a=>a.name==='Claude Code').id)
   assert.equal(prefs.executor, 'codex')
   assert.equal(prefs.reviewer, undefined)
   assert.equal(await page.getByLabel('分派前确认计划').isChecked(), true)
@@ -361,14 +346,18 @@ try {
   await page.keyboard.press('Escape')
   await manage('sample', '移除项目')
   await page.getByLabel('管理项目 sample', { exact: true }).waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: '全部会话', exact: true }).click()
-  await page.getByRole('button', { name: '已归档', exact: true }).click()
-  await page.locator('.sessionRow').filter({ hasText: 'sample' }).first().getByTitle('取消归档').click()
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, repo)
+  await page.locator('.foot').getByText('打开项目').click()
+  await taskForm.waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByLabel('管理项目 sample').click()
+  await page.locator('.projectMenu:popover-open').getByText('已归档会话').click()
+  await archive.getByTitle('取消归档').click()
   await page.getByLabel('管理项目 sample', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
-  console.log(
-    'Electron UI, two built-in handshakes, custom ACP, permissions, follow-up, task completion OK',
-  )
+  console.log('Built-in agents, task creation, projects, templates, model controls, images, streaming and archive OK')
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

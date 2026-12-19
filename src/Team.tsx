@@ -1,22 +1,19 @@
 import { useState } from 'react'
-import { ChevronRight, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { phases, type State, type Task } from '../desktop/shared'
 import './team.css'
 
-export function Team({ t, state, open, call }: {
+export function Team({ t, state, call }: {
   t: Task
   state: State
-  open: (t: Task) => void
   call: (op: string, d: any) => Promise<any>
 }) {
   const [adding, setAdding] = useState(false)
   const [brief, setBrief] = useState('')
-  const [agent, choose] = useState(t.workflow?.executor || t.agent)
+  const [agent, choose] = useState(() => state.agents.find(a => a.id === t.workflow?.executor)?.id ?? t.agent)
   const [saving, save] = useState(false)
-  const lead = t.parent ? state.tasks.find(c => c.id === t.parent) : t
-  if (!lead || (!lead.auto && lead.role !== 'lead')) return null
-  if (t.parent) return <button className="teamBack" onClick={() => open(lead)}>
-    返回主对话 · {lead.title}<ChevronRight size={14}/></button>
+  const lead = t
+  if (t.parent || !t.teamLog) return null
   const group = state.tasks.filter(c => c.parent === lead.id && !c.archived).reverse()
   if (!group.length) return null
   const log = lead.teamLog || []
@@ -33,17 +30,11 @@ export function Team({ t, state, open, call }: {
   }
   return <details className="teamPanel" open>
     <summary>协作团队 · {finished}/{group.length} 已返回　{log.length} 条消息</summary>
-    {lead.auto && lead.branch && <div>子任务在独立分支上执行，验收后需分别交付。</div>}
+    {lead.auto && lead.branch && <div>子任务在独立分支上执行，可在各自的工作区查看结果。</div>}
     {group.map(c => <div className="teamMember" key={c.id}>
-      <button onClick={() => open(c)} title={c.title}>
-        <small>AG-{c.seq}</small><strong>{c.title}</strong>
-        <span>{state.agents.find(a => a.id === c.agent)?.name}</span>
-        <span>{phases[c.phase]}{c.followups?.length ? ' · +' + c.followups.length : ''}</span>
-      </button>
-      {['queued','running','waiting'].includes(c.phase) &&
-        <button onClick={() => call('stop',{id:c.id})}>暂停</button>}
-      {['paused','failed'].includes(c.phase) &&
-        <button onClick={() => call('resume',{id:c.id})}>继续</button>}
+      <small>AG-{c.seq}</small><strong>{c.title}</strong>
+      <span>{state.agents.find(a => a.id === c.agent)?.name ?? c.agent}</span>
+      <span>{phases[c.phase]}</span>
     </div>)}
     {canAdd && <button className="teamAdd" onClick={() => setAdding(!adding)}>
       <Plus size={14}/>{adding ? '取消添加' : '添加成员'}</button>}

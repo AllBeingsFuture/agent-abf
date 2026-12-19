@@ -1,3 +1,25 @@
+.forkDialog {
+  background: var(--white);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 20px;
+  width: min(470px, 90vw);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px #10182824;
+  overflow-wrap: anywhere;
+}
+.forkDialog::backdrop { background: #10183044; }
+.forkDialog .form { gap: 12px; }
+.forkDialog pre {
+  white-space: pre-wrap;
+  padding: 8px;
+  margin: 0;
+  background: var(--bg);
+  border-radius: 6px;
+  user-select: text;
+  max-height: 20vh;
+  overflow: auto;
+}
 .replyTurn { margin-bottom: 14px; }
 .replyActions {
   display: flex;

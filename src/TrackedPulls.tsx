@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { ArrowUpRight, GitPullRequest, Search } from 'lucide-react'
 import type { Project, Task } from '../desktop/shared'
-import { useBoardInsights } from './Insights'
+import { phases } from '../desktop/shared'
 import './tracked-pulls.css'
 
 const filters = {
-  open: '开放中', issue: '需要处理', ready: '可合并', closed: '已关闭', merged: '已合并', all: '全部状态',
+  open: '开放中', issue: '需要处理', ready: '远端可合并', closed: '已关闭', merged: '已合并', all: '全部状态',
 }
 const checks = { failed: 'CI 失败', passed: 'CI 通过', pending: 'CI 等待中', none: '暂无检查' }
 const reviews: Record<string, string> = { APPROVED: '已批准', CHANGES_REQUESTED: '要求修改', REVIEW_REQUIRED: '待审查' }
@@ -19,7 +19,6 @@ export function TrackedPulls({ tasks, projects, open }: {
   const [filter, select] = useState('open')
   const names = new Map(projects.map(p => [p.id, p.name]))
   const tracked = tasks.filter(t => t.pr && !t.archived && !t.folded && names.has(t.project))
-  const { status, report } = useBoardInsights(tracked)
   const links = new Map<string, Task[]>()
   for (const task of tracked) {
     const key = task.pr!.url.toLowerCase()
@@ -31,8 +30,9 @@ export function TrackedPulls({ tasks, projects, open }: {
     const pr = list[0].pr!
     const issue = pr.state === 'OPEN' && (pr.ci === 'failed' || pr.mergeable === 'CONFLICTING' ||
       pr.mergeStateStatus === 'DIRTY' || pr.review === 'CHANGES_REQUESTED' || !!pr.feedback)
-    const ready = !issue && pr.state === 'OPEN' && list.some(t =>
-      t.pr?.headRefOid === pr.headRefOid && t.pr?.checkedAt === pr.checkedAt && status(t).ready)
+    const ready = !issue && pr.state === 'OPEN' && pr.isDraft === false && !!pr.headRefOid &&
+      pr.review === 'APPROVED' && pr.ci === 'passed' && pr.mergeable === 'MERGEABLE' &&
+      pr.mergeStateStatus === 'CLEAN' && !!pr.checkedAt && Date.now() - pr.checkedAt < 300000
     const repo = pr.url.split('/').slice(3, 5).join('/')
     const searchable = [repo, '#' + pr.number, ...list.flatMap(t =>
       [t.title, t.branch, 'AG-' + t.seq, names.get(t.project)])].join(' ').toLowerCase()
@@ -51,12 +51,11 @@ export function TrackedPulls({ tasks, projects, open }: {
         value={query} onChange={e => search(e.target.value)} /></label>
       <span>{rows.length} 条</span>
     </div>
-    <div className="hint">汇总所有项目的任务已关联的 PR，显示上次同步结果。打开任务可核对最新检查与审查意见。
-      {report.partial && '部分工作区未完成检查。'}</div>
+    <div className="hint">汇总所有项目的任务已关联的 PR，显示上次同步结果。打开任务可核对最新检查与审查意见。</div>
     {rows.map(({ pr, repo, list, issue, ready }) => {
       const stale = !pr.checkedAt || Date.now() - pr.checkedAt >= 300000
       const title = pr.state === 'MERGED' ? '已合并' : pr.state === 'CLOSED' ? '已关闭' :
-        issue ? '需要处理' : ready ? '可合并' : pr.isDraft ? '草稿' : '开放中'
+        issue ? '需要处理' : ready ? '远端可合并' : pr.isDraft ? '草稿' : '开放中'
       return <div className="trackedPull" key={pr.url}>
         <div className="row">
           <GitPullRequest size={15} />
@@ -76,7 +75,7 @@ export function TrackedPulls({ tasks, projects, open }: {
         </div>
         {list.map(t => <button key={t.id} title={t.title} className="trackedTask" onClick={() => open(t)}>
           <span>{names.get(t.project)} · AG-{t.seq} · {t.title}</span>
-          <small>{t.prTracking === 'watch' ? '仅跟踪状态' : status(t).label}</small>
+          <small>{t.prTracking === 'watch' ? '仅跟踪状态' : phases[t.phase]}</small>
         </button>)}
       </div>
     })}

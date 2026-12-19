@@ -25,7 +25,6 @@ export type Schedule = {
 type Scheduler = {
   state: State
   quitting: boolean
-  detached?: boolean
   save(): void
   command(op: string, data: object): Promise<string>
   busy?: Set<string>
@@ -100,7 +99,7 @@ function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow
   return item.continueLast && previous.scheduleId === item.id && previous.project === item.project &&
     previous.agent === item.agent && previous.role === 'worker' && !!previous.cwd && !!previous.session &&
     (live || previous.supportsResume === true) && !previous.workflow?.setupCommand &&
-    !previous.archived && !previous.folded && !previous.parent && !previous.handoff && !previous.github &&
+    !previous.archived && !previous.folded && !previous.parent && !previous.forkContext && !previous.github &&
     ['done', 'review'].includes(previous.phase) &&
     previous.workflow?.codexMode === workflow.codexMode &&
     (item.agent === 'codex' ? (mode || initialCodexMode(previous)) === workflow.codexMode
@@ -118,7 +117,7 @@ async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: 
   if (engine.quitting || dispatching.has(item)) throw Error('正在分派任务，请稍后重试。')
   const previous = engine.state.tasks.find(t => t.id === item.lastTask)
   const busy = previous && !previous.archived && (
-    !['done', 'review', 'failed'].includes(previous.phase) || !!previous.followups?.length ||
+    !['done', 'review', 'failed', 'paused'].includes(previous.phase) || !!previous.teamInbox?.length ||
     engine.busy?.has(previous.id) || engine.jobs?.has(previous.id))
   if (manual && busy) throw Error('上次任务尚未结束，请稍后重试。')
   const run: Run = { at: manual ? now : item.next, manual }
@@ -177,7 +176,7 @@ export async function tickSchedules(engine: Scheduler, now = Date.now()) {
   if (engine.quitting || !engine.state.schedules?.length) return
   const zone = localZone()
   for (const item of [...engine.state.schedules]) {
-    if (engine.quitting || engine.detached) return
+    if (engine.quitting) return
     if (!item.enabled || !engine.state.schedules.includes(item) || dispatching.has(item)) continue
     if (!item.fixedZone && zone !== item.zone) {
       item.zone = zone

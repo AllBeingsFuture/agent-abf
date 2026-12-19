@@ -1,7 +1,7 @@
+import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Engine, parsePlan } from '../build/engine.js'
@@ -22,7 +22,7 @@ async function setup(ctx) {
   await git(repo, 'config', 'user.email', 'test@example.invalid')
   await git(repo, 'config', 'commit.gpgSign', 'false')
   await git(repo, 'commit', '--allow-empty', '-m', 'init')
-  const restart = () => new Engine(dir, process.cwd(), process.execPath, () => {})
+  const restart = () => new Engine(dir, offline(dir), process.execPath, () => {})
   const e = restart()
   ctx.after(() => {
     e.shutdown()
@@ -30,10 +30,6 @@ async function setup(ctx) {
     rmSync(dir, { recursive: true, force: true })
   })
   const id = await e.command('add', { path: repo })
-  for (const agent of e.state.agents) {
-    agent.exe = process.execPath
-    agent.args = [fileURLToPath(new URL('./fake.mjs', import.meta.url))]
-  }
   const create = async (text, team = false, manual = false) =>
     e.task(await e.command('create', { project: id, agent: 'codex', text, team, manual }))
   return { e, repo, create, restart }
@@ -44,36 +40,34 @@ test('No invalid dependencies or unregistered providers', () => {
     parsePlan('{"tasks":[{"title":"a","brief":"b","agent":"a","after":1}]}', [{ id: 'a' }]),
   )
 })
-test('independent sessions in one local folder start while approval is pending', async (ctx) => {
+test('independent sessions in one local folder start while a question is pending', async (ctx) => {
   const { e, repo } = await setup(ctx)
   const path = resolve(repo, '..', 'shared')
   mkdirSync(path)
   const project = await e.command('add', { path })
   const start = async text => e.task(await e.command('create', { project, agent: 'codex', text }))
-  const first = await start('permission-test')
+  const first = await start('question-test')
   await wait(() => first.phase === 'waiting')
   const second = await start('independent')
   assert.equal(second.phase, 'running')
   await wait(() => second.phase === 'review')
   assert.equal(second.cwd, first.cwd)
   assert.equal(first.phase, 'waiting')
-  await e.command('permission', { id: first.id, key: first.approvals[0].id, choice: 'yes' })
+  await e.command('answer', { id: first.id, key: first.questions[0].id, action: 'decline' })
   await wait(() => first.phase === 'review')
 })
-test('streaming, permission decision, follow-up and stale request', async (ctx) => {
+test('the client declines tool permissions and rejects retired operations', async (ctx) => {
   const { e, create } = await setup(ctx)
   const t = await create('permission-test')
-  await wait(() => t.phase === 'waiting')
-  const key = t.approvals[0].id
-  await e.command('permission', { id: t.id, key, choice: 'yes' })
   await wait(() => t.phase === 'review')
-  assert.equal(t.messages.at(-1).text, 'yes')
-  await assert.rejects(e.command('permission', { id: t.id, key, choice: 'yes' }))
+  assert.equal(t.messages.at(-1).text, 'cancelled')
+  for (const op of ['permission','diff','commit','merge','publish','stop','resume','fresh','done','handoff','steer','unqueue','editQueue','adapter','trackPull','cleanupTree'])
+    await assert.rejects(e.command(op, { id: t.id }, true))
   await e.command('send', { id: t.id, text: 'next' })
   await wait(() => t.phase === 'review')
   assert.equal(t.messages.at(-1).text, 'local result')
 })
-test('independent worktrees, parallel workers, aggregation, diff, commit and merge', async (ctx) => {
+test('independent worktrees, parallel workers, aggregation', async (ctx) => {
   const { e, create, repo } = await setup(ctx)
   const lead = await create('build', true, true)
   await wait(() => lead.phase === 'plan' || lead.phase === 'failed')
@@ -85,13 +79,7 @@ test('independent worktrees, parallel workers, aggregation, diff, commit and mer
   assert.equal(lead.messages.at(-1).text, '合计 2 项')
   assert.notEqual(a.cwd, b.cwd)
   assert.equal(existsSync(resolve(repo, 'result.txt')), false)
-  assert.match(await e.command('diff', { id: b.id }), /code-a/)
-  await e.command('commit', { id: b.id })
-  writeFileSync(resolve(repo, 'unstaged'), 'mine')
-  await assert.rejects(e.command('merge', { id: b.id }))
-  rmSync(resolve(repo, 'unstaged'))
-  await e.command('merge', { id: b.id })
-  assert.equal(readFileSync(resolve(repo, 'result.txt'), 'utf8'), 'code-a')
+  assert.equal(readFileSync(resolve(b.cwd, 'result.txt'), 'utf8'), 'code-a')
 })
 test('auto dispatch and aggregation', async (ctx) => {
   const { e, create } = await setup(ctx)
@@ -99,14 +87,13 @@ test('auto dispatch and aggregation', async (ctx) => {
   await wait(() => t.phase === 'done')
   assert.equal(e.state.tasks.length, 3)
 })
-test('stop and session recovery after restart', async (ctx) => {
+test('shutdown and session recovery after restart', async (ctx) => {
   const { e, create, restart } = await setup(ctx)
   const t = await create('hold-test')
   await wait(() => !!t.session)
-  await e.command('stop', { id: t.id })
+  e.shutdown()
   await wait(() => !e.jobs.size)
   assert.equal(t.phase, 'paused')
-  e.shutdown()
   const next = restart()
   try {
     assert.equal(next.task(t.id).phase, 'paused')
@@ -117,19 +104,6 @@ test('stop and session recovery after restart', async (ctx) => {
     next.shutdown()
     next.db.close()
   }
-})
-
-test('conflicting changes are rejected without touching the base checkout', async (ctx) => {
-  const { e, repo, create } = await setup(ctx)
-  const a = await create('code-a'),
-    b = await create('code-b')
-  await wait(() => a.phase === 'review' && b.phase === 'review')
-  await e.command('commit', { id: a.id })
-  await e.command('commit', { id: b.id })
-  await e.command('merge', { id: a.id })
-  await assert.rejects(e.command('merge', { id: b.id }), /冲突/)
-  assert.equal(await git(repo, 'status', '--porcelain'), '')
-  assert.equal(readFileSync(resolve(repo, 'result.txt'), 'utf8'), 'code-a')
 })
 
 test('six independent tasks run concurrently and reuse sessions', async (ctx) => {
@@ -179,42 +153,33 @@ test('six independent tasks run concurrently and reuse sessions', async (ctx) =>
   await wait(() => !children.size)
 })
 
-test('adapter crash during approval invalidates the request without blocking independent tasks', async (ctx) => {
+test('a question never blocks another task and a crashed connection invalidates its form', async ctx => {
   const { e, create } = await setup(ctx)
-  const t = await create('permission-test')
-  const others = [await create('hold-test'), await create('hold-test')]
-  const fourth = await create('independent')
-  await wait(() => t.phase === 'waiting')
-  await wait(() => fourth.phase === 'review')
-  assert.equal(t.phase, 'waiting')
-  const key = t.approvals[0].id
+  const t = await create('question-test')
+  const other = await create('independent')
+  await wait(() => t.phase === 'waiting' && other.phase === 'review')
+  const key = t.questions[0].id
   e.links.get(t.id).child.kill('SIGKILL')
   await wait(() => t.phase === 'failed')
-  assert.equal(e.resolving.size, 0)
-  assert.equal(t.approvals.length, 0)
-  await assert.rejects(e.command('permission', { id: t.id, key, choice: 'yes' }))
+  assert.equal(t.questions.length, 0)
+  await assert.rejects(e.command('answer', { id: t.id, key, action: 'cancel' }))
   await e.command('send', { id: t.id, text: 'verify-load' })
   await wait(() => t.phase === 'review')
-  for (const task of others) await e.command('stop', { id: task.id })
-  await wait(() => !e.jobs.size)
 })
-test('queued messages support removal, FIFO and ACP image payloads without streaming the full image', async (ctx) => {
+
+test('busy sends are rejected, images are accepted only on a new turn', async ctx => {
   const { e, create } = await setup(ctx)
-  const t = await create('permission-test')
+  const t = await create('question-test')
   await wait(() => t.phase === 'waiting')
   const id = t.id
   const images = [{ data: '/9j/AA==', preview: 'data:image/jpeg;base64,/9j/AA==' }]
-  await e.command('send', { id, text: 'cancel', images })
-  await e.command('send', { id, text: 'first' })
+  await assert.rejects(e.command('send', { id, text: 'cancel', images }), /正在执行/)
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  await e.command('answer', { id, key: t.questions[0].id, action: 'cancel' })
+  await wait(() => t.phase === 'review')
   await e.command('send', { id, text: 'second', images })
-  await e.command('unqueue', { id, key: t.followups[0].id })
-  assert.equal(t.followups.length, 2)
-  assert.equal(t.followups[1].images[0].data, undefined)
-  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 1)
-  await e.command('permission', { id, key: t.approvals[0].id, choice: 'yes' })
-  await wait(() => t.phase === 'review' && !t.followups.length)
-  assert.deepEqual(t.messages.filter(m => m.role === 'user').map(m => m.text),
-    ['permission-test', 'first', 'second'])
+  await wait(() => t.phase === 'review')
+  assert.deepEqual(t.messages.filter(m => m.role === 'user').map(m => m.text), ['question-test', 'second'])
   assert.equal(t.messages.at(-1).text, 'received image/jpeg /9j/AA==')
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
 })

@@ -1,16 +1,16 @@
+import { offline } from './offline.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Engine } from '../build/engine.js'
-import { git } from '../build/git.js'
 import { sidechat, closeSidechats } from '../build/sidechat.js'
 
 function setup(ctx) {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-side-test-'))
-  const start = () => new Engine(dir, process.cwd(), process.execPath, () => {})
+  const start = () => new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
   let e = start()
   const end = () => {
     closeSidechats(e)
@@ -18,9 +18,6 @@ function setup(ctx) {
     e.db.close()
   }
   ctx.after(() => { end(); rmSync(dir, { recursive: true, force: true }) })
-  const [codex, claude] = e.state.agents
-  Object.assign(codex, { exe: process.execPath, args: [resolve('tests/controls-agent.mjs')] })
-  Object.assign(claude, { exe: process.execPath, args: [resolve('tests/fake.mjs')] })
   const t = e.create('chat', 'codex', 'Main', 'task original')
   t.phase = 'review'
   t.cwd = dir
@@ -37,18 +34,8 @@ function setup(ctx) {
   return { dir, t, e, call, wait, restart: () => { end(); e = start() } }
 }
 
-test('side chat supports optional context, fresh git patch, explicit model and persists separately', async ctx => {
-  const { t, dir, e, call, wait, restart } = setup(ctx)
-  await git(dir, 'init', '-b', 'main')
-  await git(dir, 'config', 'user.name', 'test')
-  await git(dir, 'config', 'user.email', 'test@example.invalid')
-  await git(dir, 'config', 'commit.gpgSign', 'false')
-  writeFileSync(resolve(dir, 'app.txt'), 'one')
-  await git(dir, 'add', 'app.txt')
-  await git(dir, 'commit', '-m', 'init')
-  t.branch = 'main'
-  t.start = await git(dir, 'rev-parse', 'HEAD')
-  writeFileSync(resolve(dir, 'app.txt'), 'two')
+test('side chat supports optional context, explicit model and persists separately', async ctx => {
+  const { t, e, call, wait, restart } = setup(ctx)
   e.save()
   const original = structuredClone(t)
   assert.deepEqual((await call('models')).models.map(m => m.id), ['a', 'b'])
@@ -56,11 +43,10 @@ test('side chat supports optional context, fresh git patch, explicit model and p
   const response = await wait()
   assert.equal(response.model, 'b')
   assert.doesNotMatch(response.reply, /task original|app.txt/)
-  await call('send', { text: 'follow-up', context: true, patch: true })
+  await call('send', { text: 'follow-up', context: true })
   const reply = (await wait()).reply
   assert.match(reply, /task original/)
   assert.match(reply, /private question/)
-  assert.match(reply, /\+two/)
   assert.deepEqual(t, original)
   assert.equal(e.state.tasks.length, 1)
   restart()
@@ -82,7 +68,7 @@ test('independent worker, isolated cwd, denied approvals, stop and duplicate sid
   assert.equal(existsSync(resolve(dir, 'result.txt')), false)
   await call('send', { agent: 'claude', text: 'permission-test' })
   assert.equal((await wait()).reply, 'cancelled')
-  assert.deepEqual(t.approvals, [])
+  assert.deepEqual(t.questions, [])
   await call('send', { agent: 'claude', text: 'hold-test' })
   await assert.rejects(call('send', { text: 'again' }), /正在进行/)
   await assert.rejects(call('clear'), /正在进行/)
@@ -92,7 +78,7 @@ test('independent worker, isolated cwd, denied approvals, stop and duplicate sid
   assert.equal(e.links.get(t.id), worker)
   assert.equal(t.phase, 'running')
   assert.equal(t.messages.length, 1)
-  await e.command('stop', { id: t.id })
+  e.shutdown()
   await work
 })
 
@@ -100,7 +86,6 @@ test('rejects untrusted agent, invalid inputs, unadvertised models and archived 
   const { call, wait, t } = setup(ctx)
   await assert.rejects(call('send', { text: 'question', agent: 'missing' }), /未找到/)
   await assert.rejects(call('send', { text: '  ' }), /请输入/)
-  await assert.rejects(call('send', { text: 'question', patch: true }), /Git/)
   await call('send', { text: 'question', model: 'missing' })
   assert.match((await wait()).error, /不可用/)
   t.archived = true

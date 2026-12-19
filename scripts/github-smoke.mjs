@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { _electron } from 'playwright-core'
+import { join } from 'node:path'
+import { launch, waitForPhase } from './desktop-fixture.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'abf-github-ui-'))
 const path = join(dir, 'repo')
@@ -26,7 +26,6 @@ git('switch', '-q', 'main')
 // Reproduce a folder registered before it had a Git history.
 renameSync(join(path, '.git'), join(dir, 'saved-git'))
 const posted = join(dir, 'posted')
-// The host excludes its working directory (RELAY_DATA) from PATH.
 const bin = join(dir, 'bin')
 mkdirSync(bin)
 writeFileSync(join(bin,'gh'), `#!/usr/bin/env node
@@ -56,17 +55,13 @@ writeFileSync(join(bin,'gh'), `#!/usr/bin/env node
   else if (args.at(-1).includes('/runs?')) send({workflow_runs:[],total_count:0})
   else process.exit(1)
 `, { mode: 0o755 })
-const app = await _electron.launch({
-  executablePath: process.argv[2] || resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
-  args: process.argv[2] ? ['--user-data-dir=' + dir] : ['.'],
-  env: { ...process.env, PATH: bin + ':' + process.env.PATH, RELAY_DATA: dir },
-})
+const app = await launch(dir, { PATH: bin + ':' + process.env.PATH })
 try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(14000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  await page.locator('.heading').waitFor()
+  await page.locator('.newChat').waitFor()
   await app.evaluate(({dialog}, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths:[path] })
     dialog.showMessageBox = async (_win, settings) => {
@@ -78,12 +73,10 @@ try {
     }
   }, path)
   const button = name => page.getByRole('button',{ name, exact:true }).first()
-  await page.evaluate(data => window.relay.call('adapter',data), {
-    name:'Test worker', exe:process.execPath, args:[resolve('tests/fake.mjs')],
-  })
   assert.equal(await page.locator('.sidebar nav').getByText('GitLab', { exact: true }).count(), 0)
   await button('打开项目').click()
   await page.locator('.projectName').first().waitFor()
+  await page.keyboard.press('Escape')
   await button('GitHub').click()
   await button('重新检测').waitFor()
   renameSync(join(dir, 'saved-git'), join(path, '.git'))
@@ -101,17 +94,14 @@ try {
   await button('审查 PR').click()
   assert.match(await page.locator('.prompt').inputValue(), /Failure tail/)
   assert.equal(await page.locator('select:has(option[value="read-only"])').inputValue(),'read-only')
-  await page.locator('.taskForm .aselect select').selectOption({label:'Test worker'})
   await page.locator('.taskForm .primary').click()
   await page.waitForFunction(() => document.querySelector('.messages article')?.textContent.includes('local result'))
+  await waitForPhase(page)
   const state = await page.evaluate(() => window.relay.call('state'))
   assert.equal(state.tasks[0].auto, undefined)
   assert.equal(state.tasks[0].role, 'worker')
   assert.equal(state.tasks[0].github.sha, sha)
   assert.equal(state.tasks[0].pr.number, 12)
-  await workspaceView(page, '文件改动')
-  await page.locator('.patchView', { hasText: 'export const itemCount' }).waitFor()
-  assert.equal(await page.getByLabel('差异范围').inputValue(), 'source')
   await workspaceView(page, 'PR #12')
   await page.locator('.ghDetailHeader').waitFor()
   assert.equal(await button('更多操作').count(), 0)

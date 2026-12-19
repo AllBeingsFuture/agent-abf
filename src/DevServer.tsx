@@ -22,7 +22,7 @@ export function DevServer({ t, url, onOpen, onClose }: {
         setState(next)
         timer = window.setTimeout(poll, next.starting ? 350 : 3000)
       } catch {
-        // Archived tasks and lost worker connections cannot host a server.
+        // A workspace may have been archived since the last poll.
         if (!cancelled) setState({})
       }
     }
@@ -57,7 +57,7 @@ export function DevServer({ t, url, onOpen, onClose }: {
 
   const active = state.starting || state.url
   const failure = error || state.error
-  if (!active && !failure && (url || (!state.script && !state.suggestion))) return null
+  if (!active && !failure && (url || !state.script)) return null
   return (
     <div className="row devServer">
       {state.starting ? <LoaderCircle className="spin" /> : <Server />}
@@ -70,8 +70,6 @@ export function DevServer({ t, url, onOpen, onClose }: {
       </> : <>
         {state.script && <button disabled={busy} title="自动分配本地端口并打开预览"
           onClick={() => run('start')}><Play />启动 {state.script.command}</button>}
-        {state.suggestion && <button title="打开本任务终端显示的本地地址"
-          onClick={() => onOpen(state.suggestion!)}>终端 · {new URL(state.suggestion).host}</button>}
         {failure && <>
           <span className="serverError" title={failure}>{failure}</span>
           <button onClick={() => run('stop')}>清除</button>

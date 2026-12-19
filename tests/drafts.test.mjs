@@ -36,27 +36,18 @@ test('drafts survive restart, never enter state, preserve images across typing a
   for (const table of ['drafts', 'draft_images']) assert.equal(e.db.prepare('SELECT * FROM ' + table).get(), undefined)
 })
 
-test('accepted sends clear only their draft version, queue edits preserve attachments and reject stale moves', async ctx => {
+test('accepted sends clear only their draft version and busy sends preserve the draft', async ctx => {
   const { e } = setup(ctx)
   const t = e.create('chat', 'codex', 'test', 'ask')
   t.phase = 'waiting'
   const command = (op, data) => e.command(op, { id: t.id, ...data }, true)
   await command('draft', { action: 'save', text: 'kept', version: 'v2' })
+  await assert.rejects(command('send', { text: 'kept', draftVersion: 'v2' }))
+  e.pump = () => {}
+  t.phase = 'review'
   await command('send', { text: 'old', images: [image], draftVersion: 'v1' })
   assert.equal((await command('draft', { action: 'load' })).text, 'kept')
+  t.phase = 'review'
   await command('send', { text: 'kept', draftVersion: 'v2' })
   assert.equal((await command('draft', { action: 'load' })).text, '')
-  const [first, second] = t.followups
-  const key = first.id
-  await command('editQueue', { action: 'edit', key, text: 'new' })
-  assert.equal(t.followups[0].images.length, 1)
-  assert.equal(t.followups[0].text, 'new')
-  await assert.rejects(command('editQueue', { action: 'down', key, neighbor: 'wrong' }))
-  await command('editQueue', { action: 'down', key, neighbor: second.id })
-  assert.deepEqual(t.followups, [second, first])
-  second.sender = 2
-  await assert.rejects(command('editQueue', { action: 'up', key, neighbor: second.id }))
-  await assert.rejects(command('editQueue', { action: 'edit', key: second.id, text: 'wrong' }))
-  await command('unqueue', { key })
-  await assert.rejects(command('editQueue', { action: 'edit', key, text: 'wrong' }))
 })

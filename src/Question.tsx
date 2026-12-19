@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import type { Approval } from '../desktop/shared'
+import type { QuestionRequest } from '../desktop/shared'
 import { validateAnswer, type Answer, type AnswerResult, type QuestionField } from '../desktop/questions'
 import './question.css'
 
@@ -39,7 +39,7 @@ function Field({ field: f, value, edit }: { field: QuestionField; value?: Answer
 }
 
 export default function Question({ request, submit, busy }: {
-  request: Approval; submit: (answer: AnswerResult) => Promise<unknown>; busy?: boolean
+  request: QuestionRequest; submit: (answer: AnswerResult) => Promise<unknown>; busy?: boolean
 }) {
   const [values, set] = useState<Record<string, Answer>>({})
   const [pending, wait] = useState(false)

@@ -95,7 +95,7 @@ function receive(engine: Engine, project: Project, repo: string, items: Receipt[
     const task = engine.create(project.id, 'codex', '#' + item.number + ' · ' + title, text, 'worker', { codexMode: 'read-only' })
     task.github = { kind: 'issue', number: item.number, repo, url: item.url }
     task.phase = 'paused'
-    task.messages.push({ role: 'system', text: '自动收件 · 尚未启动。请先核对 Issue 内容，点击继续后 Codex 将以只读模式分析。' })
+    task.messages.push({ role: 'system', text: '自动收件 · 尚未启动。请先核对 Issue 内容，确认后 Codex 将以只读模式分析。' })
     if (++received >= batch) break
   }
   return received
@@ -103,10 +103,10 @@ function receive(engine: Engine, project: Project, repo: string, items: Receipt[
 
 export async function pollIntake(engine: Engine, now = Date.now()) {
   for (const p of engine.state.projects) {
-    if (engine.quitting || engine.detached) return
+    if (engine.quitting) return
     const options = p.githubIntake
     if (!options?.enabled || p.removed || !p.base || now < options.next) continue
-    const active = () => !engine.quitting && !engine.detached && !p.removed && p.githubIntake === options && options.enabled
+    const active = () => !engine.quitting && !p.removed && p.githubIntake === options && options.enabled
     const pinned = async () => {
       const hash = await originHash(p).catch(() => '')
       if (!active()) return false

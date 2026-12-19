@@ -4,8 +4,8 @@ export const defaultTaskMode = 'agent-full-access'
 export const codexModes = {
   'agent-full-access': { name: '完全访问', detail: '可联网并读写工作目录外的文件，执行命令无需审批。仅用于可信任务。' },
   agent: { name: '自动审核', detail: '允许工作区写入，由 Codex 自动审核额外权限请求。' },
-  'workspace-write': { name: '工作区访问', detail: '允许工作区写入，联网或写入其他目录时请求授权。' },
-  'read-only': { name: '只读', detail: '修改文件或联网前请求授权。' },
+  'workspace-write': { name: '工作区访问', detail: '允许工作区写入，需额外授权的操作会被拒绝。' },
+  'read-only': { name: '只读', detail: '只读访问，需额外授权的操作会被拒绝。' },
 }
 export type CodexMode = keyof typeof codexModes
 export function readMode(mode: SessionControl) {

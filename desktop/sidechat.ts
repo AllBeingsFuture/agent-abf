@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Link, deadline } from './acp.js'
-import { diff } from './git.js'
 import { readMode } from './permissions.js'
 import type { Engine } from './engine.js'
 import type { Agent, Choice, Task } from './shared.js'
@@ -15,7 +14,6 @@ type Request = {
   model?: string
   text?: string
   context?: boolean
-  patch?: boolean
 }
 type Turn = {
   agent: string
@@ -77,7 +75,7 @@ function read(e: Engine, id: string): SideState {
 }
 
 // Create a fresh ACP session per question. Sharing only text keeps the task's
-// working directory, permissions, approvals and active session independent.
+// working directory, permissions and active session independent.
 async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: string) {
   const cwd = mkdtempSync(join(tmpdir(), 'abf-sidechat-'))
   try {
@@ -87,7 +85,6 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
         if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text')
           job.turn.reply = (job.turn.reply + u.content.text).slice(0, 64000)
       },
-      ask: async () => null,
     }, 'read-only')
     await link.init()
     const info = await link.start(cwd, undefined, context ? prompts.sidechat : undefined)
@@ -123,10 +120,9 @@ async function ask(e: Engine, t: Task, agent: Agent, job: Job, d: Request, turns
         title: t.title, phase: t.phase, goal: recent[0]?.text.slice(0, 2000),
         recent: recent.slice(-6).map(x => [x.role, x.text.slice(-1600)]),
       } : undefined,
-      diff: d.patch === true ? (await diff(t)).slice(0, 32000) || prompts.noChanges : undefined,
     }
     if (active.get(e)?.get(t.id) !== job) return
-    const prompt = !history.length && !references.task && !references.diff ? job.turn.question :
+    const prompt = !history.length && !references.task ? job.turn.question :
       JSON.stringify(references) + prompts.question + job.turn.question
     await respond(e, t, agent, job, prompt)
     finish(e, t.id, job)
@@ -159,7 +155,6 @@ export async function sidechat(e: Engine, d: Request): Promise<SideState> {
   if (d.action !== 'send' || typeof d.text !== 'string' || !d.text.trim() || d.text.length > 12000)
     throw Error('请输入 1 至 12000 个字符的侧聊问题。')
   if (d.model != null && (typeof d.model !== 'string' || d.model.length > 512)) throw Error('侧聊模型无效。')
-  if (d.patch && !(t.branch && t.cwd)) throw Error('此任务无法读取 Git 差异。')
   const { turns } = read(e, t.id)
   job.turn.question = d.text.trim()
   job.turn.model = d.model || ''

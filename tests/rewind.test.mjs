@@ -1,8 +1,9 @@
+import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Engine } from '../build/engine.js'
 import { Timeline } from '../build/rewind.js'
@@ -10,14 +11,13 @@ import { Timeline } from '../build/rewind.js'
 async function fixture(ctx) {
   const dir = mkdtempSync(join(tmpdir(), 'abf-rewind-'))
   const log = join(dir, 'trace.ndjson')
-  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  const e = new Engine(dir, offline(dir, ['--record', log]), process.execPath, () => {})
   ctx.after(async () => {
     e.shutdown()
     for (let i = 0; i < 100 && e.jobs.size; i++) await wait(30)
     e.db.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  await e.command('adapter', { name: 'offline', exe: process.execPath, args: [resolve('tests/fake.mjs'), '--record', log] })
   const id = await e.command('chat', { agent: e.state.agents.at(-1).id, text: 'rewind-test 1' })
   const t = e.task(id)
   const call = (op, d) => e.command(op, { id, ...d }, true)
@@ -142,11 +142,11 @@ test('a cursor created at the end of a reply is usable after the next turn, neve
   await send('rewind-test no-cursor')
   const point = t.rewindPoints.find(p => p.index === 4)
   assert.ok(point)
-  await call('send', { text: 'permission-test' })
+  await call('send', { text: 'question-test' })
   for (let i = 0; i < 200 && t.phase !== 'waiting'; i++) await wait(25)
   assert.equal(t.phase, 'waiting')
   await assert.rejects(call('rewind', { ...point, updated: t.updated }), /正在执行/)
-  await call('permission', { key: t.approvals[0].id, choice: 'yes' })
+  await call('answer', { key: t.questions[0].id, action: 'cancel' })
   await send()
   assert.ok(await call('rewind', { ...point, updated: t.updated }))
   assert.ok(e.hasLiveSession(t))
@@ -165,8 +165,8 @@ test('a stopped or replaced adapter cannot keep advertising its rewind positions
   assert.ok(!trace().some(m => m.method === 'session/rewind'))
 })
 
-test('an acknowledged before-user anchor has to be a real non-steering user turn', () => {
-  const task = { messages: [{ role: 'agent' }, { role: 'user', steered: true }, { role: 'user' }] }
+test('an acknowledged before-user anchor has to be a real user turn', () => {
+  const task = { messages: [{ role: 'agent' }, { role: 'system' }, { role: 'user' }] }
   const book = new Timeline(task)
   for (const index of [1, 2]) {
     book.entity('user_message', String(index), task.messages[index])

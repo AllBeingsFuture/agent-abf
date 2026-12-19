@@ -35,16 +35,3 @@
   padding: 0 5px;
   text-overflow: ellipsis;
 }
-.handoffNotice {
-  color: var(--grey);
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.handoffNotice .row {
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-.handoffNotice button {
-  padding: 0 9px;
-}

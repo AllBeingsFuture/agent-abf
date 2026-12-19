@@ -144,3 +144,21 @@ test('updating a filter cannot silently switch to a different origin', async ctx
   await change({ label: 'new' })
   assert.equal(project.githubIntake.repo, 'other/app')
 })
+
+test('explicit read-only analysis starts only a pending intake issue once', async ctx => {
+  const { engine, change, feed } = fixture(ctx)
+  feed([issue(1)])
+  await change({ label: 'bug' })
+  await pollIntake(engine)
+  const [task] = engine.state.tasks
+  engine.pump = () => {}
+  const start = () => engine.command('analyzeIssue', { id: task.id }, true)
+  await start()
+  assert.equal(task.phase, 'queued')
+  assert.equal(task.workflow.codexMode, 'read-only')
+  await assert.rejects(start())
+  const ordinary = engine.create('chat', 'codex', 'regular', 'paused')
+  ordinary.phase = 'paused'
+  await assert.rejects(engine.command('analyzeIssue', { id: ordinary.id }, true))
+  assert.equal(ordinary.phase, 'paused')
+})

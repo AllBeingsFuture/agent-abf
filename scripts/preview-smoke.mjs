@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { _electron } from 'playwright-core'
+import { launch, waitForPhase } from './desktop-fixture.mjs'
 
 const server = createServer((req, res) => {
   if (req.url === '/redirect')
@@ -33,12 +33,7 @@ const dir = mkdtempSync(resolve(tmpdir(), 'abf-preview-'))
 const rect = { x: 260, y: 160, width: 420, height: 300 }
 let app
 try {
-  app = await _electron.launch({
-    executablePath: process.argv[2] || resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
-    args: process.argv[2] ? ['--user-data-dir=' + dir] : ['.'],
-    env: { ...process.env, RELAY_DATA: dir },
-    timeout: 20000,
-  })
+  app = await launch(dir)
   const page = await app.firstWindow({ timeout: 18000 })
   page.setDefaultTimeout(8000)
   const errors = []
@@ -49,11 +44,10 @@ try {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
   })
   const call = (op, data) => page.evaluate(([op, data]) => window.relay.call(op, data), [op, data])
-  await call('adapter', { name: 'Fixture', exe: process.execPath, args: [resolve('tests/fake.mjs')] })
-  const agent = (await call('state')).agents.find(a => a.name === 'Fixture').id
+  const agent = 'codex'
   const first = await call('chat', { agent, text: 'First preview' })
   const second = await call('chat', { agent, text: 'Second preview' })
-  await page.waitForFunction(async () => (await window.relay.call('state')).tasks.every(t => t.phase === 'review'))
+  await waitForPhase(page)
   const preview = (id, action, options) => call('preview', { id, action, ...options })
   async function until(id, check) {
     const stop = Date.now() + 7000
@@ -150,7 +144,7 @@ try {
   await preview(second, 'profile', { name: '' })
   assert.deepEqual((await preview(second, 'deleteProfile', { name: 'Fixture' })).profiles, [])
   // Use the real renderer bounds, disappear behind a modal, and drive the hidden
-  // WebContentsView from a desktop follow-up through the utility and fake ACP.
+  // WebContentsView from a desktop follow-up through the offline ACP fixture.
   await page.locator('.sidebarSession').getByText('Second preview', { exact: true }).click()
   await workspaceView(page, '预览')
   await page.getByLabel('本地地址').fill(origin + '/start')
@@ -158,7 +152,7 @@ try {
   await page.getByText('允许 AI', { exact: true }).click()
   await page.getByText('AI 已开启').waitFor()
   await page.getByTitle('更多选项').click()
-  await page.getByTitle('新建任务 ⌘N').click()
+  await page.locator('.actionMenu:popover-open').getByText('新建任务').click()
   await page.locator('.modal').waitFor()
   await until(second, () => true)
   assert.equal((await visible()).length, 0)

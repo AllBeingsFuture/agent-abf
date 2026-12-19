@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
-import { git, deliver } from '../build/git.js'
+import { git } from '../build/git.js'
 import { Engine } from '../build/engine.js'
 import { routeFeedback } from '../build/automation.js'
 import { github, prepareGitHubTask } from '../build/github.js'
@@ -154,71 +154,6 @@ test('PR detail links only same-repo checks and keeps unresolved threads and tex
   await assert.rejects(read(),/来源/)
 })
 
-test('manual PR tracking checks origin, branch and head again on confirmation, and never upgrades a watch', async ctx => {
-  const { root, path, project, pr, base, sha, mock } = await fixture(ctx)
-  const e = new Engine(root, process.cwd(), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close() })
-  e.connect = async () => ({ send: async () => {} })
-  const projectId = await e.command('add', { path })
-  const id = await e.command('create', { project: projectId, text: 'Read the workspace', agent: 'codex', workflow: { autoCI: true } }, true)
-  for (let n = 0; n < 240 && e.jobs.size; n++) await delay(20)
-  const t = e.task(id)
-  const call = (op, data) => e.command(op, { id, ...data }, true)
-  const peek = value => call('previewPull', { value })
-  const link = preview => call('trackPull', { preview })
-  const unlink = () => call('trackPull', { unlink: pr.url })
-  assert.equal(t.phase, 'review', t.error)
-  const exact = { ...pr, headRefOid: base, headRefName: t.branch, isCrossRepository: false }
-  mock(exact)
-  for (const invalid of ['#0', 'abc', '-9', 'github.com/org/repo/pull/42', url + '/issues/42',
-    url + '/pull/42?x', 'https://github.com/bad/repo/pull/42', 'https://github.com@host/pull/42'])
-    await assert.rejects(peek(invalid))
-  const preview = await peek('#42')
-  assert.equal(t.pr, undefined)
-  assert.equal(preview.watch, false)
-  await assert.rejects(e.command('trackPull', { id, preview }))
-  await assert.rejects(link({ ...preview, title: 'different' }), /变化/)
-  mock({ ...exact, headRefOid: sha })
-  await assert.rejects(link(preview), /变化/)
-  assert.equal((await peek('42')).watch, true)
-  mock({ ...exact, isCrossRepository: true })
-  const fork = await peek(pr.url)
-  assert.equal(fork.watch, true)
-  await link(fork)
-  assert.equal(t.prTracking, 'watch')
-  assert.equal(t.pr.ci, 'failed')
-  await assert.rejects(deliver(t, project, 'publish'), /仅跟踪/)
-  await assert.rejects(call('publish'), /仅跟踪/)
-  mock(exact)
-  await call('refresh')
-  await routeFeedback(t, () => false)
-  assert.equal(t.phase, 'review')
-  assert.equal(t.prTracking, 'watch')
-  mock({ ...exact, state: 'MERGED' })
-  await call('refresh')
-  assert.equal(t.pr.state, 'MERGED')
-  assert.equal(t.phase, 'review')
-  await assert.rejects(call('trackPull', { unlink: pr.url + '0' }), /变化/)
-  await unlink()
-  assert.equal(t.pr, undefined)
-  assert.equal(t.ignoredPull, pr.url)
-  await assert.rejects(peek(pr.url), /开放/)
-  mock(exact)
-  await link(await peek('42'))
-  assert.equal(t.prTracking, 'linked')
-  assert.equal(t.ignoredPull, undefined)
-  assert.equal(t.phase, 'review')
-  mock({ ...exact, baseRefName: 'other' })
-  await call('refresh')
-  assert.equal(t.prTracking, 'watch')
-  assert.equal(t.phase, 'review')
-  await unlink()
-  await git(t.cwd, 'switch', '-qc', 'different')
-  await assert.rejects(peek('42'), /工作分支/)
-  assert.equal(await git(t.cwd, 'rev-parse', 'HEAD'), base)
-  assert.equal(t.messages.length, 1)
-})
-
 test('PR and run tasks pin the verified commit before worktree creation, reject stale IDs and preserve local state',async ctx=>{
   const {root,path,project,sha,base,g,source}=await fixture(ctx)
   await assert.rejects(prepareGitHubTask(project,{...source,sha:base}), /变化/)
@@ -244,8 +179,6 @@ test('PR and run tasks pin the verified commit before worktree creation, reject 
   }
   await e.command('refresh',{id:pr.id})
   assert.equal(pr.pr.number,42)
-  await assert.rejects(deliver(pr,project,'publish'),/快照/)
-  await assert.rejects(deliver(run,project,'merge'),/快照/)
   assert.equal(await g('rev-parse','HEAD'),base)
   assert.equal(await g('status','--porcelain'),'')
 })
