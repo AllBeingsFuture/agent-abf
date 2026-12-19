@@ -11,8 +11,8 @@ The desktop app uses Electron, React, and TypeScript. A separate Node.js process
 1. Open `abf.app`. The built-in adapters work without a terminal. The board is empty on first launch.
 2. Go to **Settings → Manage Agents**. Click **Sign In** if needed. Expand an agent to check its executable path and test the connection. If you’re already signed in, you can start a task immediately. Model availability depends on your account, network, quota, and provider permissions.
 3. Click **Open Project** and select the root of a trusted Git repository. Press **⌘N** to start in **Auto**. The primary assistant can work directly and delegate independent tasks when useful. **Confirm plan before dispatch** lets you review assignments before workers start. The primary assistant can already make changes before this confirmation.
-4. Check the starting branch and permissions. For Codex, you can choose **Auto Review**, **Workspace Access**, or **Read Only** in place of **Full Access**. You can save a project default and change supported permissions in task details. Reconnecting preserves the session’s selection. Custom team coordinators and reviewers use read-only access. Standalone chats and scheduled tasks start with workspace access.
-5. Review the diff before confirming a commit. The commit includes all changes that Git doesn’t ignore. abf checks the target branch and looks for conflicts before merging.
+4. Check the starting branch and permissions. For Codex, you can choose **Auto Review**, **Workspace Access**, or **Read Only** in place of **Full Access**. You can save a project default and change supported permissions under **Conversation title → Agent Settings**. Reconnecting preserves the session’s selection. Custom team coordinators use read-only access. Standalone chats and scheduled tasks start with workspace access.
+5. Inspect the diff under **Workspace → File Changes**. In a writable Git task, ask the agent in chat to commit, merge, or push. Specify each operation you want, the target branch, and the remote for a push. The agent needs access to the target checkout for a local merge.
 
 ### Workspaces and parallel tasks
 
@@ -20,9 +20,9 @@ A request can produce up to six subtasks. Independent tasks can run in parallel,
 
 - **Git projects.** Each regular task gets a worktree based on a local commit of the **Starting Branch**. The default is the branch that was checked out when you added the project. You can refresh the list, select another branch, or save a new default when creating a task. Uncommitted changes stay in the original directory. If a prerequisite task has uncommitted changes, commit them before retrying the dependent task.
 - **Ordinary folders.** Parallel sessions share the same directory. Avoid editing the same file in two sessions at once.
-- **Multiple repositories.** Under **Task Board → Project Groups**, group two to six open Git repositories, such as separate frontend and backend projects. Choose **Dispatch Across Repositories**, enter the shared request, and assign an agent and any additional instructions to each repository. Tasks run independently. Open task details to jump between sessions in the same batch. See the [orchestration guide](docs/orchestrator.md).
+- **Multiple repositories.** Under **Task Board → Project Groups**, group two to six open Git repositories, such as separate frontend and backend projects. Choose **Dispatch Across Repositories**, enter the shared request, and assign an agent and any additional instructions to each repository. Tasks run independently. Use **Conversation title → Related Sessions** to jump between sessions in the same batch. See the [orchestration guide](docs/orchestrator.md).
 
-Type `@` in the task composer to find files and project skills. Selecting a result inserts only its relative path. To include code, choose **Quote Selection** or **Quote Entire File** in **Files** or **Artifacts**. Check the draft before sending. You can also link an open pull request under **Review and Delivery** in the task sidebar.
+Type `@` in the task composer to find files and project skills. Selecting a result inserts only its relative path. To include code, choose **Quote Selection** or **Quote Entire File** in **Files** or **Artifacts**. Check the draft before sending.
 
 ### Pausing and reconnecting
 
@@ -46,7 +46,7 @@ npm start
 | `npm run test:ui` | Opens isolated test windows and exercises the desktop workflows listed below. |
 | `npm run package` | Creates a locally signed app at `release/abf-darwin-arm64/abf.app`. Apple has not notarized it. Set `ABF_PACKAGE_OUT` to a separate output directory to avoid overwriting a running copy. |
 
-The UI tests cover the board, built-in adapter handshakes, custom ACP adapters, permissions, browser previews, GitHub, manual PR linking, workspace references, cross-repository tasks, schedules, history imports, mobile inboxes and forms, archive cleanup, device annotations, model switching, backend reconnection, structured questions, and session rewind. Preview and mobile tests use temporary local services. Integration tests use isolated temporary directories and mock external commands.
+The UI tests cover the board, built-in adapter handshakes, custom ACP adapters, permissions, browser previews, GitHub, workspace references, cross-repository tasks, schedules, history imports, mobile inboxes and forms, archive cleanup, device annotations, model switching, backend reconnection, structured questions, and session rewind. Preview and mobile tests use temporary local services. Integration tests use isolated temporary directories and mock external commands.
 
 The React board and session views live in `src/`. Electron, ACP, scheduling, Git, and storage code live in `desktop/`. Packaging copies only the compiled files in `build/` that correspond to the current source and excludes local data and caches.
 
@@ -95,9 +95,7 @@ If you opened a folder before initializing Git, abf detects the repository after
 
 ### Tracking a pull request
 
-The repository view refreshes about every two minutes while visible. For tasks in progress or awaiting review, abf looks for a single open PR matching the repository, source branch, target branch, and commit. Automatic matching skips forks. Each task can track one PR. Open the task’s **PR** or **Issue** tab to add feedback to the original conversation draft.
-
-To link a PR manually, click **Link Existing PR** and enter a number or URL from the same repository. PRs from forks and those with a different branch, target, or commit support status tracking only. **Unlink PR** prevents that task from automatically linking the same PR again and leaves the PR unchanged on GitHub. See [linking a PR manually](docs/orchestrator.md#%E6%89%8B%E5%8A%A8%E5%85%B3%E8%81%94-pr).
+The repository view refreshes about every two minutes while visible. For tasks in progress or awaiting review, abf looks for a single open PR matching the repository, source branch, target branch, and commit. Automatic matching skips forks. Each task can track one PR. Open **Workspace** and select the linked **PR** or **Issue** to add feedback to the original conversation draft.
 
 ### Starting tasks and making changes
 
@@ -118,12 +116,12 @@ With menu bar mode enabled in the same settings, **⌘Q** hides the app and leav
 Press **⌘N** in a folder or Git project to choose how the task runs.
 
 - **Auto** is the default. The primary assistant uses the planning model with execution permissions and follows both planning and execution rules. It can answer directly, edit files, continue working in parallel with workers, and request corrections after checking their reports, test status and available diffs. Set a preferred worker or let the assistant choose. Each new delegation waits for approval if you select **Confirm plan before dispatch**.
-- **Single Agent** keeps execution with one assistant. The optional review setting still applies.
+- **Single Agent** keeps execution with one assistant.
 - **Custom Team** lets you specify roles and assignments in a template or have a read-only planner split the request before execution.
 
 In Git projects, Auto workers start from the primary assistant’s original commit in separate worktrees. The primary assistant receives up to 14,000 characters of each worker’s diff. Review and deliver each branch separately. abf does not merge them automatically.
 
-Expand **Project Rules and Defaults** to set model IDs and instructions for planning, execution, and review. Each role also receives the shared rules. Project rules start empty.
+Expand **Project Rules and Defaults** to set model IDs and instructions for planning and execution. Each role also receives the shared rules. Project rules start empty.
 
 ### Workspace setup
 
@@ -131,15 +129,11 @@ For Git projects, you can specify one setup command, such as `npm ci`. It runs i
 
 The command runs under your macOS account and can modify files even when the agent has read-only access. Use it only with trusted repositories and branches.
 
-### Code review
-
-Automatic review is off by default. When enabled, the reviewer receives the request and the diff. Choose zero to three automatic fix rounds. Zero runs the review alone.
-
-Open **Review** in the task sidebar to change settings for the session, request an immediate review, inspect manual and automatic results, or add feedback to the draft. abf asks the executor to rerun tests and report the result. Verify the actual test output before confirming a commit or merge. Empty or oversized diffs and feedback that abf can’t parse require manual inspection.
-
 ## Everyday use
 
 ### Sessions and messages
+
+Tasks open in the conversation. Use the two icons on the right of the title bar to switch workspace views or open side chat. Click the conversation title for project and status information, search, agent settings, related sessions, and **Mark Complete**. The back and forward buttons are next to the sidebar toggle. The message box grows as you type. Click the usage ring next to the model to see token counts.
 
 | Shortcut | Action |
 | --- | --- |
@@ -162,21 +156,21 @@ Standalone chats use dedicated local directories. The agent still has the permis
 
 Paste, drop, or select up to four images per message, each up to 20 MB. abf limits the longest edge to 2,048 pixels, uses PNG for transparency and JPEG otherwise, and takes the first frame of animations. Click a draft thumbnail to draw, add arrows or text, erase, remove connected areas of similar background color, or resize proportionally. Saving replaces the draft image and leaves the original file intact.
 
-Inside a task, you can browse files, edit small text files, inspect artifacts, and open a local terminal. Terminals use the system Ruby on macOS and keep running when you switch tabs. [Browser preview](#browser-preview) runs in a separate native browser view. A red rectangle annotation adds a screenshot of the entire visible area to your draft. Check it before sending.
+Under **Workspace**, you can browse files, edit small text files, inspect artifacts, and open a local terminal. Terminals use the system Ruby on macOS and keep running when you switch tabs. [Browser preview](#browser-preview) runs in a separate native browser view. A red rectangle annotation adds a screenshot of the entire visible area to your draft. Check it before sending.
 
-Under **Devices**, select a running iOS Simulator or Android Emulator to capture a screenshot, watch a live preview, or mark a region. Screenshots go into the current draft and wait for you to send them.
+Under **Workspace → Devices**, select a running iOS Simulator or Android Emulator to capture a screenshot, watch a live preview, or mark a region. Screenshots go into the current draft and wait for you to send them.
 
 ### Settings, schedules, and mobile access
 
 - **Settings** lets you enable system notifications and manage project skills and MCP configuration. Git worktrees inherit only committed configuration. To import a GitHub issue, sign in with `gh` and select an issue to append it to the task draft.
 - **Automation** supports daily, weekday, weekly, or custom schedules with multiple days of the week. Use local time or a fixed time zone. Run once while paused, continue the previous session, or use report mode. Templates cover PRs awaiting review, issue triage, and release notes. The Mac must be awake and abf running. Missed runs are skipped.
-- **[Mobile access](MOBILE.md)** is off by default. Use a trusted HTTPS tunnel you host to generate a single-use pairing QR code. Grant separate permissions for replies, tool approvals, answers to agent questions, diffs, review summaries, and task submissions that require confirmation. [Headless mode](docs/headless.md) uses a separate data directory and does not automatically sync desktop data.
+- **[Mobile access](MOBILE.md)** is off by default. Use a trusted HTTPS tunnel you host to generate a single-use pairing QR code. Grant separate permissions for replies, tool approvals, answers to agent questions, diffs, and task submissions that require confirmation. [Headless mode](docs/headless.md) uses a separate data directory and does not automatically sync desktop data.
 
 ## Browser preview
 
 ### Open a local site
 
-1. Open **Preview** in a task. Enter an HTTP or HTTPS URL on `localhost`, `127.0.0.1`, or `[::1]`, or pick a URL detected in the task terminal. Only top-level navigation is restricted. Pages can still access the network, so use trusted local sites.
+1. Open **Workspace → Preview** in a task. Enter an HTTP or HTTPS URL on `localhost`, `127.0.0.1`, or `[::1]`, or pick a URL detected in the task terminal. Only top-level navigation is restricted. Pages can still access the network, so use trusted local sites.
 2. If dependencies are installed and `package.json` contains a supported Vite or Next.js dev script, confirm startup to run the local development server on an automatically assigned loopback port. abf skips dependency installation. Stop the server from the preview or the board.
 3. Switch sessions without losing open pages. To compare two tasks in the same project, open both previews, click **Side by Side**, and select the other task. Close a detached window to dock it again.
 
@@ -204,11 +198,9 @@ While the project board is visible, abf checks up to 24 workspaces about every 1
 
 The background process list lets you stop ordinary terminals and development servers started by abf. It does not control arbitrary processes started inside adapters.
 
-### Side chat and project memory
+### Side chat
 
-**Side Chat** in the task sidebar keeps recent questions and answers separate from the main conversation. Choose another agent or model and optionally attach task context and up to 32,000 characters of the current diff. You can add a reply to the main draft. Side chat runs in a separate temporary directory, denies permission requests, and selects read-only mode when available. Custom adapters still run with your account’s privileges. Share code only with trusted services.
-
-Edit **Project Memory** in task details or settings. Each project can hold up to 4,000 characters, including conversation excerpts. Memory stays local by default. If enabled for agent use, it becomes part of the context for execution, planning, review, handoffs, and scheduled tasks in that project. Keep secrets out of project memory.
+Open **Side Chat** from the title bar to keep questions and answers separate from the main conversation. Closing the panel keeps the draft while you stay in the task. Choose another agent or model and optionally attach task context and up to 32,000 characters of the current diff. You can add a reply to the main draft. Side chat runs in a separate temporary directory, denies permission requests, and selects read-only mode when available. Custom adapters still run with your account’s privileges. Share code only with trusted services.
 
 ### Tests and automatic fixes
 
@@ -216,7 +208,7 @@ Under **Tests and Automatic Fixes**, you can specify one trusted test command wh
 
 You can enable responses to CI failures, PR review feedback, and merge conflicts independently. abf checks open PRs about every two minutes. Automatic follow-up requires a clean workspace and matching branch and commit. Duplicate feedback is skipped. Conflict handling is limited to editing ordinary files or suggesting changes.
 
-Tests, reviews, and remote feedback share a limit of zero to three fix attempts. abf won’t automatically commit, push, or merge changes.
+Tests and remote feedback share a limit of zero to three fix attempts. abf won’t automatically commit, push, or merge changes.
 
 ### Team templates and competing solutions
 

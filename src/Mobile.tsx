@@ -11,7 +11,6 @@ type Share = {
   approve: boolean
   answer: boolean
   diff: boolean
-  reviews: boolean
   requests: boolean
   expires: number
   key: string
@@ -29,14 +28,12 @@ export function Mobile({ state, call }: { state: State; call: (op: string, data?
   const [approve, setApprove] = useState(false)
   const [answer, setAnswer] = useState(false)
   const [diff, setDiff] = useState(false)
-  const [reviews, setReviews] = useState(false)
   const [requests, setRequests] = useState(false)
   const [busy, setBusy] = useState(false)
   const [tunnel, setTunnel] = useState('')
   const task = tasks.find(t => t.id === id)
   const canDiff = !!task?.branch && !!task.cwd
   const canRequest = !!task && task.project !== 'chat' && state.projects.some(p => p.id === task.project && !p.removed)
-  const canReview = task?.role === 'worker' && task.project !== 'chat'
   useEffect(() => {
     if (busy || info?.enabled === false) return
     let alive = true
@@ -58,7 +55,7 @@ export function Mobile({ state, call }: { state: State; call: (op: string, data?
     try {
       const next: Share = await call('mobile', {
         action, id: info?.enabled ? info.id : id, reply, approve, answer, diff: canDiff && diff, tunnel: tunnel.trim(),
-        requests: canRequest && requests, reviews: canReview && reviews,
+        requests: canRequest && requests,
       })
       if (next) {
         setInfo(next)
@@ -66,7 +63,6 @@ export function Mobile({ state, call }: { state: State; call: (op: string, data?
         setApprove(false)
         setAnswer(false)
         setDiff(false)
-        setReviews(false)
         setRequests(false)
         if (!next.enabled) setTunnel('')
       }
@@ -83,7 +79,7 @@ export function Mobile({ state, call }: { state: State; call: (op: string, data?
             <strong>{tasks.find(task => task.id === info.id)?.title || '会话已不可用'}</strong>
             <div className="hint">{info.reply || info.approve || info.answer || info.requests ? '可查看' : '只读'}
               {info.reply && ' · 可回复'}{info.approve && ' · 可审批'}{info.answer && ' · 可回答问题'}{info.diff && ' · 可查看差异'}
-              {info.reviews && ' · 可查看审查摘要'}{info.requests && ' · 可提交待确认任务'} · {new Date(info.expires).toLocaleTimeString()} 到期</div>
+              {info.requests && ' · 可提交待确认任务'} · {new Date(info.expires).toLocaleTimeString()} 到期</div>
           </div>
           <div className="mobilePair">
             <span>请将可信的 HTTPS 隧道指向 <code>{info.url}</code></span>
@@ -119,7 +115,6 @@ export function Mobile({ state, call }: { state: State; call: (op: string, data?
           <select value={id} aria-label="共享会话" onChange={event => {
             select(event.target.value)
             setDiff(false)
-            setReviews(false)
             setRequests(false)
             setReply(false)
             setApprove(false)
@@ -133,13 +128,11 @@ export function Mobile({ state, call }: { state: State; call: (op: string, data?
             <label className="inline"><input type="checkbox" checked={approve} onChange={event => setApprove(event.target.checked)} />允许处理授权请求</label>
             <label className="inline"><input type="checkbox" checked={answer} onChange={event => setAnswer(event.target.checked)} />允许回答 Agent 提问</label>
             {canDiff && <label className="inline"><input type="checkbox" checked={diff} onChange={event => setDiff(event.target.checked)} />允许查看代码差异</label>}
-            {canReview && <label className="inline"><input type="checkbox" checked={reviews} onChange={event => setReviews(event.target.checked)} />允许查看审查摘要</label>}
             {canRequest && <label className="inline"><input type="checkbox" checked={requests} onChange={event => setRequests(event.target.checked)} />允许提交待确认任务</label>}
           </div>
           {(reply || approve || answer) && <div className="hint">持有密钥或配对码的人可以触发 Agent 操作本机文件或执行命令。请仅在自己的设备上使用。</div>}
           {answer && <div className="hint">问题和选项会共享到手机，回答会交给 Agent 或提问的工具。此权限不包含工具审批。</div>}
           {canDiff && diff && <div className="hint">差异包括未跟踪文件，可能含有敏感信息。请先在 Mac 上检查。</div>}
-          {canReview && reviews && <div className="hint">共享 PR 状态和最近 3 次已完成的审查意见，内容可能包含代码。</div>}
           {canRequest && requests && <div className="hint">仅限当前项目，每次共享最多 5 个任务。须在 Mac 上确认后才会启动。</div>}
           <button className="secondary" disabled={busy || !info || !task} onClick={() => update('start')}>共享 1 小时</button>
         </>

@@ -1,4 +1,4 @@
-import { reviewNote } from './prompts'
+import { lineNote } from './prompts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Columns2, ListTree, MessageSquarePlus, RefreshCw, Search, X } from 'lucide-react'
 import type { Task } from '../desktop/shared'
@@ -99,7 +99,7 @@ export function Changes({ task, append, chat }: { task: Task; append: (value: st
   function insert() {
     if (!anchor || !note.trim()) return
     const { scope, promptLocation, path, code } = anchor
-    append(reviewNote(scope, path, promptLocation, code, note.trim()))
+    append(lineNote(scope, path, promptLocation, code, note.trim()))
     record(n => n + 1)
     dialog.current?.close()
   }
@@ -149,14 +149,14 @@ export function Changes({ task, append, chat }: { task: Task; append: (value: st
       {inserted ? inserted + ' 条意见已加入草稿，尚未发送' : scope === 'target'
         ? '从与 ' + task.base + ' 的共同提交开始，含未提交改动。' : '点击行号添加意见，可在对话中一起发送。'}
     </span><button onClick={chat}>返回对话</button></div>
-    <dialog ref={dialog} aria-label="添加审查意见" className="changeComment">
+    <dialog ref={dialog} aria-label="添加行备注" className="changeComment">
       <form className="form" onSubmit={e => { e.preventDefault(); insert() }}>
-        <div className="row"><h3 className="spacer">添加审查意见</h3>
+        <div className="row"><h3 className="spacer">添加行备注</h3>
           <button type="button" title="取消评论" onClick={() => dialog.current?.close()}><X size={16} /></button>
         </div>
         <div>{anchor?.path} · {anchor && (scopes[anchor.scope] ?? anchor.scope)} {anchor?.location}</div>
         {anchor?.code && <pre>{anchor.code.slice(0, 300)}</pre>}
-        <textarea autoFocus aria-label="审查意见" placeholder="需要调整什么？" value={note}
+        <textarea autoFocus aria-label="行备注" placeholder="需要调整什么？" value={note}
           onChange={e => edit(e.target.value)} maxLength={4000} />
         <button className="primary" disabled={!note.trim()}>加入对话草稿</button>
       </form>

@@ -74,7 +74,7 @@ test('local branch selection is literal, persists as a default and can be reset 
   await assert.rejects(call('merge', { id: a.id }), /feature/)
 })
 
-test('initialize once before work, isolate role instructions and models, scope reviews to one sibling', async ctx => {
+test('initialize once before work, isolate role instructions and models, ignore outdated review settings for siblings', async ctx => {
   const { e, call, create, settle, turns, head, project } = await setup(ctx)
   const workflow = {
     baseBranch: 'feature/一', setupCommand: 'node setup.cjs', rules: 'Common',
@@ -100,24 +100,21 @@ test('initialize once before work, isolate role instructions and models, scope r
   const [a, b] = e.state.tasks.filter(t => t.parent === lead.id)
   assert.equal(a.start, head)
   assert.equal(a.setupRun.status, 'passed')
-  assert.deepEqual(e.state.tasks.find(t => t.origin === a.id).reviewResult.issues, ['Missing regression test'])
-  await assert.rejects(call('reviewSettings', { id: a.id, reviewer: 'missing', enabled: false, maxFixes: 0 }))
-  await call('reviewSettings', { id: a.id, reviewer: 'claude', enabled: false, maxFixes: 1 })
-  assert.equal(a.workflow.autoReview, false)
-  assert.equal(a.workflow.reviewerModel, undefined)
-  assert.equal(b.workflow.reviewerModel, 'Review')
-  assert.equal(b.workflow.autoReview, true)
-  assert.equal(e.project(project).workflow.autoReview, true)
+  assert.equal(e.state.tasks.some(t => t.role === 'reviewer'), false)
+  for (const item of [a, b, e.project(project)]) {
+    assert.equal(item.workflow.autoReview, undefined)
+    assert.equal(item.workflow.reviewerModel, undefined)
+  }
   await call('send', { id: a.id, text: 'next' })
   await settle()
   assert.equal(turns.at(-1).id, a.id)
   assert.equal(turns.at(-1).ready, 'ready')
-  assert.equal(e.state.tasks.filter(t => t.origin === a.id).length, 1)
+  assert.equal(e.state.tasks.filter(t => t.origin === a.id).length, 0)
 })
 
 test('invalid setup rejected, errors block ACP, editing or skipping unblocks the original task', async ctx => {
   const { call, create, settle, turns } = await setup(ctx)
-  for (const bad of [{ setupCommand: 'touch X; false' }, { workerRules: 5 }, { reviewerModel: true }])
+  for (const bad of [{ setupCommand: 'touch X; false' }, { workerRules: 5 }, { plannerModel: true }])
     await assert.rejects(create(bad))
   const task = await create({ setupCommand: 'node -e "console.error(123);process.exit(3)"' })
   await settle()
@@ -144,7 +141,7 @@ test('invalid setup rejected, errors block ACP, editing or skipping unblocks the
 
 test('competition proposals and judge start at the chosen commit', async ctx => {
   const { e, create, settle, head } = await setup(ctx)
-  const lead = await create({ baseBranch: 'feature/一', reviewerRules: 'Judge rules' }, {
+  const lead = await create({ baseBranch: 'feature/一', plannerRules: 'Judge rules' }, {
     team: true, contenders: [{ agent: 'codex' }, { agent: 'claude' }],
   })
   await settle()

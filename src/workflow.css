@@ -15,15 +15,4 @@
 .roleNames button { flex: 1; height: 26px; color: var(--grey); border-radius: 7px; }
 .roleNames button[aria-pressed=true] { color: var(--blue); background: var(--white); box-shadow: var(--shadow); }
 .roleNames i { background: var(--blue); border-radius: 50%; width: 5px; height: 5px; }
-.inspector > .inspectorTabs { gap: 14px; }
-.inspector .sessionReviews { gap: 13px; font-size: 12px; }
-.sessionReviews h3 { margin-top: 6px; font-size: 13px; }
-.sessionReviews select, .automationStatus input { width: 100%; }
-.reviewEntry { padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--white); }
-.reviewEntry .row { justify-content: space-between; }
-.reviewEntry strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.reviewEntry span { flex-shrink: 0; color: var(--grey); }
-.reviewEntry small { display: block; color: var(--grey); margin: 5px 0 9px; }
-.reviewEntry pre { white-space: pre-wrap; max-height: 185px; overflow: auto; user-select: text; line-height: 1.6; overflow-wrap: anywhere; }
-.reviewEntry button { color: var(--blue); }
-.branchTarget { overflow-wrap: anywhere; }
+.automationStatus input { width: 100%; }

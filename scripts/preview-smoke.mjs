@@ -1,3 +1,4 @@
+import { workspaceView } from './workspace-view.mjs'
 // Run after npm run build. All browsing and ACP work stays in a disposable profile.
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -151,17 +152,18 @@ try {
   // Use the real renderer bounds, disappear behind a modal, and drive the hidden
   // WebContentsView from a desktop follow-up through the utility and fake ACP.
   await page.locator('.sidebarSession').getByText('Second preview', { exact: true }).click()
-  await page.locator('.thread .tabs').getByText('预览', { exact: true }).click()
+  await workspaceView(page, '预览')
   await page.getByLabel('本地地址').fill(origin + '/start')
   await page.getByLabel('本地地址').press('Enter')
   await page.getByText('允许 AI', { exact: true }).click()
   await page.getByText('AI 已开启').waitFor()
-  await page.locator('header .primary').click()
+  await page.getByTitle('更多选项').click()
+  await page.getByTitle('新建任务 ⌘N').click()
   await page.locator('.modal').waitFor()
   await until(second, () => true)
   assert.equal((await visible()).length, 0)
   await page.keyboard.press('Escape')
-  await page.locator('.thread .tabs').getByText('对话', { exact: true }).click()
+  await page.locator('.detailhead').getByText('对话', { exact: true }).click()
   await page.locator('.composer textarea').fill('exercise preview bridge')
   await page.locator('.composer .send').click()
   await page.getByText('preview interaction completed').waitFor()
@@ -169,7 +171,7 @@ try {
   assert.equal(task.messages.filter(m => m.toolKind === 'browser' && m.text.endsWith('完成')).length, 4)
   assert.ok(!JSON.stringify(task.messages).includes('ABF_BROWSER_'))
   await page.getByText('关闭授权').click()
-  await page.locator('.thread .tabs').getByText('预览', { exact: true }).click()
+  await workspaceView(page, '预览')
   await page.getByTitle('框选截图').click()
   const canvas = page.locator('.previewMarkup canvas')
   const area = await canvas.boundingBox()

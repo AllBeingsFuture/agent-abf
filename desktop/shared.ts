@@ -4,17 +4,13 @@ export type Workflow = {
   codexMode?: import('./permissions.js').CodexMode
   planner?: string
   executor?: string
-  reviewer?: string
   model?: string
   plannerModel?: string
-  reviewerModel?: string
   rules?: string
   plannerRules?: string
   workerRules?: string
-  reviewerRules?: string
   baseBranch?: string
   setupCommand?: string
-  autoReview?: boolean
   testCommand?: string
   autoCI?: boolean
   autoCILogs?: boolean
@@ -101,9 +97,6 @@ export type Task = {
   coordinating?: boolean
   teamLog?: { from: number; to: number; text: string; time: number; key: string; status: 'queued' | 'sent' | 'cancelled' }[]
   workflow?: Workflow
-  autoReviewId?: string
-  reviewResult?: { issues: string[] }
-  autoReviewRun?: boolean
   fixCount?: number
   setupRun?: CommandRun
   testRun?: CommandRun
@@ -176,7 +169,7 @@ export const phases: Record<Phase, string> = {
   waiting: '等待授权',
   paused: '已暂停',
   failed: '需处理',
-  review: '待审查',
+  review: '待验收',
   done: '已完成',
   plan: '确认计划',
   team: '协作中',

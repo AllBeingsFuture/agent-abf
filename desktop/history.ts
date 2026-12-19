@@ -59,7 +59,7 @@ export async function sessionHistory(e: Engine, d: Request) {
     previews.delete(e)
     const t = e.create(p.id, agent.id, preview.title, '', 'worker', {
       executor: agent.id, codexMode: 'workspace-write', rules: p.workflow?.rules,
-      workerRules: p.workflow?.workerRules, reviewerRules: p.workflow?.reviewerRules,
+      workerRules: p.workflow?.workerRules,
       baseBranch: p.workflow?.baseBranch,
     })
     t.historyKey = preview.key

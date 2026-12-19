@@ -216,15 +216,10 @@ export function TaskGitHub({ t, project, append }: { t: Task; project: Project; 
       <button title="刷新 GitHub" onClick={reload}><RefreshCw size={14}/></button>
     </div>
     {stale && <div className="ghProblem" role="alert">远端提交已变化。请从 GitHub 页面重新导入最新快照。</div>}
-    <GitHubDetail project={project.id} repo={repo} kind={current.kind} number={current.number}
+    <GitHubDetail inTask project={project.id} repo={repo} kind={current.kind} number={current.number}
       refresh={refresh} onDraft={draft => {
         if (t.github?.sha && t.github.sha !== draft.source.sha) return warn(true)
         append(draft.text)
-      }}
-      onChange={() => {
-        reload()
-        if (current.kind === 'pull' && t.phase === 'review')
-          void window.relay.call('refresh', { id: t.id }).catch(() => {})
       }}/>
   </>
 }

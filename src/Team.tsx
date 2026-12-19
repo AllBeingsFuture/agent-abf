@@ -21,7 +21,7 @@ export function Team({ t, state, open, call }: {
   if (!group.length) return null
   const log = lead.teamLog || []
   const finished = group.filter(c => ['done','review'].includes(c.phase)).length
-  const canAdd = !lead.summary && !lead.autoReviewId && (lead.phase === 'team' || lead.coordinating) && group.length < 6
+  const canAdd = !lead.summary && (lead.phase === 'team' || lead.coordinating) && group.length < 6
   async function add() {
     if (saving || !brief.trim()) return
     save(true)

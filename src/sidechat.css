@@ -1,4 +1,6 @@
-.inspector:has(.sideChat):not([hidden]) {
+.sidePane:not([hidden]) {
+  border-left: 1px solid var(--thin);
+  overflow: auto;
   display: flex;
   flex-direction: column;
   width: clamp(280px, 27vw, 390px);

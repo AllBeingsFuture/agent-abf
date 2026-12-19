@@ -1,5 +1,4 @@
 import { autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
-import { projectMemory, memoryContext } from './projectMemory.js'
 import { projectGroup } from './projectGroups.js'
 import { insights } from './insights.js'
 import { changes } from './changes.js'
@@ -39,7 +38,7 @@ import { dirname, join, isAbsolute } from 'node:path'
 import { mkdirSync, existsSync, accessSync, constants } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
-import { project, workspace, diff, diffSnapshot, deliver, pull, localBranches, localHead } from './git.js'
+import { project, workspace, diff, deliver, pull, localBranches, localHead } from './git.js'
 import type { Workflow, State, Task, Phase, Project } from './shared.js'
 
 export { parsePlan } from './team.js'
@@ -99,10 +98,21 @@ export class Engine {
       .split(':')
       .some((p) => existsSync(join(p, 'gh')))
     for (const p of this.state.projects) {
+      if (p.workflow && 'autoReview' in p.workflow) delete p.workflow.autoReview
       if ('gitlabIntake' in p) delete p.gitlabIntake
       if ('gitlabServer' in p) delete p.gitlabServer
     }
     for (const t of this.state.tasks) {
+      // Retire pending reviews without deleting transcripts or re-running the original task.
+      if (t.workflow && 'autoReview' in t.workflow) delete t.workflow.autoReview
+      if ('autoReviewId' in t && t.autoReviewId) {
+        if (t.phase === 'team') t.phase = 'review'
+        delete t.autoReviewId
+      }
+      if (t.role === 'reviewer' && !['done', 'failed'].includes(t.phase)) {
+        t.phase = 'done'
+        t.approvals = []
+      }
       // Preserve the pinned commit and delivery restrictions of old imports.
       const saved = t as Task & { gitlab?: Task['legacyImport']; gitlabWatch?: unknown }
       if (saved.gitlab) t.legacyImport = saved.gitlab
@@ -119,7 +129,6 @@ export class Engine {
         t.approvals = []
       }
     }
-    for (const t of this.state.tasks) if (t.phase === 'paused') this.finishReview(t)
     this.notices = new NoticeFeed(this.state)
     this.pump()
     this.save()
@@ -185,19 +194,18 @@ export class Engine {
     }
   }
   private workflow(value: Workflow = {}, defaults: Workflow = {}): Workflow {
-    const { codexMode, planner, executor, reviewer, rules, plannerRules, workerRules, reviewerRules,
-      baseBranch, autoReview, maxFixes = 1 } = { ...defaults, ...value }
+    const { codexMode, planner, executor, rules, plannerRules, workerRules,
+      baseBranch, maxFixes = 1 } = { ...defaults, ...value }
     if (codexMode !== undefined && !isCodexMode(codexMode)) throw Error('Codex 权限模式无效。')
-    for (const id of [planner, executor, reviewer]) if (id) this.agent(id)
+    for (const id of [planner, executor]) if (id) this.agent(id)
     const model = value.model ?? (defaults.executor === executor ? defaults.model : undefined)
     const plannerModel = value.plannerModel ?? (defaults.planner === planner ? defaults.plannerModel : undefined)
-    const reviewerModel = value.reviewerModel ?? (defaults.reviewer === reviewer ? defaults.reviewerModel : undefined)
     if (!Number.isInteger(maxFixes) || maxFixes < 0 || maxFixes > 3)
       throw Error('自动修复次数必须为 0 到 3。')
-    if ([rules, plannerRules, workerRules, reviewerRules].some(v =>
+    if ([rules, plannerRules, workerRules].some(v =>
       v != null && (typeof v !== 'string' || v.length > 12000)))
       throw Error('每组规则最多 12000 个字符。')
-    if ([model, plannerModel, reviewerModel].some(v => v != null && (typeof v !== 'string' || v.length > 512)))
+    if ([model, plannerModel].some(v => v != null && (typeof v !== 'string' || v.length > 512)))
       throw Error('模型名称无效。')
     if (baseBranch != null && (typeof baseBranch !== 'string' || baseBranch.length > 1024))
       throw Error('请选择有效的本地分支。')
@@ -205,16 +213,12 @@ export class Engine {
       codexMode,
       planner: planner || undefined,
       executor: executor || undefined,
-      reviewer: reviewer || undefined,
       rules: rules?.trim() || undefined,
       plannerRules: plannerRules?.trim() || undefined,
       workerRules: workerRules?.trim() || undefined,
-      reviewerRules: reviewerRules?.trim() || undefined,
       baseBranch: baseBranch || undefined,
       model: model?.trim() || undefined,
       plannerModel: plannerModel?.trim() || undefined,
-      reviewerModel: reviewerModel?.trim() || undefined,
-      autoReview: autoReview === true,
       ...automationOptions({ ...defaults, ...value }),
       maxFixes,
     }
@@ -239,7 +243,6 @@ export class Engine {
       role,
       workflow,
       model: role === 'lead' ? workflow?.plannerModel
-        : role === 'reviewer' ? (!workflow?.reviewer || workflow.reviewer === agent ? workflow?.reviewerModel : undefined)
         : !workflow?.executor || workflow.executor === agent ? workflow?.model : undefined,
       phase: 'queued',
       pending: text,
@@ -256,8 +259,7 @@ export class Engine {
     return t
   }
   private sessionInstructions(t: Task) {
-    const roleRules = t.role === 'reviewer' || t.competition ? t.workflow?.reviewerRules
-      : t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
+    const roleRules = t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
     return [
       t.workflow?.rules && prompts.projectRules + t.workflow.rules,
       t.auto && t.workflow?.plannerRules && prompts.roleRules + t.workflow.plannerRules,
@@ -265,7 +267,8 @@ export class Engine {
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
       t.role === 'worker' && !t.competition && workerPolicy,
-      t.role === 'worker' && !t.competition && t.branch && worktreePolicy,
+      t.role === 'worker' && !t.competition && t.branch && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
+        t.workflow?.codexMode !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
   }
   recordUsage(t: Task, agent: string, model: string | undefined, tokens?: import('./usageTypes.js').ReportedTokens) {
@@ -503,7 +506,6 @@ export class Engine {
     this.preview?.stop(t)
     this.unpark(t.id)
     t.phase = 'paused'
-    this.finishReview(t)
     this.clear(t)
     const link = this.links.get(t.id)
     if (link) {
@@ -578,77 +580,10 @@ export class Engine {
   private async finishWorker(t: Task) {
     if (t.workflow?.testCommand && !(await this.commands.run(t, () => this.save()))) return
     if (!active(t.phase)) return
-    if (t.workflow?.autoReview && t.branch) await this.startReview(t)
-    else {
-      t.phase = 'review'
-      // An after-reply cursor can arrive before the next prompt is known.
-      const link = this.links.get(t.id)
-      if (link && this.hasLiveSession(t) && rewindable(t)) this.timelines.get(link)?.publish()
-    }
-  }
-  private async startReview(worker: Task) {
-    const { patch, truncated } = await diffSnapshot(worker, 'review')
-    if (!active(worker.phase)) return
-    if (truncated || !patch || patch.length > 60000) {
-      worker.phase = 'review'
-      worker.messages.push({
-        role: 'system',
-        text: truncated || patch ? '差异超过自动审查范围或不完整，请手动检查。' : '没有文件改动，已跳过自动审查。',
-      })
-      return
-    }
-    const reviewer = worker.workflow?.reviewer || worker.agent
-    const review = this.create(
-      worker.project,
-      reviewer,
-      '自动审查 · ' + worker.title,
-      prompts.autoReview + worker.messages.filter((m) => m.role === 'user').at(-1)?.text.slice(0, 5000) +
-        prompts.diff + patch,
-      'reviewer',
-      worker.workflow,
-    )
-    review.origin = worker.id
-    review.autoReviewRun = true
-    worker.autoReviewId = review.id
-    worker.phase = 'team'
-    worker.messages.push({ role: 'system', text: '正在由 ' + this.agent(reviewer).name + ' 自动审查。' })
-  }
-  private finishReview(review: Task, reply?: string) {
-    if (review.role !== 'reviewer' || !review.origin) return
-    const worker = this.state.tasks.find((t) => t.id === review.origin)
-    if (!worker || worker.autoReviewId !== review.id) return
-    worker.autoReviewId = undefined
-    worker.phase = 'review'
-    worker.updated = Date.now()
-    const note = (text: string) => worker.messages.push({ role: 'system', text })
-    if (!reply || this.quitting) {
-      note('自动审查未完成，请手动检查。')
-      return
-    }
-    let issues: unknown
-    try {
-      issues = JSON.parse(reply.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')).issues
-    } catch {}
-    if (!Array.isArray(issues) || !issues.every((x) => typeof x === 'string' && x.trim())) {
-      note('自动审查结果格式不明确，请查看关联会话。')
-      return
-    }
-    review.reviewResult = { issues: issues.slice(0, 50).map(issue => issue.trim().slice(0, 2000)) }
-    if (!issues.length) {
-      note('自动审查未发现问题，请验收。')
-      return
-    }
-    const findings = issues.join('\n').slice(0, 8000)
-    const count = worker.fixCount || 0
-    const limit = worker.workflow?.maxFixes ?? 1
-    if (count >= limit) {
-      note('自动审查仍有问题，已达到修复上限，请手动检查。\n' + findings)
-      return
-    }
-    worker.fixCount = count + 1
-    worker.pending = prompts.repair + findings
-    worker.phase = 'queued'
-    note('正在修复并复测（' + worker.fixCount + '/' + limit + '）。\n' + findings)
+    t.phase = 'review'
+    // An after-reply cursor can arrive before the next prompt is known.
+    const link = this.links.get(t.id)
+    if (link && this.hasLiveSession(t) && rewindable(t)) this.timelines.get(link)?.publish()
   }
   private teamReply(t: Task, reply: string, token: string) {
     const members = roster(this.state, t)
@@ -754,7 +689,6 @@ export class Engine {
           (request || leader.messages[0]).text.slice(0, 4000) + prompts.request + text
       }
       if (autoToken) text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), !!t.branch || t.project === 'chat') + prompts.task + text
-      text = memoryContext(this, t.project) + text
       const images = this.attachments.load(t.id, t.pendingImages)
       const usage = await this.prompt(t, link, text, images)
       if (!active(t.phase)) return
@@ -808,17 +742,7 @@ export class Engine {
       } else if (t.role === 'worker') {
         await this.finishWorker(t)
       } else {
-        if (t.role === 'reviewer' && t.origin) {
-          const worker = this.task(t.origin)
-          if (worker.autoReviewId === t.id) {
-            const { patch: current, truncated } = await diffSnapshot(worker, 'review')
-            if (!active(t.phase)) return
-            if (truncated || !current || !t.pending.endsWith(prompts.diff + current))
-              throw Error('工作区已变更，已停止自动修复，请重新审查。')
-          }
-        }
         t.phase = 'done'
-        this.finishReview(t, reply)
       }
     } catch (e: any) {
       this.preview?.stop(t)
@@ -829,7 +753,6 @@ export class Engine {
       }
       this.release(t.id)
     } finally {
-      this.finishReview(t)
       this.clear(t)
       this.jobs.delete(t.id)
       t.updated = Date.now()
@@ -850,7 +773,7 @@ export class Engine {
     } finally {
       delete t.steerTurn
       // ACP can acknowledge a supplement after the prompt response. Settle it
-      // before starting review, repairs or a later queued turn.
+      // before starting repairs or a later queued turn.
       await this.steering.get(t.id)
     }
   }
@@ -922,8 +845,7 @@ export class Engine {
         this.prepareFollowup(t, t.followups.shift()!)
     }
     for (const t of this.state.tasks) {
-      // Auto leads remain ordinary workers, including when waiting on an automatic review.
-      if (t.auto && t.phase === 'team' && !t.autoReviewId && !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
+      if (t.auto && t.phase === 'team' && !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
         if (t.followups?.length) this.prepareFollowup(t, t.followups.shift()!)
         else if (this.teamReady(t)) {
           t.auto.verifying = true
@@ -960,10 +882,7 @@ export class Engine {
               c.branch +
               ']\n' +
               (c.messages.filter((m) => m.role === 'agent').at(-1)?.text || prompts.noReport).slice(-5000) +
-              (c.testRun ? prompts.localTests + c.testRun.status : '') +
-              (c.workflow?.autoReview && c.messages.at(-1)?.role === 'system'
-                ? prompts.reviewResult + c.messages.at(-1)!.text.slice(0, 2000)
-                : ''),
+              (c.testRun ? prompts.localTests + c.testRun.status : ''),
           )
           .join('\n')
       t.messages.push({ role: 'system', text: '各项任务均已返回，正在汇总。' })
@@ -1008,7 +927,6 @@ export class Engine {
       this.save()
       return true
     }
-    if (op === 'projectMemory') return projectMemory(this, d)
     if (op === 'sidechat') return sidechat(this, d)
     if (op === 'notifications') {
       this.state.notifications = d.enabled === true
@@ -1100,7 +1018,7 @@ export class Engine {
     if (op === 'remove') {
       if (this.state.schedules?.some(s => s.agent === d.id))
         throw Error('请先更改引用此 Agent 的定时任务。')
-      const uses = (w?: Workflow) => !!w && [w.planner, w.executor, w.reviewer].includes(d.id)
+      const uses = (w?: Workflow) => !!w && [w.planner, w.executor].includes(d.id)
       if (this.state.projects.some((p) => uses(p.workflow)) ||
           this.state.tasks.some((t) => uses(t.workflow) || t.steps?.some((s) => s.agent === d.id)))
         throw Error('此 Agent 仍由项目或任务引用。')
@@ -1168,7 +1086,6 @@ export class Engine {
       const p = this.project(d.project)
       if (p.id === 'chat') throw Error('请选择项目。')
       const workflow = this.workflow(d.workflow)
-      if (!p.base && workflow.autoReview) throw Error('自动审查需要 Git 仓库。')
       if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
       if (this.quitting || p.removed) throw Error('项目不可用。')
@@ -1186,9 +1103,8 @@ export class Engine {
       if (d.auto && (d.contenders || d.template)) throw Error('请选择一种团队模式。')
       const workflow = this.workflow(d.workflow, d.github ? {
         rules: p.workflow?.rules, workerRules: p.workflow?.workerRules,
-        reviewerRules: p.workflow?.reviewerRules, codexMode: 'read-only',
+        codexMode: 'read-only',
       } : p.workflow)
-      if (!p.base && workflow.autoReview) throw Error('自动审查需要 Git 仓库。')
       if (d.github) {
         workflow.setupCommand = undefined
         workflow.baseBranch = undefined
@@ -1255,8 +1171,6 @@ export class Engine {
       } else if (d.action === 'archive' || d.action === 'delete') {
         if (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id))
           throw Error('请先停止执行中的任务。')
-        if (t.origin && this.task(t.origin).autoReviewId === t.id)
-          throw Error('请先完成自动审查。')
         if (t.parent && !this.task(t.parent).summary)
           throw Error('请等协作任务结束。')
         if (d.action === 'delete') {
@@ -1299,7 +1213,7 @@ export class Engine {
         if (!selected || !['review', 'done'].includes(selected.phase) || !selected.branch)
           throw Error('请选择已返回的方案。')
         t.competition.winner = selected.id
-        t.messages.push({ role: 'system', text: '已选定 AG-' + selected.seq + '。请在该方案中检查差异，手动提交并合并。' })
+        t.messages.push({ role: 'system', text: '已选定 AG-' + selected.seq + '。可在该方案的会话中查看改动。' })
       } else {
         if (group.length < 2 || group.some(c => !['review','done','failed'].includes(c.phase)))
           throw Error('请等待至少两个未归档的方案结束。')
@@ -1317,7 +1231,7 @@ export class Engine {
       return files(op, t, d)
     if (op === 'teamAdd') {
       if (t.competition) throw Error('竞技开始后不能追加成员。')
-      if ((!t.auto && t.role !== 'lead') || t.autoReviewId || t.summary || !(t.phase === 'team' || t.coordinating))
+      if ((!t.auto && t.role !== 'lead') || t.summary || !(t.phase === 'team' || t.coordinating))
         throw Error('仅可向协作中的团队添加成员。')
       if (!this.slots(t)) throw Error('每组最多 6 个子任务。')
       if (typeof d.text !== 'string' || !d.text.trim() || d.text.length > 24000) throw Error('请输入任务说明。')
@@ -1386,11 +1300,9 @@ export class Engine {
       if (!t.approvals.length) t.phase = 'running'
     } else if (op === 'stop') {
       if (active(t.phase)) this.stop(t)
-      else if (t.autoReviewId) this.stop(this.task(t.autoReviewId))
       else if (t.phase === 'team') {
         for (const c of this.state.tasks.filter((c) => c.parent === t.id)) {
           if (active(c.phase)) this.stop(c)
-          else if (c.autoReviewId) this.stop(this.task(c.autoReviewId))
         }
       }
     } else {
@@ -1439,16 +1351,6 @@ export class Engine {
             t.messages.push({ role: 'system', text: '已跳过工作区初始化，请继续任务。' })
           }
           return true
-        } else if (desktop && op === 'reviewSettings') {
-          if (!t.branch || !t.cwd || t.role !== 'worker' || typeof d.enabled !== 'boolean' ||
-              typeof d.reviewer !== 'string' || !Number.isInteger(d.maxFixes))
-            throw Error('请检查审查设置。')
-          // Workflow snapshots can be shared by siblings, so replace only this one.
-          t.workflow = this.workflow({ autoReview: d.enabled, reviewer: d.reviewer, maxFixes: d.maxFixes }, t.workflow)
-          const link = this.links.get(t.id)
-          if (!rewindable(t)) delete t.rewindPoints
-          else if (link && this.hasLiveSession(t)) this.timelines.get(link)?.publish()
-          return true
         } else if (op === 'launch') {
           if (t.phase !== 'plan') throw Error('计划已经启动。')
           if (d.steps) t.steps = parsePlan(JSON.stringify({ tasks: d.steps }), this.state.agents)
@@ -1486,21 +1388,6 @@ export class Engine {
           delete t.mobilePending
           t.phase = 'done'
           this.release(t.id)
-        } else if (op === 'review') {
-          this.agent(d.agent)
-          const patch = await diff(t)
-          if (!patch) throw Error('当前没有可供审查的改动。')
-          const review = this.create(
-            t.project,
-            d.agent,
-            '审查 · ' + t.title,
-            prompts.review +
-              patch.slice(0, 60000),
-            'reviewer',
-            t.workflow,
-          )
-          review.origin = t.id
-          return review.id
         } else if (op === 'handoff') {
           if (t.role !== 'worker' || t.archived) throw Error('此任务无法交接。')
           if (t.pendingImages?.length || t.followups?.length)

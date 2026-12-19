@@ -12,7 +12,6 @@ type Share = {
   approve: boolean
   answer: boolean
   diff: boolean
-  reviews: boolean
   requests?: Map<string, number>
   reading?: boolean
   pairing?: { code: string; origin: string; expires: number }
@@ -38,22 +37,6 @@ const find = (engine: Host, id: string) =>
 const canRequest = (engine: Host, task: Task) =>
   !engine.quitting && task.project !== 'chat' && engine.state.projects.some(p => p.id === task.project && !p.removed)
 const maxRequests = 5
-
-function reviewSummary(engine: Host, task: Task) {
-  const pr = task.pr
-  const reviews = engine.state.tasks.filter(r => r.role === 'reviewer' && r.origin === task.id &&
-    r.project === task.project && !r.archived && !r.folded && r.phase === 'done')
-    .sort((a, b) => b.updated - a.updated).slice(0, 3).map(r => {
-      const result = r.reviewResult
-      const text = result ? result.issues.join('\n') || '未发现问题' :
-        r.messages.findLast(m => m.role === 'agent')?.text || '未收到审查意见'
-      return { at: r.updated, auto: !!r.autoReviewRun, text: text.slice(0, 2000), truncated: text.length > 2000 }
-    })
-  return {
-    pull: pr && { number: pr.number, state: pr.state, ci: pr.ci, review: pr.review, at: pr.checkedAt },
-    reviews,
-  }
-}
 
 // A phone may only propose work in the project selected on this Mac. Creating
 // a paused task synchronously prevents any scheduler or worker from starting it.
@@ -146,7 +129,6 @@ async function handle(engine: Host, share: Share, req: IncomingMessage, res: Ser
       title: task.title,
       phase: q ? share.answer ? '待回答' : '请在 Mac 回答问题' : phases[task.phase],
       question: q && share.answer ? { id: q.id, title: q.title, detail: q.detail, fields: q.fields } : undefined,
-      summary: share.reviews ? reviewSummary(engine, task) : undefined,
       remaining: share.requests && canRequest(engine, task) ? maxRequests - share.requests.size : undefined,
       diff: share.diff && !!task.branch && !!task.cwd,
       expires: share.expires,
@@ -195,7 +177,7 @@ async function handle(engine: Host, share: Share, req: IncomingMessage, res: Ser
 
 export async function mobile(engine: Host, d: {
   action?: string; id?: string; reply?: boolean; approve?: boolean; diff?: boolean; tunnel?: string
-  reviews?: boolean; requests?: boolean; answer?: boolean
+  requests?: boolean; answer?: boolean
 }) {
   if (active && (!valid(active) || !find(engine, active.id))) closeMobile()
   if (d.action === 'stop') closeMobile()
@@ -214,7 +196,6 @@ export async function mobile(engine: Host, d: {
     const share: Share = {
       server, id, reply: d.reply === true, approve: d.approve === true, answer: d.answer === true,
       diff: d.diff === true && !!task.branch && !!task.cwd,
-      reviews: d.reviews === true && task.role === 'worker' && task.project !== 'chat',
       requests: d.requests === true && canRequest(engine, task) ? new Map() : undefined,
       key: secret(), expires: Date.now() + 3600000,
     }
@@ -246,7 +227,7 @@ export async function mobile(engine: Host, d: {
   if (active.pairing && Date.now() >= active.pairing.expires) active.pairing = undefined
   const ticket = active.pairing
   return {
-    enabled: true, id, reply, approve, answer: active.answer, diff, reviews: active.reviews, requests: !!active.requests,
+    enabled: true, id, reply, approve, answer: active.answer, diff, requests: !!active.requests,
     expires, url: 'http://127.0.0.1:' + address.port, key,
     paired: !!active.pairedKey, pairExpires: ticket?.expires,
     pairUrl: d.action === 'pair' && ticket ? ticket.origin + '/#pair=' + ticket.code : undefined,

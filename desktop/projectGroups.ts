@@ -77,7 +77,6 @@ export async function projectGroup(e: Engine, d: Operation) {
       executor: member.agent, codexMode: d.mode, baseBranch: member.branch,
       model: defaults?.executor === member.agent ? defaults.model : undefined,
       rules: defaults?.rules, workerRules: defaults?.workerRules,
-      reviewer: defaults?.reviewer, reviewerModel: defaults?.reviewerModel, reviewerRules: defaults?.reviewerRules,
     }
     const extra = member.extra.trim()
     const prompt = d.text.trim() + (extra ? prompts.repository + extra : '')

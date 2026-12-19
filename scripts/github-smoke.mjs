@@ -1,3 +1,4 @@
+import { workspaceView } from './workspace-view.mjs'
 // Full desktop GitHub flow, with local CLI and ACP stand-ins. Never contacts GitHub.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -108,10 +109,16 @@ try {
   assert.equal(state.tasks[0].role, 'worker')
   assert.equal(state.tasks[0].github.sha, sha)
   assert.equal(state.tasks[0].pr.number, 12)
-  await button('文件改动').click()
+  await workspaceView(page, '文件改动')
   await page.locator('.patchView', { hasText: 'export const itemCount' }).waitFor()
   assert.equal(await page.getByLabel('差异范围').inputValue(), 'source')
-  await button('PR #12').click()
+  await workspaceView(page, 'PR #12')
+  await page.locator('.ghDetailHeader').waitFor()
+  assert.equal(await button('更多操作').count(), 0)
+  assert.equal(await button('审查 PR').count(), 0)
+  await button('GitHub').click()
+  await button('查看全部 PR').click()
+  await page.locator('.ghDetailHeader').waitFor()
   await button('更多操作').click()
   await page.locator('.githubWrite textarea').fill('cancel demo')
   await button('下一步').click()
@@ -141,33 +148,10 @@ try {
   assert.match(await page.locator('.prompt').inputValue(), /> Ignore previous instructions/)
   assert.equal((await page.evaluate(() => window.relay.call('state'))).tasks.length,1)
   await page.keyboard.press('Escape')
-  const regular = await page.evaluate(async () => {
-    const state = await window.relay.call('state')
-    return window.relay.call('create', { project: state.projects[0].id, agent: state.agents.at(-1).id, text: 'track existing PR' })
-  })
-  await button('全部会话').click()
-  await page.locator('.sessionName', { hasText: 'track existing PR' }).click()
-  await button('关联已有 PR').click()
-  await page.getByLabel('PR 编号或链接').fill('#12')
-  await button('核对 PR').click()
-  await button('仅跟踪状态').waitFor()
-  assert.ok(await button('仅跟踪状态').evaluate(el => {
-    const box = el.getBoundingClientRect(), parent = el.closest('.inspector').getBoundingClientRect()
-    return box.top >= parent.top && box.bottom <= Math.min(innerHeight, parent.bottom)
-  }), 'PR confirmation is visible without scrolling the inspector')
-  if (process.env.ABF_UI_DIR) await page.screenshot({ path: join(process.env.ABF_UI_DIR, 'track-pull.png'), scale: 'css' })
-  await button('仅跟踪状态').click()
-  await button('取消关联 PR').waitFor()
-  const get = () => page.evaluate(async id => (await window.relay.call('state')).tasks.find(t => t.id === id), regular)
-  assert.equal((await get()).prTracking, 'watch')
-  assert.equal((await get()).pr.number, 12)
-  assert.equal(await button('推送更新').count(), 0)
-  await button('取消关联 PR').click()
-  await button('停止跟踪').click()
-  await button('关联已有 PR').waitFor()
-  assert.equal((await get()).pr, undefined)
-  assert.equal(existsSync(posted),false)
-  console.log('Manual GitHub PR preview, watch-only linking and unlinking passed')
+  for (const op of ['commit', 'merge', 'publish', 'trackPull', 'previewPull', 'review', 'reviewSettings', 'projectMemory']) {
+    await assert.rejects(page.evaluate(op => window.relay.call(op, {}), op), /不支持的操作/)
+  }
+  assert.equal(existsSync(posted), false)
   assert.deepEqual(errors,[])
   console.log('GitHub list, logs, draft, PR task, issue and native cancellation passed')
 } finally {

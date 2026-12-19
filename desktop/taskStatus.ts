@@ -40,7 +40,6 @@ export function taskStatus(t: Task, stats?: ChangeStats, now = Date.now()): Task
     if (t.phase === 'queued' && t.after) return { lane: 1, label: '等待前置任务' }
     return phase
   }
-  if (t.autoReviewId) return { lane: 1, label: '自动审查中' }
   if (t.phase !== 'review') return phase
   if (t.testRun?.status === 'failed') return issue('本地测试失败')
   const pr = t.pr

@@ -61,7 +61,6 @@ export async function forkSession(engine: {
   const next = engine.create(chat ? 'chat' : t.project, agent, '分支 · ' + text, text, 'worker', {
     executor: agent, codexMode: mode ?? 'workspace-write', rules: chat ? undefined : t.workflow?.rules,
     workerRules: chat ? undefined : t.workflow?.workerRules,
-    reviewerRules: chat ? undefined : t.workflow?.reviewerRules,
     baseBranch: chat ? undefined : t.base,
   })
   next.forkOf = { id: t.id, seq: t.seq, index, head: head || undefined }

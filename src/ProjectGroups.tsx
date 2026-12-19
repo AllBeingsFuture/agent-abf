@@ -91,7 +91,7 @@ export function GroupDialog({ action, group, projects, scope, agents, select, cl
               <option value="read-only">只读</option><option value="workspace-write">工作区访问</option>
             </select>
           </label>}
-          <span className="hint">每个仓库从本地分支单独启动，沿用各自的规则和已启用的记忆，跳过初始化、自动测试和修复。其他 Agent 的权限由适配器控制。并行调用会消耗各自的额度。</span>
+          <span className="hint">每个仓库从本地分支单独启动，沿用各自的规则，跳过初始化、自动测试和修复。其他 Agent 的权限由适配器控制。并行调用会消耗各自的额度。</span>
         </>}
       </>}
       {error && <div className="error" role="alert">{error}</div>}

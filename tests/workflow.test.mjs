@@ -28,7 +28,6 @@ async function setup(ctx) {
       if (t.role === 'lead' && !t.summary)
         reply = JSON.stringify({ tasks: [{ title: 'A', agent: 'claude', brief: 'build' }] })
       if (t.role === 'worker') writeFileSync(join(t.cwd, 'output.txt'), 'result')
-      if (t.role === 'reviewer') reply = JSON.stringify({ issues: ['test failure'] })
       t.messages.push({ role: 'agent', text: reply })
     },
   })
@@ -40,50 +39,7 @@ async function settle(e) {
   assert.equal(e.jobs.size, 0)
 }
 
-test('auto-review skips truncated diffs and still accepts complete diffs', async (ctx) => {
-  const dir = mkdtempSync(join(tmpdir(), 'abf-review-'))
-  const path = join(dir, 'repo')
-  mkdirSync(path)
-  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
-  ctx.after(() => {
-    e.shutdown()
-    e.db.close()
-    rmSync(dir, { recursive: true, force: true })
-  })
-  await git(path, 'init', '-b', 'main')
-  const start = await git(path, 'write-tree')
-  e.state.projects.push({ id: 'p', path, name: 'test', base: '' })
-  const worker = e.create('p', 'codex', 'check', 'check', 'worker', { autoReview: true })
-  Object.assign(worker, { cwd: path, branch: 'main', start })
-  let reviews = 0
-  let addDuringReview = false
-  e.connect = async t => ({ send: async () => {
-    if (t.role === 'reviewer') {
-      reviews++
-      if (addDuringReview) writeFileSync(join(path, '50.txt'), 'added during review')
-    }
-    t.messages.push({ role: 'agent', text: t.role === 'reviewer' ? '{"issues":[]}' : 'ok' })
-  } })
-  writeFileSync(join(path, '0.txt'), 'first')
-  e.pump()
-  await settle(e)
-  assert.equal(reviews, 1)
-  assert.match(worker.messages.at(-1).text, /未发现问题/)
-  for (let i = 1; i < 50; i++) writeFileSync(join(path, i + '.txt'), 'new')
-  addDuringReview = true
-  await e.command('send', { id: worker.id, text: 'exactly 50 files' })
-  await settle(e)
-  assert.equal(reviews, 2)
-  assert.match(worker.messages.at(-1).text, /自动审查未完成/)
-  assert.match(await e.command('diff', { id: worker.id }), /已截断/)
-  await e.command('send', { id: worker.id, text: 'more files' })
-  await settle(e)
-  assert.equal(worker.phase, 'review')
-  assert.equal(reviews, 2)
-  assert.match(worker.messages.at(-1).text, /手动检查/)
-})
-
-test('independent planner, executor, bounded review and language-neutral summary', async (ctx) => {
+test('independent planner, executor and summary ignore retired review defaults', async (ctx) => {
   const { e, project, prompts } = await setup(ctx)
   const workflow = {
     planner: 'codex', executor: 'codex', reviewer: 'claude',
@@ -101,15 +57,14 @@ test('independent planner, executor, bounded review and language-neutral summary
   await e.command('workflow', { project, workflow: {} })
   await e.command('launch', { id })
   await settle(e)
-  assert.deepEqual(prompts.map((p) => p.agent), ['claude', 'codex', 'claude', 'codex', 'claude', 'claude'])
+  assert.deepEqual(prompts.map((p) => p.agent), ['claude', 'codex', 'claude'])
   assert.ok(prompts.every(p => p.instructions.includes('Prefer ESM') && !p.text.includes('Prefer ESM')))
-  assert.match(prompts[3].text, /rerun relevant tests/)
   assert.match(prompts.at(-1).text, /in the user’s language/)
   assert.equal(e.task(id).phase, 'done')
   const worker = e.state.tasks.find((t) => t.parent === id)
-  assert.equal(worker.fixCount, 1)
+  assert.ok(!worker.fixCount)
   assert.equal(worker.phase, 'review')
-  assert.match(worker.messages.at(-1).text, /上限/)
+  assert.equal(worker.workflow.autoReview, undefined)
 })
 
 test('invalid workflow values rejected before any tasks or changes', async (ctx) => {
@@ -118,23 +73,6 @@ test('invalid workflow values rejected before any tasks or changes', async (ctx)
     await assert.rejects(e.command('workflow', { project, workflow }))
   assert.equal(e.project(project).workflow, undefined)
   assert.equal(e.state.tasks.length, 0)
-})
-
-test('review never dispatches fixes against a changed workspace', async (ctx) => {
-  const { e, project, prompts } = await setup(ctx)
-  const connect = e.connect
-  e.connect = async (t) => {
-    if (t.role === 'reviewer') writeFileSync(join(e.task(t.origin).cwd, 'output.txt'), 'new work')
-    return connect(t)
-  }
-  const id = await e.command('create', {
-    project, agent: 'codex', text: 'Build', workflow: { autoReview: true, reviewer: 'claude' },
-  })
-  await settle(e)
-  assert.equal(e.task(id).phase, 'review')
-  assert.equal(e.task(id).autoReviewId, undefined)
-  assert.deepEqual(prompts.map((p) => p.role), ['worker', 'reviewer'])
-  assert.match(e.state.tasks.find((t) => t.origin === id).error, /工作区已变更/)
 })
 
 function delegate(prompt, tasks, work) {
@@ -249,12 +187,38 @@ test('Auto can work alongside children, delegate again and verify failed assignm
   assert.match(calls.at(-1), /B failed/)
 })
 
-test('Auto review stays independent of orchestration on a direct answer', async ctx => {
+test('legacy auto review flags cannot launch another agent after a direct answer', async ctx => {
   const { e, project, prompts } = await setup(ctx)
   const id = await e.command('create', { project, agent: 'codex', auto: true, text: 'fix it',
     workflow: { autoReview: true, maxFixes: 1 } })
   await settle(e)
   assert.equal(e.task(id).phase, 'review')
-  assert.deepEqual(prompts.map(p => p.role), ['worker', 'reviewer', 'worker', 'reviewer'])
-  assert.doesNotMatch(prompts[2].text, /ABF_AUTO_/)
+  assert.deepEqual(prompts.map(p => p.role), ['worker'])
+  await assert.rejects(e.command('review', { id, agent: 'claude' }, true), /未知操作/)
+  await assert.rejects(e.command('reviewSettings', { id, enabled: true, reviewer: '', maxFixes: 1 }, true), /未知操作/)
+  assert.equal(e.state.tasks.length, 1)
+})
+
+test('restart releases a worker waiting for a retired reviewer and preserves history', async ctx => {
+  const { e, project } = await setup(ctx)
+  const worker = e.create(project, 'codex', 'task', 'start', 'worker', { autoReview: true })
+  const review = e.create(project, 'claude', 'old review', 'history', 'reviewer')
+  review.origin = worker.id
+  worker.autoReviewId = review.id
+  worker.phase = 'team'
+  e.project(project).workflow = { autoReview: true, workerRules: 'keep this' }
+  e.save()
+  const restored = new Engine(e.dir, process.cwd(), process.execPath, () => {})
+  try {
+    assert.equal(restored.task(worker.id).phase, 'review')
+    assert.equal(restored.task(worker.id).autoReviewId, undefined)
+    assert.equal(restored.task(worker.id).workflow.autoReview, undefined)
+    assert.equal(restored.task(review.id).messages[0].text, 'history')
+    assert.equal(restored.task(review.id).phase, 'done')
+    assert.deepEqual(restored.project(project).workflow, { workerRules: 'keep this' })
+    assert.equal(restored.jobs.size, 0)
+  } finally {
+    restored.shutdown()
+    restored.db.close()
+  }
 })

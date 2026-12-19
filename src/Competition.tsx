@@ -170,7 +170,7 @@ export function Competition({ t, state, open, call }: {
       </div>
     })}
     {ready && <div className="row">
-      <span className="spacer">选定后打开对应方案，检查差异并手动合并。</span>
+      <span className="spacer">选定后可在对应会话中查看改动。</span>
       <button disabled={group.length < 2} className="teamAdd"
         onClick={() => call('compareAgain', { id: t.id })}>重新评比</button>
     </div>}

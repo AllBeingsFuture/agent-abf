@@ -33,14 +33,14 @@ export function AutomationSettings({ workflow, update, git }: {
           onChange={e => update({ autoCILogs: e.target.checked })}/>
         附上首个匹配提交的失败作业日志（末尾 3,000 字符，可能含敏感信息）
       </label>}
-      {enabled && !workflow.autoReview && <label className="inline">自动修复
+      {enabled && <label className="inline">自动修复
         <select value={workflow.maxFixes ?? 1} onChange={e => update({ maxFixes: Number(e.target.value) })}>
           {[0, 1, 2, 3].map(n => <option key={n} value={n}>{n} 次</option>)}
         </select>
       </label>}
       <div className="hint">
         测试在工作目录以当前账户运行，限一条可信命令，5 分钟超时。修复时会向执行者发送测试输出或 PR 反馈。
-        每轮任务共享修复上限，0 次只报告。提交、推送和合并需手动确认。
+        每轮任务共享修复上限，0 次只报告。自动修复不会提交、合并或推送。
       </div>
     </details>
   )

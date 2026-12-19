@@ -105,7 +105,7 @@ function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow
     previous.workflow?.codexMode === workflow.codexMode &&
     (item.agent === 'codex' ? (mode || initialCodexMode(previous)) === workflow.codexMode
       : (mode ?? '') === (previous.scheduleMode ?? '')) &&
-    (!item.readOnly || (!previous.workflow?.autoReview && !previous.workflow?.testCommand &&
+    (!item.readOnly || (!previous.workflow?.testCommand &&
       !previous.workflow?.autoCI && !previous.workflow?.autoFeedback && !previous.workflow?.autoConflict))
 }
 
@@ -132,11 +132,11 @@ async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: 
       engine.save()
       validate(engine.state, item)
       // Scheduled tasks never inherit an install command. Read-only reports
-      // also bypass project tests, review and any automatic repair triggers.
+      // also bypass project tests and any automatic repair triggers.
       const workflow: Workflow = {
         executor: item.agent, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
         setupCommand: '', ...(item.readOnly ? {
-          testCommand: '', autoReview: false, autoCI: false, autoFeedback: false, autoConflict: false, maxFixes: 0,
+          testCommand: '', autoCI: false, autoFeedback: false, autoConflict: false, maxFixes: 0,
         } : {}),
       }
       if (previous && canContinue(engine, previous, item, workflow)) {

@@ -1,6 +1,0 @@
-.trackPull { border: 1px solid var(--line); padding: 10px; border-radius: 10px; font-size: 12px; overflow-wrap: anywhere; scroll-margin-block: 12px; }
-.trackPull input { background: var(--white); border: 1px solid var(--line); border-radius: 6px; margin-top: 6px; padding: 7px; width: 100%; }
-.trackPull input:focus { border-color: var(--blue); }
-.trackPull .pullPreview { margin-top: 10px; user-select: text; }
-.inspector .trackPull p { font-size: 12px; line-height: 1.55; margin: 5px 0 10px; }
-.trackPull .secondary { font-size: 12px; padding: 6px 8px; }

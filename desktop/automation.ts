@@ -161,7 +161,7 @@ export class WorkspaceCommands {
     }
     if (setup) {
       run.output = (error || '退出码 ' + code) + '\n' + run.output
-      throw Error('工作区初始化失败，尚未启动 Agent。请在任务详情检查输出、修改命令后重试。')
+      throw Error('工作区初始化失败，尚未启动 Agent。请在对话中检查输出、修改命令后重试。')
     }
     t.phase = 'review'
     if (error || code === null) {

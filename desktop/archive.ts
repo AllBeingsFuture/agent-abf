@@ -7,14 +7,12 @@ import type { CleanupRow, Task } from './shared.js'
 
 function checkIdle(engine: Engine, task: Task) {
   if (engine.quitting || !engine.state.tasks.includes(task) || (!task.archived && !task.folded) ||
-      task.pinned || task.approvals.length || task.followups?.length || task.autoReviewId ||
+      task.pinned || task.approvals.length || task.followups?.length ||
       task.pr?.state === 'OPEN' || !['review', 'done'].includes(task.phase) || engine.jobs.has(task.id))
     throw Error('会话仍在使用、已恢复或关联开放的 PR。')
   if (activeTerminal(task.id) || activeDevServer(task.id) || activeSidechat(engine, task.id))
     throw Error('请先停止后台进程或侧聊。')
   if (task.parent && !engine.task(task.parent).summary) throw Error('请等协作任务结束。')
-  if (engine.state.tasks.some(t => t.origin === task.id && !['review', 'done'].includes(t.phase)))
-    throw Error('仍有未完成的审查。')
 }
 
 export async function archivedWorkspaces(engine: Engine, query: { action: string; ids: string[] },

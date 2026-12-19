@@ -1,26 +1,32 @@
-.replyTurn { position: relative; }
+.replyTurn { margin-bottom: 14px; }
 .replyActions {
   display: flex;
   align-items: center;
-  position: absolute;
-  right: 0;
-  top: 0;
-  background: var(--white);
-  border-radius: 6px;
+  gap: 2px;
+  margin: 4px 0 0 -5px;
+  width: fit-content;
   user-select: none;
 }
-.replyActions button {
-  gap: 4px;
-  font-size: 11px;
-  color: var(--grey);
-  padding: 5px;
-  border-radius: 5px;
+@media (hover: hover) {
+  .replyTurn:not(:last-child, :hover, :focus-within, :has(:popover-open)) .replyActions { opacity: 0; }
 }
-.replyActions button:hover { color: var(--blue); background: var(--note); }
+.replyActions > button {
+  color: var(--sub);
+  padding: 6px;
+  border-radius: 7px;
+}
+.replyActions > button:is(:hover, :focus-visible) { color: var(--text); background: var(--hover); }
+.replyActions .actionMenu {
+  left: anchor(left);
+  right: auto;
+  position-try-fallbacks: flip-block;
+  position-visibility: anchors-visible;
+  width: 162px;
+  font-size: 13px;
+}
 .forkDialog summary { cursor: pointer; font-size: 12px; color: var(--blue); }
 .forkDialog label { min-width: 0; }
 .forkDialog .form label select { max-width: 100%; min-width: 0; }
 .forkDialog .dirty { color: var(--amber); }
 .forkDialog pre { max-height: 140px; overflow: auto; margin-top: 10px; }
 .forkDialog { max-height: 90vh; }
-.replyTurn:has(.replyActions) article > .agent { max-width: calc(100% - 150px); overflow: hidden; }

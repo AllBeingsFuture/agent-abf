@@ -145,34 +145,50 @@ select option {
 .shell {
   display: flex;
   height: 100vh;
+  background: color-mix(in srgb, var(--white) 62%, var(--side));
+}
+.shell:not(.small) main:has(.detailhead) {
+  border-radius: 14px 0 0 14px;
+  box-shadow: 0 0 0 1px var(--thin);
+  overflow: clip;
+}
+.shell:not(.small) main:not(:has(.detailhead)) {
+  background: var(--bg);
+  border-left: 1px solid var(--thin);
 }
 .sidebar {
   flex: none;
-  width: 224px;
-  background: var(--side);
-  border-right: 1px solid var(--line);
+  width: clamp(208px, 20vw, 272px);
   padding: 0 13px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+/* Leave room for the native macOS traffic lights. */
 .traffic {
-  height: 51px;
+  display: flex;
+  align-items: center;
+  height: 50px;
   flex: none;
+  color: var(--sub);
 }
-/* Backdrop for the native macOS controls at (19, 20), including inactive windows. */
-@media (display-mode: browser), (display-mode: standalone) {
-  .shell::before {
-    content: '';
-    position: absolute;
-    pointer-events: none;
-    left: 10px;
-    top: 13px;
-    width: 78px;
-    height: 28px;
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--grey) 32%, var(--side));
-  }
+.sidebar .traffic {
+  margin: 0 -6px 0 -13px;
+  padding-left: 89px;
+}
+.traffic button {
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
+}
+.traffic button:enabled:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.traffic button:disabled { opacity: .28; cursor: default; }
+.traffic button:focus-visible, .detailhead button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 .brand {
   font-size: 22px;
@@ -203,7 +219,6 @@ nav button > svg {
 }
 nav button:hover,
 .theme:hover,
-.collapse:hover,
 .selected {
   background: var(--hover);
   color: var(--text);
@@ -372,7 +387,7 @@ em {
 .project span:first-of-type,
 .context span:last-child,
 .branch span,
-.child span:first-child {
+.relatedSessions button span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -418,17 +433,10 @@ header strong {
   color: var(--text);
   font-size: 13px;
 }
-.collapse,
 .theme {
   height: 30px;
   width: 30px;
   border-radius: 7px;
-}
-.vert {
-  width: 1px;
-  height: 16px;
-  background: var(--line);
-  margin: 0 5px;
 }
 .primary,
 .secondary,
@@ -786,7 +794,6 @@ h3 {
   flex: 1;
 }
 .page p,
-.inspector p,
 .hint,
 .muted {
   font-size: 12px;
@@ -938,20 +945,91 @@ h3 {
   accent-color: var(--primary);
 }
 .detailhead {
-  background: var(--white);
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--line);
+  height: 50px;
+  padding: 0 10px 0 8px;
+  gap: 5px;
+  color: var(--text);
+  border-bottom: 0;
 }
-.detailhead h2 {
-  max-width: 55%;
+.sessionTitle {
+  min-width: 0;
+  max-width: min(46%, 350px);
+}
+.detailhead > button, .sessionTitle > button {
+  flex: none;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  gap: 7px;
+}
+.sessionTitle > button {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 550;
+}
+.sessionTitle > button span, .sessionInfo > span:first-child {
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 15px;
+  white-space: nowrap;
 }
-.detailhead .mono {
+.sessionTitle > button svg { flex: none; }
+.detailhead > button:is(:hover, [aria-expanded=true]), .sessionTitle > button:hover,
+.menuTrigger:has(+ :popover-open), .actionMenu button:is(:hover, [aria-pressed=true]) {
+  background: var(--hover);
+  color: var(--text);
+}
+.menuTrigger:has(+ :popover-open) { anchor-name: --open-action-menu; }
+.actionMenu, .usageBar {
+  inset: auto;
+  margin: 0;
+  border-radius: 14px;
+  border: 1px solid var(--thin);
+  background: var(--white);
+  color: var(--text);
+  box-shadow: 0 5px 24px #0002, 0 1px 4px #0001;
+}
+.actionMenu {
+  -webkit-app-region: no-drag;
+  position-anchor: --open-action-menu;
+  top: calc(anchor(bottom) + 5px);
+  right: anchor(right);
+  width: 182px;
+  max-height: calc(100vh - 68px);
+  padding: 5px;
+  font-weight: 400;
+}
+.sessionTitle .actionMenu {
+  left: anchor(left);
+  right: auto;
+  width: 218px;
+}
+.sessionInfo {
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 12px;
   color: var(--sub);
 }
+.actionMenu button {
+  justify-content: start;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 9px;
+  height: 35px;
+  gap: 10px;
+  outline-offset: -2px;
+}
+.actionMenu .noticeBell { margin-right: 0; }
+.actionMenu svg { width: 16px; height: 16px; }
+.actionMenu :is(kbd, .noticeBell b, svg + svg) { position: static; margin-left: auto; }
+.relatedSessions summary {
+  padding: 9px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.relatedSessions summary:hover { background: var(--hover); }
+.relatedSessions button { font-size: 12px; color: var(--sub); }
+.actionMenu hr { border: 0; border-top: 1px solid var(--thin); margin: 4px 8px; }
 .detail {
   display: flex;
   flex: 1;
@@ -963,35 +1041,6 @@ h3 {
   display: flex;
   flex-direction: column;
   flex: 1;
-}
-.inspector {
-  background: var(--bg);
-  width: 270px;
-  padding: 24px 20px;
-  border-left: 1px solid var(--line);
-  overflow: auto;
-}
-.inspector p {
-  margin: 20px 0 6px;
-}
-.inspector .mono {
-  line-height: 1.6;
-}
-.inspector .stack {
-  margin: 24px 0 8px;
-  padding-top: 20px;
-  border-top: 1px solid var(--line);
-  gap: 10px;
-}
-.child {
-  width: 100%;
-  padding: 8px 0;
-  justify-content: space-between;
-  font-size: 12px;
-}
-.finish {
-  width: 100%;
-  margin-top: 15px;
 }
 .tabs {
   height: 46px;
@@ -1100,7 +1149,7 @@ h3 {
   }
 }
 .messages {
-  padding: 18px max(30px, calc((100% - 750px) / 2));
+  padding: 14px max(24px, calc((100% - 740px) / 2));
   font-size: 14px;
   line-height: 1.75;
   overflow-wrap: anywhere;
@@ -1112,7 +1161,7 @@ h3 {
   width: fit-content;
   max-width: 85%;
   padding: 10px 16px;
-  border-radius: 15px 15px 4px 15px;
+  border-radius: 20px;
 }
 .system {
   margin: 10px 0;
@@ -1168,16 +1217,10 @@ h3 {
   justify-content: flex-end;
   gap: 4px;
 }
-.messages article {
-  margin: 0 0 18px;
-}
 .messages article p {
   margin: 5px 0 9px;
 }
-.messages article .agent {
-  font-size: 14px;
-  font-weight: 600;
-}
+.messages article > :last-child { margin-bottom: 0; }
 .messages pre,
 pre,
 .messages code {
@@ -1215,22 +1258,61 @@ pre,
   padding: 12px 16px;
   width: min(760px, calc(100% - 60px));
 }
-.composer:has(+ .usageBar) {
-  margin-bottom: 0;
+.thread > .composer {
+  width: min(760px, calc(100% - 36px));
+  border-radius: 24px;
+  margin: 8px auto 18px;
+  padding: 12px;
+  background: var(--white);
+  box-shadow: 0 3px 16px #0000000a;
+  transition: border-color .15s, box-shadow .15s;
 }
+.thread > .composer:focus-within {
+  border-color: color-mix(in srgb, var(--sub) 55%, var(--line));
+  box-shadow: 0 4px 18px #0000000f;
+}
+.thread .composer > textarea {
+  display: block;
+  field-sizing: content;
+  height: auto;
+  min-height: 32px;
+  max-height: min(24vh, 190px);
+  line-height: 1.55;
+  padding: 2px 6px;
+  margin-bottom: 6px;
+}
+.thread .composer :is(.send, .stop, .addTool, .modelUsage) {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  box-shadow: none;
+}
+.thread .composer :is(.send, .stop) {
+  color: var(--white);
+  background: var(--text);
+}
+.thread .composer .send:disabled { opacity: .25; }
+.thread .composer :is(.send, .stop):enabled:hover { opacity: .82; }
+.thread .composer .send svg { width: 18px; height: 18px; }
+.thread .composer .addTool { background: transparent; }
+.thread .composer :is(.modelUsage, .addTool, .modelTrigger:enabled):hover,
+.thread .composer :is(.modelUsage, .addTool):has(+ :popover-open) { background: var(--hover); color: var(--text); }
+.modelUsage { margin-right: -8px; anchor-name: --usage-button; }
 .usageBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  width: min(760px, calc(100% - 60px));
-  margin: 0 auto;
-  padding: 5px 2px 7px;
+  position-anchor: --usage-button;
+  bottom: calc(anchor(top) + 8px);
+  right: anchor(right);
+  position-try-fallbacks: flip-inline;
+  padding: 14px 16px;
   color: var(--grey);
   font-size: 12px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
+.usageBar:popover-open { display: grid; gap: 8px; }
 .usageBar span {
   display: inline-flex;
   align-items: center;
@@ -1313,9 +1395,6 @@ pre,
   border-radius: 8px;
 }
 @media (max-width: 1280px) {
-  .sidebar {
-    width: 200px;
-  }
   .board {
     gap: 12px;
     padding: 0 18px 25px;
@@ -1330,17 +1409,11 @@ pre,
   .branch {
     font-size: 10px;
   }
-  .inspector {
-    width: 228px;
-  }
   .aslist .cardbottom {
     width: 200px;
   }
 }
 @media (max-width: 1100px) {
-  .sidebar {
-    width: 187px;
-  }
   .heading {
     gap: 8px;
   }
@@ -1459,7 +1532,6 @@ pre,
   border-top: 1px solid var(--thin);
 }
 .taskForm .taskFooter .hint { margin-top: 0; }
-.messages article > .agent { display: flex; min-height: 24px; }
 .composer .steer { font-size: 12px; color: var(--blue); }
 .messages .steered { display: block; font-size: 11px; color: var(--blue); margin-bottom: 5px; }
 .messages .rewindButton { display: block; margin: 4px 0 0 auto; font-size: 11px; color: var(--grey); }
@@ -1468,12 +1540,9 @@ pre,
 .roleGrid { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 12px; }
 .roleGrid label, .roleGrid select, .roleGrid .aselect { min-width: 0; width: 100%; }
 .roleGrid .aselect select { flex: 1; }
-.taskChecks { gap: 16px; }
 .taskDefaults { font-size: 12px; border-top: 1px solid var(--thin); padding-top: 12px; }
 .taskDefaults summary { color: var(--grey); cursor: pointer; }
 .taskDefaults > :not(summary) { margin-top: 12px; }
-.thread > .tabs { gap: 15px; padding: 0 16px; overflow-x: auto; }
-.thread > .tabs button { flex-shrink: 0; }
 
 .sidebarSession {
   position: relative;
@@ -1501,12 +1570,6 @@ pre,
   font-size: 13px;
   height: 32px;
 }
-.inspector > .inspectorTabs {
-  margin: -16px 0 12px;
-  padding: 0;
-  border-color: var(--line);
-}
-.inspector:has(.sideChat) > .inspectorTabs { margin: 0; }
 .previewAccess {
   margin: 0 0 6px;
   padding: 6px 8px;

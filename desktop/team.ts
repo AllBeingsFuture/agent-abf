@@ -85,7 +85,6 @@ export async function teamVerification(state: State, task: Task) {
       id: c.seq, title: c.title, branch: c.branch, phase: c.phase, error: c.error,
       report: c.messages.findLast(m => m.role === 'agent')?.text.slice(-5000),
       tests: c.testRun?.status,
-      review: c.workflow?.autoReview && c.messages.at(-1)?.role === 'system' ? c.messages.at(-1)!.text.slice(-2000) : undefined,
       patch: patch && patch.length > 14000 ? patch.slice(0, 14000) + prompts.truncated : patch,
     }
   }))

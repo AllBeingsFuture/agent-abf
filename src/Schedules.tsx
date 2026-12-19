@@ -143,7 +143,7 @@ export function Schedules({ state, call, open }: Props) {
           <textarea required value={draft.text} onChange={e => setDraft({...draft, text: e.target.value})} />
         </label>
         <label className="inline"><input type="checkbox" checked={!!draft.readOnly}
-          onChange={e => setDraft({ ...draft, readOnly: e.target.checked })}/>报告模式 · 关闭自动测试、审查和修复</label>
+          onChange={e => setDraft({ ...draft, readOnly: e.target.checked })}/>报告模式 · 关闭自动测试和修复</label>
         <div className="hint">
           {draft.readOnly && (draft.agent === 'codex' ? 'Codex 使用只读模式。' : '优先使用只读或规划模式，实际权限由适配器控制。')}
           任务会自动调用所选 Agent，可能消耗额度。{current && !current.base && '此项目没有 Git 隔离，Agent 可直接修改本地文件。'}

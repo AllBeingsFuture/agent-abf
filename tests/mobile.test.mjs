@@ -223,34 +223,16 @@ test('mobile diff requires a Git task and opt-in, is bounded, and rechecks acces
   assert.equal((await read(info)).status, 410)
 })
 
-test('review summaries require a separate grant and exclude patches, raw PR data and unrelated replies', async t => {
+test('retired review grants never share historical notes or PR data', async t => {
   const { engine, task } = fixture(t)
   task.role = 'worker'
-  task.pr = { number: 19, state: 'OPEN', ci: 'failed', review: 'APPROVED',
-    failures: 'secret failures', checks: 'secret checks', feedback: 'secret feedback', checkedAt: 123 }
-  const review = { role: 'reviewer', phase: 'done', project: task.project, origin: task.id,
-    messages: [{ role: 'user', text: 'secret patch' }, { role: 'agent', text: 'x'.repeat(2001) }] }
-  engine.state.tasks.push(
-    { ...review, id: 'manual', updated: 1 },
-    { ...review, id: 'auto', updated: 2, autoReviewRun: true, reviewResult: { issues: ['review note'] } },
-    ...[{ archived: true }, { origin: 'two' }, { project: 'b' }, { phase: 'running' }, { folded: true }]
-      .map((extra, i) => ({ ...review, ...extra, id: 'other' + i, updated: 10 + i,
-        reviewResult: { issues: ['secret result'] } })),
-  )
-  const start = reviews => mobile(engine, { action: 'start', id: task.id, reviews })
-  const off = await start(false)
-  assert.equal((await (await invoke(off)).json()).summary, undefined)
-  closeMobile()
-  const info = await start(true)
+  task.pr = { number: 19, state: 'OPEN', feedback: 'secret feedback' }
+  engine.state.tasks.push({ id: 'old', role: 'reviewer', phase: 'done', project: task.project,
+    origin: task.id, messages: [{ role: 'agent', text: 'secret note' }] })
+  const info = await mobile(engine, { action: 'start', id: task.id, reviews: true })
+  assert.equal(info.reviews, undefined)
   const data = await (await invoke(info)).json()
-  assert.equal(data.diff, false)
-  assert.equal(data.reply, false)
-  assert.equal(data.remaining, undefined)
-  assert.equal(data.summary.pull.number, 19)
-  assert.equal(data.summary.reviews.length, 2)
-  assert.equal(data.summary.reviews[0].text, 'review note')
-  assert.equal(data.summary.reviews[1].text.length, 2000)
-  assert.equal(data.summary.reviews[1].truncated, true)
+  assert.equal(data.summary, undefined)
   assert.ok(!JSON.stringify(data).includes('secret'))
 })
 

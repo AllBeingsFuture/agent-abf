@@ -13,13 +13,17 @@ test('built-in prompt catalogs contain no Chinese text', () => {
 
 test('worktree delivery instructions are scoped to branch workers and preserve custom rules', () => {
   const instructions = task => Engine.prototype.sessionInstructions(task)
-  const task = { role: 'worker', branch: 'relay/task', workflow: { rules: '保留我的规则' } }
+  const task = { role: 'worker', branch: 'relay/task', base: 'main', workflow: { rules: '保留我的规则' } }
   const policy = instructions(task)
   assert.match(policy, /保留我的规则/)
   assert.match(policy, /Never push directly from this worktree/)
-  assert.match(policy, /Commit on the task branch, merge into the local target branch, then push from that local branch/)
+  assert.match(policy, /only when the user explicitly requests that operation/)
+  assert.match(policy, /A merge request alone does not authorize a push/)
+  assert.match(policy, /"branch":"relay\/task","base":"main"/)
+  assert.match(policy, /commit on the task branch, merge into the local target branch, then push from that local branch/)
   assert.match(policy, /uncommitted changes or conflicts, stop delivery/)
-  for (const other of [{ role: 'reviewer' }, { role: 'lead' }, { branch: '' }, { competition: {} }])
+  for (const other of [{ role: 'reviewer' }, { role: 'lead' }, { branch: '' }, { competition: {} },
+    { scheduleId: 'daily' }, { github: { sha: 'pin' } }, { legacyImport: {} }, { workflow: { codexMode: 'read-only' } }])
     assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree/)
 })
 

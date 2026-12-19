@@ -24,7 +24,7 @@ node scripts/headless.mjs
 将下面的 PROJECT 替换为项目 ID。用 `auto` 开启自动编排，主助手可直接处理需求，按需分派独立任务并检查结果。这里选择 Codex 作为主助手、Claude 执行子任务。开启 `manual` 只在启动子任务前等待确认，主助手可以先修改文件。Git 项目使用独立工作区，普通文件夹共享目录。保留 `team: true` 且省略 `auto` 可使用只读规划助手固定拆分任务。
 
 ```json
-{"op":"create","project":"PROJECT","auto":true,"manual":true,"workflow":{"planner":"codex","executor":"claude","reviewer":"codex","autoReview":true,"maxFixes":1},"text":"检查最近改动并修复回归问题"}
+{"op":"create","project":"PROJECT","auto":true,"manual":true,"workflow":{"planner":"codex","executor":"claude","maxFixes":1},"text":"检查最近改动并修复回归问题"}
 ```
 
 用返回的任务 ID 替换 TASK。先查看任务的计划、执行状态、回复和待审批选项，确认无误后再发送对应操作。只有计划处于待确认状态时才需要 `launch`。

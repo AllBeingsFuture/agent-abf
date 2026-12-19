@@ -8,6 +8,7 @@ import { GitHubWrite } from './GitHubWrite'
 import './github-detail.css'
 
 type Props = {
+  inTask?: boolean
   project: string; repo: string; kind: GitHubSource['kind']; number: number
   onDraft: (draft: GitHubDraft) => void; refresh: number; onChange?: () => void
 }
@@ -112,7 +113,7 @@ function LoadDetail(props: Props) {
   </>
 }
 
-function Content({ project, repo, kind, number, data, onDraft, onChange }:
+function Content({ inTask, project, repo, kind, number, data, onDraft, onChange }:
   Props & { data: Data; onChange: () => void }) {
   const [tab, setTab] = useState('概览')
   const [error, setError] = useState('')
@@ -250,16 +251,16 @@ function Content({ project, repo, kind, number, data, onDraft, onChange }:
       {detail?.truncated && <div className="ghAssignees">部分内容已截断，请在 GitHub 查看完整记录。</div>}
     </div>
     <div className="ghDetailActions">
-      {kind !== 'run' && detail && <GitHubWrite project={project} repo={repo} kind={kind}
+      {!inTask && kind !== 'run' && detail && <GitHubWrite project={project} repo={repo} kind={kind}
         item={detail} onChange={onChange} />}
       {activeLog?.include && <button onClick={() => setLog({ ...activeLog, include: false })}>
         移除附加日志</button>}
       <span className="spacer" />
-      {pr && <button className={needsFix ? 'secondary' : 'primary'}
+      {!inTask && pr && <button className={needsFix ? 'secondary' : 'primary'}
         title={!isSha(sha) || !isSha(detail?.baseSha) ? '缺少基准或目标提交，请刷新。' : '生成只读审查草稿'}
         disabled={!isSha(sha) || !isSha(detail?.baseSha)}
         onClick={() => onDraft(draft(source, data, true, activeLog))}>审查 PR</button>}
-      {(!pr || needsFix) && <button className="primary" title="生成任务草稿"
+      {(inTask || !pr || needsFix) && <button className="primary" title="生成任务草稿"
         disabled={kind !== 'issue' && !isSha(sha)}
         onClick={() => onDraft(draft(source, data, false, activeLog))}>
         {needsFix ? '修复' : '交给 Agent'}

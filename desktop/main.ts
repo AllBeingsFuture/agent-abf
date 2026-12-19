@@ -11,7 +11,7 @@ import type { State } from './shared.js'
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const ops = new Set(
-  'state usage notices forkOptions fork changes draft editQueue discover probe auth claudeLogin create adapter remove diff permission answer stop resume send fresh done launch model loadControls review refresh commit merge publish workflow config handoff teamAdd unqueue chat session manageProject fileList fileArtifacts fileRead fileSave cleanupTree schedule terminal issues extensions mobile notifications projectMemory sidechat competitionWinner compareAgain insights devserver localBranches reviewSettings setupSettings'.split(
+  'state usage notices forkOptions fork changes draft editQueue discover probe auth claudeLogin create adapter remove diff permission answer stop resume send fresh done launch model loadControls refresh workflow config handoff teamAdd unqueue chat session manageProject fileList fileArtifacts fileRead fileSave schedule terminal issues extensions mobile notifications sidechat competitionWinner compareAgain insights devserver localBranches setupSettings'.split(
     ' ',
   ),
 )
@@ -77,10 +77,6 @@ function send(op: string, d?: any) {
 }
 const confirm: Record<string, string> = {
   claudeLogin: '打开浏览器登录 Claude？登录成功后会更新本机 Claude Code 使用的账号。',
-  commit: '将此工作区内全部未忽略的更改提交到任务分支？请先在差异中检查文件，尤其是密钥和配置。',
-  merge: '将任务分支合并到本地目标分支？分支已分叉时将生成合并提交。',
-  publish: '推送任务分支到 origin 并在 GitHub 创建或更新 PR？PR 正文会包含 Agent 的最后一条回复。',
-  cleanupTree: '清理已合并的工作区或未改动的 导入快照？分支和会话记录会保留。',
   adapter: '允许 abf 启动此本地程序？它拥有你当前账户的访问权限。只添加可信的 ACP 服务。',
 }
 ipcMain.handle('relay:call', async (e, op, d = {}) => {
@@ -93,7 +89,6 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     throw Error('无效窗口')
   if (op === 'preview') return previews.command(win, d)
   if (op === 'fileReferences') return send(op, { id: d.id })
-  if (op === 'previewPull' || op === 'trackPull') return send(op, d)
   if (op === 'device') {
     const task = current.tasks.find(t => t.id === d.id)
     if (!task?.cwd || task.archived || task.role !== 'worker' || !win.isVisible())
@@ -209,7 +204,6 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
   }
   if (!ops.has(op)) throw Error('不支持的操作')
   if (Object.hasOwn(confirm, op)) {
-    const t = current.tasks.find((x) => x.id === d.id)
     const r = await dialog.showMessageBox(win, {
       type: 'question',
       buttons: ['取消', '确认'],
@@ -219,9 +213,7 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       detail:
         op === 'claudeLogin'
           ? '如果已有可用的登录状态，可以直接新建任务。'
-          : op === 'adapter'
-            ? d.exe + ' ' + d.args.join(' ')
-            : [t?.title, t?.branch + ' → ' + t?.base, t?.cwd].join('\n'),
+          : d.exe + ' ' + d.args.join(' '),
     })
     if (!r.response) return false
   }

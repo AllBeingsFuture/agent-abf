@@ -1,5 +1,5 @@
 import { useRef, useState, useLayoutEffect } from 'react'
-import { Check, ChevronRight, Infinity as InfinityIcon, LoaderCircle } from 'lucide-react'
+import { Check, ChevronRight, Infinity as InfinityIcon } from 'lucide-react'
 import type { Task, SessionControl } from '../desktop/shared'
 import './model-picker.css'
 
@@ -10,7 +10,7 @@ const levels = new Map([
 const levelName = (name: string) => levels.get(name.toLowerCase()) ?? name
 
 type Props = {
-  task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session' | 'contextUsage'>
+  task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session'>
   disabled: boolean
   pending: boolean
   change: (op: string, data: object) => Promise<unknown>
@@ -58,17 +58,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
     if (modelId !== task.model && !disabled && !pending) void change('model', { model: modelId })
   }
 
-  const ctx = task.contextUsage
-  const usage = ctx && ctx.size > 0 ? Math.min(1, ctx.used / ctx.size) : undefined
   return <>
-    <span className="modelUsage" title={usage == null ? '等待 Agent 上报上下文用量' : '上下文已用 ' + Math.round(usage * 100) + '%'}>
-      {pending ? <LoaderCircle size={14} className="modelSpinner" /> :
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" strokeWidth="2.5" aria-hidden="true">
-          <circle cx="8" cy="8" r="6" stroke="currentColor" opacity=".3" />
-          <circle cx="8" cy="8" r="6" stroke="currentColor" pathLength="1"
-            strokeDasharray={`${usage ?? 0} 1`} transform="rotate(-90 8 8)" />
-        </svg>}
-    </span>
     <button className="modelTrigger" popoverTarget="modelSettings"
       title={disabled ? '当前任务处理中，结束后可切换' : label}
       aria-label={'模型设置 · ' + label} disabled={disabled || pending} aria-busy={pending}>

@@ -39,7 +39,6 @@ output { display:block; font-size:.9rem }
 <small id="expires"></small>
 <p><button class="alt" id="notify" hidden>开启状态提醒</button><button class="alt" id="diff" hidden>查看代码差异</button></p>
 <pre hidden id="patch"></pre>
-<details id="reviews" hidden><summary>PR 与审查摘要</summary><div id="report"></div></details>
 <details id="request" hidden><summary>提交新任务</summary>
 <form id="proposal">
 <small>发送到同一项目。在 Mac 上核对并确认后才会启动。</small>
@@ -88,26 +87,10 @@ function reset() {
   el('patch').hidden = el('phase').hidden = true
   el('draft').value = ''
   el('brief').value = ''
-  el('reviews').open = el('request').open = false
-  for (const id of ['title','phase','messages','question','approvals','patch','report','remaining','receipt']) el(id).replaceChildren()
+  el('request').open = false
+  for (const id of ['title','phase','messages','question','approvals','patch','remaining','receipt']) el(id).replaceChildren()
 }
 ${mobileQuestion}
-function renderReport(summary) {
-  el('reviews').hidden = !summary
-  const report = el('report')
-  report.replaceChildren()
-  if (!summary) return
-  const p = summary.pull
-  const ci = { passed:'通过', pending:'等待中', failed:'失败', none:'无检查' }
-  const review = { APPROVED:'已批准', CHANGES_REQUESTED:'要求修改', REVIEW_REQUIRED:'等待审查' }
-  if (p) report.append(node('p', ['PR #' + p.number, p.state, 'CI ' + (ci[p.ci] || '未知'),
-    review[p.review] || p.review, p.at && new Date(p.at).toLocaleString()].filter(Boolean).join(' · ')))
-  for (const item of summary.reviews) {
-    report.append(node('small', (item.auto ? '自动' : '手动') + '审查 · ' + new Date(item.at).toLocaleString()),
-      node('pre', item.text + (item.truncated ? '\n… 已截断' : '')))
-  }
-  if (!p && !summary.reviews.length) report.append(node('p', '暂无关联 PR 或已完成的审查。'))
-}
 function render(data) {
   el('login').hidden = true
   document.querySelector('main').hidden = false
@@ -121,7 +104,6 @@ function render(data) {
   expiry = setTimeout(() => { reset(); el('error').textContent = '共享已到期。' }, Math.max(0, data.expires - Date.now()))
   el('reply').hidden = !data.reply
   renderQuestion(data.question)
-  renderReport(data.summary)
   el('request').hidden = data.remaining == null
   el('proposal').hidden = !data.remaining
   el('remaining').textContent = data.remaining ? '剩余 ' + data.remaining + ' 个' : ''

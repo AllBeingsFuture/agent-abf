@@ -1,3 +1,4 @@
+import { workspaceView } from './workspace-view.mjs'
 // Exercise local tasks, device preview and session recovery in an isolated profile.
 import { git } from '../build/git.js'
 import assert from 'node:assert/strict'
@@ -48,7 +49,7 @@ const snap = async name => {
 const call = (op, d) => page.evaluate(([op,d]) => window.relay.call(op,d), [op,d])
 const button = name => page.getByRole('button', { name, exact: true })
 const nav = name => page.locator('.sidebar nav').getByText(name, { exact: true }).click()
-const tab = name => page.locator('.thread > .tabs').getByText(name, { exact: true }).click()
+const tab = name => workspaceView(page, name)
 async function form(name) {
   const panel = page.getByLabel('Agent 提问', { exact: true })
   await panel.waitFor()

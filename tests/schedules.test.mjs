@@ -161,7 +161,7 @@ test('manual report preserves pause, continues only the originally scheduled age
   assert.equal(await run(friday), '1')
   const task = state.tasks[0]
   assert.equal(task.workflow.codexMode, 'read-only')
-  assert.equal(task.workflow.autoReview, false)
+  assert.equal(task.workflow.autoReview, undefined)
   assert.equal(task.workflow.testCommand, '')
   assert.equal(task.workflow.setupCommand, '')
   assert.equal(task.scheduleId, id)

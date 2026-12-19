@@ -72,7 +72,7 @@ export function InboxPage({ state, pending, history, toggle, open, call }: Props
       </div>)}
       {!rows.length && <div className="blank">{onlyUnread ? '没有未读通知' : '暂无通知记录'}</div>}
     </> : <>
-      <p>等待回答或授权的任务优先显示。这里也会列出暂停、计划确认、超时和审查中发现的问题。</p>
+      <p>等待回答或授权的任务优先显示。这里也会列出暂停、计划确认、超时和测试失败。</p>
       {active.map(t => <div className="inboxRow" key={t.id}>
         <button className="inboxTarget" onClick={() => open(t)}>
           <span className="noticeStatus attention"><CircleDot size={13} />{taskStatus(t).label}</span>

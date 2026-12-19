@@ -1,8 +1,6 @@
-import { drafts } from './prompts'
 import { useEffect, useState } from 'react'
-import { GitBranch, RefreshCw, ShieldCheck } from 'lucide-react'
-import type { Agent, Project, Task, Workflow } from '../desktop/shared'
-import { phases } from '../desktop/shared'
+import { GitBranch, RefreshCw } from 'lucide-react'
+import type { Project, Task, Workflow } from '../desktop/shared'
 import './workflow.css'
 
 type Options = { workflow: Workflow; update: (change: Workflow) => void }
@@ -41,7 +39,6 @@ const roles = [
   { key: 'rules', name: '通用', model: undefined, hint: '所有角色共享，例如使用中文汇报验证结果' },
   { key: 'plannerRules', name: '规划', model: 'plannerModel', hint: '例如先检查现有实现，再按模块分工' },
   { key: 'workerRules', name: '执行', model: 'model', hint: '例如新增功能时补充集成测试' },
-  { key: 'reviewerRules', name: '审查', model: 'reviewerModel', hint: '例如优先检查兼容性和数据丢失风险' },
 ] as const
 
 export function RoleDefaults({ workflow, update, git }: Options & { git: boolean }) {
@@ -61,7 +58,7 @@ export function RoleDefaults({ workflow, update, git }: Options & { git: boolean
       <input type="text" maxLength={512} placeholder="使用该角色的默认模型" value={workflow[model] ?? ''}
         onChange={e => update({ [model]: e.target.value })}/>
     </label>}
-    <span className="hint">自动编排的主助手使用规划模型，同时遵循规划和执行规则。竞技评审使用规划 Agent 和审查规则。</span>
+    <span className="hint">自动编排的主助手使用规划模型，同时遵循规划和执行规则。</span>
     {git && <label>工作区初始化命令（可选）
       <input type="text" placeholder="例如 npm ci" maxLength={1024} value={workflow.setupCommand ?? ''}
         onChange={e => update({ setupCommand: e.target.value })}/>
@@ -96,55 +93,5 @@ export function SetupStatus({ task, action }: { task: Task; action: Action }) {
       </button>}
       <span>点「继续任务」重试保存的命令。可清空后跳过初始化。</span>
     </>}
-  </div>
-}
-
-export function ReviewPanel({ task, agents, reviews, busy, action, open, insert }: {
-  task: Task; agents: Agent[]; reviews: Task[]; busy: boolean; action: Action
-  open: (task: Task) => void; insert: (text: string) => void
-}) {
-  const workflow = task.workflow
-  const [enabled, enable] = useState(!!workflow?.autoReview)
-  const [reviewer, choose] = useState(workflow?.reviewer ?? '')
-  const [maxFixes, limit] = useState(workflow?.maxFixes ?? 1)
-  const changed = enabled !== !!workflow?.autoReview || reviewer !== (workflow?.reviewer ?? '') ||
-    maxFixes !== (workflow?.maxFixes ?? 1)
-  return <div className="sessionReviews form">
-    <label className="inline"><input type="checkbox" checked={enabled} disabled={busy}
-      onChange={e => enable(e.target.checked)} />本会话自动审查</label>
-    <label>审查者
-      <select value={reviewer} disabled={busy} onChange={e => choose(e.target.value)}>
-        <option value="">跟随执行者</option>
-        {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
-    </label>
-    <label>每轮自动修复上限
-      <select value={maxFixes} disabled={busy} onChange={e => limit(Number(e.target.value))}>
-        {[0, 1, 2, 3].map(n => <option key={n} value={n}>{n ? n + ' 次' : '只报告'}</option>)}
-      </select>
-    </label>
-    <span className="hint">审查从下一轮执行结束后生效。修复次数与测试和 PR 反馈共享，可能消耗模型额度。</span>
-    {changed ? <button className="primary" disabled={busy}
-      onClick={() => action('reviewSettings', { enabled, reviewer, maxFixes })}>仅保存到此会话</button> :
-      <button disabled={busy} className="secondary" onClick={() => action('review', { agent: reviewer || task.agent })}>
-        <ShieldCheck size={15}/>立即审查
-      </button>}
-    <h3>审查记录 · {reviews.length}</h3>
-    {!reviews.length && <span className="hint">手动与自动审查的结果会出现在这里。</span>}
-    {reviews.map(r => {
-      const result = r.reviewResult
-      const reply = result ? result.issues.join('\n') : r.messages.findLast(m => m.role === 'agent')?.text
-      const state = result ? result.issues.length ? result.issues.length + ' 条意见' : '未发现问题' : phases[r.phase]
-      return <section className="reviewEntry" key={r.id}>
-        <div className="row"><strong>{r.autoReviewRun ? '自动' : '手动'} · {agents.find(a => a.id === r.agent)?.name}</strong>
-          <span>{state}</span></div>
-        <small>AG-{r.seq} · {new Date(r.updated).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</small>
-        {(r.error || reply) && <pre>{(r.error || reply)?.slice(0, 8000)}</pre>}
-        <div className="row">
-          <button disabled={r.archived || r.folded} onClick={() => open(r)}>{r.archived || r.folded ? '已归档' : '查看会话'}</button>
-          {reply && r.phase === 'done' && <button onClick={() => insert(drafts.findings + reply.slice(0, 8000))}>加入草稿</button>}
-        </div>
-      </section>
-    })}
   </div>
 }
