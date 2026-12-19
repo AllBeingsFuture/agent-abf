@@ -14,14 +14,14 @@ export function Team({ t, state, open, call }: {
   const [agent, choose] = useState(t.workflow?.executor || t.agent)
   const [saving, save] = useState(false)
   const lead = t.parent ? state.tasks.find(c => c.id === t.parent) : t
-  if (!lead || lead.role !== 'lead') return null
+  if (!lead || (!lead.auto && lead.role !== 'lead')) return null
   if (t.parent) return <button className="teamBack" onClick={() => open(lead)}>
     返回主对话 · {lead.title}<ChevronRight size={14}/></button>
   const group = state.tasks.filter(c => c.parent === lead.id && !c.archived).reverse()
   if (!group.length) return null
   const log = lead.teamLog || []
   const finished = group.filter(c => ['done','review'].includes(c.phase)).length
-  const canAdd = !lead.summary && (lead.phase === 'team' || lead.coordinating) && group.length < 6
+  const canAdd = !lead.summary && !lead.autoReviewId && (lead.phase === 'team' || lead.coordinating) && group.length < 6
   async function add() {
     if (saving || !brief.trim()) return
     save(true)
@@ -33,6 +33,7 @@ export function Team({ t, state, open, call }: {
   }
   return <details className="teamPanel" open>
     <summary>协作团队 · {finished}/{group.length} 已返回　{log.length} 条消息</summary>
+    {lead.auto && lead.branch && <div>子任务在独立分支上执行，验收后需分别交付。</div>}
     {group.map(c => <div className="teamMember" key={c.id}>
       <button onClick={() => open(c)} title={c.title}>
         <small>AG-{c.seq}</small><strong>{c.title}</strong>

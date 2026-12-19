@@ -96,6 +96,8 @@ export type Task = {
   competition?: { base: string; winner?: string; comparing?: boolean }
   proposalBase?: string
   teamTemplate?: boolean
+  auto?: { work?: string; verifying?: boolean }
+  teamBase?: string
   coordinating?: boolean
   teamLog?: { from: number; to: number; text: string; time: number; key: string; status: 'queued' | 'sent' | 'cancelled' }[]
   workflow?: Workflow

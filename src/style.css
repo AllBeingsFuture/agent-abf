@@ -916,6 +916,8 @@ h3 {
 .modes button {
   flex: 1;
   height: 40px;
+  padding: 0 6px;
+  white-space: nowrap;
 }
 .modes .sel {
   border-color: var(--blue);

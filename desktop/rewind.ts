@@ -7,7 +7,7 @@ type Cursor = { anchor: Message; after: boolean; allowed: boolean; token: string
 const stale = () => Error('回退位置已失效，请检查当前会话。')
 export function rewindable(t: Task) {
   const w = t.workflow
-  return t.role === 'worker' && !t.parent && !t.scheduleId && !t.competition && !t.autoReviewId &&
+  return t.role === 'worker' && !t.parent && !t.teamLog && !t.scheduleId && !t.competition && !t.autoReviewId &&
     !w?.autoReview && !w?.testCommand && !w?.autoCI && !w?.autoFeedback && !w?.autoConflict
 }
 

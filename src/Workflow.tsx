@@ -61,7 +61,7 @@ export function RoleDefaults({ workflow, update, git }: Options & { git: boolean
       <input type="text" maxLength={512} placeholder="使用该角色的默认模型" value={workflow[model] ?? ''}
         onChange={e => update({ [model]: e.target.value })}/>
     </label>}
-    <span className="hint">每个角色只接收通用和自己的规则。竞技评审使用规划 Agent 和审查规则。</span>
+    <span className="hint">自动编排的主助手使用规划模型，同时遵循规划和执行规则。竞技评审使用规划 Agent 和审查规则。</span>
     {git && <label>工作区初始化命令（可选）
       <input type="text" placeholder="例如 npm ci" maxLength={1024} value={workflow.setupCommand ?? ''}
         onChange={e => update({ setupCommand: e.target.value })}/>

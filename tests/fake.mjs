@@ -186,7 +186,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue
     }
     if (p.includes('verify-load') && !loaded) process.exit(2)
-    if (p.includes('read-only project coordinator'))
+    const auto = p.match(/ABF_AUTO_[a-f0-9-]+/)?.[0]
+    if (auto && p.endsWith('planning fixture'))
+      finish(id, 'I can delegate two independent changes.\n' + auto + ' ' + JSON.stringify({
+        tasks: ['a', 'b'].map(title => ({ title, brief: 'code-' + title, agent: 'codex' })),
+      }))
+    else if (p.includes('read-only project coordinator'))
       finish(
         id,
         JSON.stringify({

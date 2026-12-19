@@ -1,4 +1,4 @@
-import { planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
+import { autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
 import { projectMemory, memoryContext } from './projectMemory.js'
 import { projectGroup } from './projectGroups.js'
 import { insights } from './insights.js'
@@ -10,7 +10,7 @@ import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers } from './devserver.js'
 import { defaultTaskMode, initialCodexMode, isCodexMode, readMode } from './permissions.js'
-import { roster, teamPrompt, outgoing } from './team.js'
+import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
 import { prepareCompetition, queueComparison, comparisonPrompt } from './competition.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
@@ -40,34 +40,9 @@ import { mkdirSync, existsSync, accessSync, constants } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
 import { project, workspace, diff, diffSnapshot, deliver, pull, localBranches, localHead } from './git.js'
-import type { Workflow, State, Task, Agent, PlanStep, Phase, Project } from './shared.js'
+import type { Workflow, State, Task, Phase, Project } from './shared.js'
 
-export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
-  const json = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)
-  let items
-  try {
-    items = JSON.parse(json).tasks
-  } catch {}
-  if (!Array.isArray(items) || !items.length || items.length > 6)
-    throw Error('主助手没有返回有效的任务列表，请重试。')
-  return items.map((s, i) => {
-    if (
-      typeof s?.brief !== 'string' ||
-      !s.brief.trim() ||
-      typeof s.title !== 'string' ||
-      !s.title.trim() ||
-      !agents.some((a) => a.id === s.agent) ||
-      (s.after != null && (!Number.isInteger(s.after) || s.after < 1 || s.after > i))
-    )
-      throw Error('任务内容、依赖或 Agent 无效，请重试。')
-    return {
-      title: s.title.slice(0, 100),
-      brief: s.brief.slice(0, 24000),
-      agent: s.agent,
-      after: s.after || undefined,
-    }
-  })
-}
+export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
 export class Engine {
@@ -285,6 +260,7 @@ export class Engine {
       : t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
     return [
       t.workflow?.rules && prompts.projectRules + t.workflow.rules,
+      t.auto && t.workflow?.plannerRules && prompts.roleRules + t.workflow.plannerRules,
       roleRules && prompts.roleRules + roleRules,
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
@@ -541,24 +517,44 @@ export class Engine {
     const list = executor ? [executor] : ['codex', 'claude', t.agent]
     return planPrompt(executor || t.agent, list, t.pending)
   }
+  private slots(t: Task) {
+    return 6 - this.state.tasks.filter(c => c.parent === t.id).length
+  }
   launch(t: Task) {
     if (!t.steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
+    if (t.steps.length > this.slots(t)) throw Error('每组最多 6 个子任务。')
+    if (t.auto && t.steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
     for (const step of t.steps) this.agent(step.agent)
     const made: Task[] = []
-    const images = (t.competition || t.teamTemplate) && t.pendingImages
+    const images = (t.competition || t.teamTemplate || t.auto) && t.pendingImages
       ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview }))
       : []
     for (const step of t.steps) {
       const options = t.competition ? { ...t.workflow, executor: step.agent, model: step.model } : t.workflow
       const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', options)
       child.parent = t.id
+      if (t.auto && t.start) child.teamBase = t.start
       if (t.competition) child.proposalBase = t.competition.base
       if (images.length) child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
       if (step.after) child.after = made[step.after - 1].id
       made.push(child)
     }
     t.phase = 'team'
-    if (!t.competition) t.teamLog = []
+    if (!t.competition) t.teamLog ??= []
+    if (t.auto) {
+      delete t.rewindPoints
+      this.attachments.remove(t.id, t.pendingImages)
+      t.pendingImages = undefined
+      t.summary = false
+      t.auto.verifying = false
+      t.messages.push({ role: 'system', text: '已分派给 ' + made.map(c => 'AG-' + c.seq).join('、') + (t.auto.work ? '，主助手继续并行处理。' : '。') })
+      if (t.auto.work) {
+        t.pending = parallelPrompt(t.auto.work)
+        t.phase = 'queued'
+        delete t.auto.work
+      }
+      delete t.steps
+    }
     this.save()
   }
   private unpark(id: string) {
@@ -656,7 +652,7 @@ export class Engine {
   }
   private teamReply(t: Task, reply: string, token: string) {
     const members = roster(this.state, t)
-    const leader = members.find(m => m.role === 'lead')
+    const leader = members.find(m => m.role === 'lead' || m.auto)
     if (!leader || leader.summary || !leader.teamLog) return
     const { body, messages } = outgoing(reply, token)
     if (!messages.length) return
@@ -664,7 +660,7 @@ export class Engine {
     if (last?.role === 'agent' && last.text === reply) last.text = body || '已处理协作请求。'
     for (const { to, text } of messages) {
       const target = members.find(m => m.seq === to)
-      if (!target || target === t || target.phase === 'done' || this.busy.has(target.id) ||
+      if (!target || target === t || target.phase === 'done' || target.phase === 'failed' || this.busy.has(target.id) ||
           leader.teamLog.length >= 24 || (target.followups?.length ?? 0) >= 12) {
         t.messages.push({ role: 'system', text: '未投递给 AG-' + to + '，目标不可用或已达到通信上限。' })
         continue
@@ -733,8 +729,15 @@ export class Engine {
       let text = t.pending
       const plan = t.role === 'lead' && !t.summary && !t.coordinating
       const leader = t.parent ? this.task(t.parent) : t
-      const token = leader.teamLog && !leader.summary && (t.coordinating || t.parent)
+      const token = leader.teamLog && !leader.summary && (t.coordinating || t.parent || t.auto)
         ? 'ABF-' + randomUUID() : ''
+      const autoToken = t.auto && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
+      const available = autoToken ? this.state.agents.filter(a => t.workflow?.executor ? a.id === t.workflow.executor
+        : [t.agent, 'codex', 'claude'].includes(a.id)) : []
+      if (t.auto?.verifying) {
+        text = await teamVerification(this.state, t)
+        if (!active(t.phase)) return
+      }
       if (plan) text = this.plan(t)
       else if (t.competition?.comparing) {
         text = await comparisonPrompt(t, this.state.tasks)
@@ -745,23 +748,50 @@ export class Engine {
       if (t.handoff)
         text = prompts.handoff +
           t.handoff + prompts.request + text
-      if (token) text = teamPrompt(this.state, t, token) + prompts.original +
-        leader.messages[0].text.slice(0, 4000) + prompts.request + text
+      if (token) {
+        const request = leader.auto ? leader.messages.findLast(m => m.role === 'user' && !m.steered) : undefined
+        text = teamPrompt(this.state, t, token) + prompts.original +
+          (request || leader.messages[0]).text.slice(0, 4000) + prompts.request + text
+      }
+      if (autoToken) text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), !!t.branch || t.project === 'chat') + prompts.task + text
       text = memoryContext(this, t.project) + text
       const images = this.attachments.load(t.id, t.pendingImages)
       const usage = await this.prompt(t, link, text, images)
       if (!active(t.phase)) return
+      t.handoff = undefined
+      t.turnUsage = usage
+      const last = t.messages.slice(from).findLast(m => m.role === 'agent')
+      if (autoToken && t.auto && last) {
+        const next = assignment(last.text, autoToken, available)
+        if (next) {
+          if (next.steps.length > this.slots(t)) throw Error('每组最多 6 个子任务。')
+          last.text = next.body || '已拟定分工。'
+          t.steps = next.steps
+          t.auto.work = next.work
+          t.auto.verifying = false
+          t.phase = 'plan'
+          if (!t.manual) this.launch(t)
+          return
+        }
+      }
       this.attachments.remove(t.id, t.pendingImages)
       t.pendingImages = undefined
       if (t.competition) t.competition.comparing = false
-      t.handoff = undefined
-      t.turnUsage = usage
       const reply = t.messages
         .slice(from)
         .filter((m) => m.role === 'agent')
         .map((m) => m.text)
         .join('')
-      if (token) this.teamReply(t, reply, token)
+      if (token && last) this.teamReply(t, last.text, token)
+      if (t.auto && token) {
+        const verified = t.auto.verifying && this.teamReady(t) && !t.followups?.some(item => item.sender)
+        t.auto.verifying = false
+        if (!verified) {
+          t.phase = 'team'
+          return
+        }
+        t.summary = true
+      }
       if (t.coordinating) {
         t.coordinating = false
         t.phase = 'team'
@@ -863,6 +893,11 @@ export class Engine {
   }
   private prepareFollowup(t: Task, item: Followup) {
     if (t.competition) t.competition.comparing = false
+    if (t.auto) {
+      delete t.auto.verifying
+      delete t.auto.work
+      delete t.steps
+    }
     this.preview?.prepare(t, item)
     this.attachments.remove(t.id, t.pendingImages)
     if (item.sender) this.markDelivery(t, item.id, 'sent')
@@ -874,6 +909,11 @@ export class Engine {
       : { role: 'user', text: item.text, images: item.images })
     t.phase = 'queued'
   }
+  private teamReady(t: Task) {
+    return this.state.tasks.every(c => c.parent !== t.id || c.archived ||
+      (!this.jobs.has(c.id) && !this.busy.has(c.id) && (c.phase === 'failed' ||
+        (!c.followups?.length && ['review', 'done'].includes(c.phase)))))
+  }
   pump() {
     if (this.quitting) return
     for (const t of this.state.tasks) {
@@ -882,6 +922,16 @@ export class Engine {
         this.prepareFollowup(t, t.followups.shift()!)
     }
     for (const t of this.state.tasks) {
+      // Auto leads remain ordinary workers, including when waiting on an automatic review.
+      if (t.auto && t.phase === 'team' && !t.autoReviewId && !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
+        if (t.followups?.length) this.prepareFollowup(t, t.followups.shift()!)
+        else if (this.teamReady(t)) {
+          t.auto.verifying = true
+          t.phase = 'queued'
+          t.messages.push({ role: 'system', text: '子任务已结束，主助手正在检查结果。' })
+        }
+        continue
+      }
       if (t.archived || t.role !== 'lead' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
       if (((t.phase === 'team' && !t.competition) || t.phase === 'done') && t.followups?.length) {
         t.coordinating = !t.summary
@@ -986,8 +1036,9 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       if (!text) throw Error('请输入消息。')
-      const chat = this.create('chat', d.agent, '', text, d.team ? 'lead' : 'worker')
-      chat.manual = !!d.team
+      const chat = this.create('chat', d.agent, '', text, d.team && !d.auto ? 'lead' : 'worker')
+      if (d.auto) chat.auto = {}
+      chat.manual = !!(d.team || d.auto)
       chat.pendingImages = chat.messages[0].images = this.attachments.store(chat.id, images)
       this.save()
       if (desktop && typeof d.draftVersion === 'string') this.drafts.remove('new-chat', d.draftVersion)
@@ -1130,8 +1181,9 @@ export class Engine {
       const p = this.project(d.project)
       if (!d.text?.trim()) throw Error('请输入任务')
       if (d.gitlab) throw Error('此导入来源已停用。')
-      if (d.github && (!desktop || d.team || d.contenders || d.template))
+      if (d.github && (!desktop || d.team || d.auto || d.contenders || d.template))
         throw Error('GitHub 导入请使用桌面端单 Agent 任务。')
+      if (d.auto && (d.contenders || d.template)) throw Error('请选择一种团队模式。')
       const workflow = this.workflow(d.workflow, d.github ? {
         rules: p.workflow?.rules, workerRules: p.workflow?.workerRules,
         reviewerRules: p.workflow?.reviewerRules, codexMode: 'read-only',
@@ -1154,11 +1206,16 @@ export class Engine {
         workflow.executor = undefined
         workflow.model = undefined
       }
-      const agent = (d.team ? workflow.planner : workflow.executor) || d.agent
-      if ((d.team && !workflow.executor) || (!d.team && agent === 'codex') || workflow.executor === 'codex')
+      const leadOnly = d.team && !d.auto
+      const agent = (d.team || d.auto ? workflow.planner : workflow.executor) || d.agent
+      if (((d.team || d.auto) && !workflow.executor) || (!leadOnly && agent === 'codex') || workflow.executor === 'codex')
         workflow.codexMode ??= defaultTaskMode
       const images = this.attachments.validate(d.images)
-      const t = this.create(p.id, agent, d.title || '', d.text.trim(), d.team ? 'lead' : 'worker', workflow)
+      const t = this.create(p.id, agent, d.title || '', d.text.trim(), leadOnly ? 'lead' : 'worker', workflow)
+      if (d.auto) {
+        t.auto = {}
+        t.model = workflow.plannerModel
+      }
       if (imported) {
         t.github = imported.source
         t.pr = imported.pull
@@ -1260,12 +1317,13 @@ export class Engine {
       return files(op, t, d)
     if (op === 'teamAdd') {
       if (t.competition) throw Error('竞技开始后不能追加成员。')
-      if (t.role !== 'lead' || t.summary || !(t.phase === 'team' || t.coordinating))
+      if ((!t.auto && t.role !== 'lead') || t.autoReviewId || t.summary || !(t.phase === 'team' || t.coordinating))
         throw Error('仅可向协作中的团队添加成员。')
-      if (this.state.tasks.filter(c => c.parent === t.id).length >= 6) throw Error('每组最多 6 个子任务。')
+      if (!this.slots(t)) throw Error('每组最多 6 个子任务。')
       if (typeof d.text !== 'string' || !d.text.trim() || d.text.length > 24000) throw Error('请输入任务说明。')
       const child = this.create(t.project, d.agent, '', d.text.trim(), 'worker', t.workflow)
       child.parent = t.id
+      if (t.auto && t.start) child.teamBase = t.start
       t.messages.push({role: 'system', text: '已添加 AG-' + child.seq + ' · ' + child.title})
       this.save()
       this.pump()

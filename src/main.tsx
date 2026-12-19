@@ -322,7 +322,7 @@ function Board({
         <div className="empty">
           <Workflow size={36} />
           <h2>从一个需求开始</h2>
-          <p>选择一个 Agent，或让主助手拆分任务并行开发。</p>
+          <p>主助手默认直接处理，遇到适合并行的工作再分派给其他 Agent。</p>
           <button className="primary" onClick={create}>
             <Plus />
             新建任务
@@ -360,8 +360,8 @@ function Board({
                   <button className="card" key={t.id} onClick={() => open(t)}>
                     <div className="cardtop">
                       <span className="mono">AG-{String(t.seq).padStart(3, '0')}</span>
-                      {t.role !== 'worker' && (
-                        <span className="mini">{t.role === 'lead' ? '主助手' : '审查者'}</span>
+                      {(t.auto || t.role !== 'worker') && (
+                        <span className="mini">{t.auto ? '自动编排' : t.role === 'lead' ? '主助手' : '审查者'}</span>
                       )}
                       <span className="spacer" />
                       <span className="age">{ago(t.updated)}</span>
@@ -625,21 +625,21 @@ function NewTask({
   const [id, p] = useState(current || projects[0]?.id || ''),
     [options, configure] = useState<Record<string, WorkflowOptions>>({}),
     [text, x] = useState(draft?.text ?? ''),
-    [team, b] = useState<boolean | undefined>(),
-    [race, setRace] = useState(false),
+    [mode, setMode] = useState<'auto' | 'single' | 'custom' | 'race'>('auto'),
     [candidates, setCandidates] = useState<Contender[]>([{ agent: 'codex' }, { agent: 'claude' }]),
     [steps, setSteps] = useState<PlanStep[]>(),
     [manual, m] = useState(false),
     [busy, s] = useState(false)
   const repo = projects.find((v) => v.id === id)
-  const competing = race && !!repo?.base
-  const multi = !draft && !!repo && (competing || (team ?? !!repo.base))
+  const competing = mode === 'race' && !!repo?.base
+  const auto = !draft && mode === 'auto'
+  const multi = !draft && !!repo && mode !== 'single'
   const contenders = competing ? candidates : undefined
-  const template = multi && !competing ? steps : undefined
+  const template = multi && mode === 'custom' ? steps : undefined
   const custom = contenders || template
   function selectProject(value: string) {
     setSteps(undefined)
-    setRace(false)
+    if (mode === 'race') setMode('auto')
     p(value)
   }
   const media = useImages(toast)
@@ -650,14 +650,14 @@ function NewTask({
     configure({ ...options, [id]: { ...workflow, ...values } })
   }
   const codexMode = workflow.codexMode ?? defaultTaskMode
-  const usesCodex = custom ? custom.some(item => item.agent === 'codex') || (!!template && manual)
-    : !workflow.executor || workflow.executor === 'codex'
   const agent = (multi ? workflow.planner : workflow.executor) || 'codex'
+  const usesCodex = custom ? custom.some(item => item.agent === 'codex') || (!!template && manual)
+    : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
   const agents = store((s) => s.state.agents)
   async function submit() {
     if (busy || media.loading || !repo || !text.trim()) return
     s(true)
-    const task = await call('create', { project: id, agent, text, team: multi, manual: manual && !competing,
+    const task = await call('create', { project: id, agent, text, auto, team: multi && !auto, manual: multi && manual && !competing,
       workflow, images: media.images, contenders, template, github: draft?.source, title: draft?.title })
     if (task) open(task, id)
     s(false)
@@ -707,21 +707,17 @@ function NewTask({
           <div className="hint">请选择可信的本地项目。普通文件夹也支持多 Agent 协作。</div>
         )}
         <div className="modes">
-          {[true, false].map((v) => (
-            <button
-              key={String(v)}
-              disabled={v && !repo}
-              className={!competing && multi === v ? 'sel' : ''}
-              onClick={() => { b(v); setRace(false); setSteps(undefined) }}
-            >
-              {v ? <Users /> : <SquareTerminal />}
-              {v ? '多 Agent 协作' : '单 Agent 执行'}
+          {([
+            ['auto', Bot, '自动编排'], ['single', SquareTerminal, '单 Agent 执行'],
+            ['custom', Users, '自定义团队'], ['race', Trophy, '多模型竞技'],
+          ] as const).map(([key, Icon, label]) => (key !== 'race' || repo?.base) && (
+            <button key={key} disabled={key === 'custom' && !repo} aria-pressed={mode === key}
+              className={mode === key ? 'sel' : ''} onClick={() => { setMode(key); setSteps(undefined) }}>
+              <Icon/>{label}
             </button>
           ))}
-          {repo?.base && <button className={competing ? 'sel' : ''} onClick={() => { setRace(true); setSteps(undefined) }}>
-            <Trophy/>多模型竞技
-          </button>}
-        </div></>}
+        </div>
+        {auto && <div className="hint">主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。</div>}</>}
         <textarea
           autoFocus
           className="prompt"
@@ -739,15 +735,15 @@ function NewTask({
             onImport={value => x(draft => draft ? draft + '\n\n' + value : value)} />}
         </div>
         {competing && <Contestants agents={agents} entries={candidates} update={setCandidates}/>}
-        {multi && !competing && <TeamTemplates key={id} project={id} agents={agents}
+        {multi && mode === 'custom' && <TeamTemplates key={id} project={id} agents={agents}
           executor={workflow.executor || agent} steps={steps} update={setSteps}/>}
         {repo && <div className="roleGrid">
-          {multi && <label>{competing ? '独立评审' : template ? '协调与汇总' : '制定计划'}
+          {multi && <label>{auto ? '主助手' : competing ? '独立评审' : template ? '协调与汇总' : '制定计划'}
             <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
           </label>}
-          {!custom && <label>执行任务
+          {!custom && <label>{auto ? '子任务执行者' : '执行任务'}
             {multi ? <select value={workflow.executor || ''} onChange={e => update({ executor: e.target.value, model: '' })}>
-              <option value="">由规划 AI 分配</option>
+              <option value="">由主助手分配</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
           </label>}
@@ -776,6 +772,7 @@ function NewTask({
             </select>
           </label>}
         </div>}
+        {auto && manual && <div className="hint">只在启动子任务前确认。主助手可按所选权限直接操作项目。</div>}
         {repo && <AutomationSettings workflow={workflow} update={update} git={!!repo.base} />}
         {repo && !draft && <details className="taskDefaults">
           <summary>项目规则与默认配置{workflow.setupCommand?.trim() && ' · 将运行初始化命令'}</summary>
@@ -803,6 +800,7 @@ function Plan({ t }: { t: Task }) {
   return (
     <div className="setup form">
       <h3>确认分工</h3>
+      {t.auto?.work && <p>主助手并行处理 · {t.auto.work}</p>}
       {steps.map((s, i) => (
         <div key={i}>
           <div className="row">
@@ -998,8 +996,10 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
       rows.push(<ToolGroup key={start} tools={tools} />)
     } else if (m.role === 'agent') {
       const index = i
+      const streaming = live && m === last
+      const reply = streaming && t.auto ? m.text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : m.text
       rows.push(<div key={i} className="replyTurn">
-        <Reply agent={m.agent || t.agent} text={m.text} live={live && m === last} />
+        <Reply agent={m.agent || t.agent} text={reply} live={streaming} />
         {(!live || m !== last) && <div className="replyActions">
           <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
             .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
@@ -1344,7 +1344,7 @@ function Detail({
                   title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
-                  placeholder={canSteer ? '回车排队，⌘ ↵ 补充本轮要求…' : t.role === 'lead' && t.phase === 'team' ? '向主助手提问或调整分工…' : busy && canQueue ? '按回车排队，当前任务结束后依次发送…' : '发送后续指令…'}
+                  placeholder={canSteer ? '回车排队，⌘ ↵ 补充本轮要求…' : (t.role === 'lead' || t.auto) && t.phase === 'team' && !t.autoReviewId ? '向主助手提问或调整分工…' : busy && canQueue ? '按回车排队，当前任务结束后依次发送…' : '发送后续指令…'}
                   onKeyDown={(e) => {
                     if (references.key(e) || commands.key(e)) return
                     if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
@@ -1395,7 +1395,7 @@ function Detail({
               busy={busy || configuring || submitting} action={configure} open={open}
               insert={value => { append(value); change('chat'); toast('审查意见已加入草稿') }} /> : <>
           <ProjectMemory t={t} />
-          <p>执行 Agent</p>
+          <p>{t.auto ? '主助手 · 自动编排' : '执行 Agent'}</p>
           <AgentName id={t.agent} />
           <AgentControls t={t} agents={state.agents} action={configure} busy={busy || submitting || configuring} />
           <AgentProgress task={t} />
@@ -1523,7 +1523,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   async function send() {
     if (!ready || sending) return
     setSending(true)
-    const id = await call('chat', { agent, team, text: draft, images: attachments.images, draftVersion: saved.current.version })
+    const id = await call('chat', { agent, auto: team, text: draft, images: attachments.images, draftVersion: saved.current.version })
     setSending(false)
     if (id) {
       localStorage.chatAgent = agent
@@ -1546,7 +1546,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={value => setDraft(text => (text ? text + '\n' : '') + value + '\n')} />
           <AgentSelect value={agent} set={setAgent} />
-          <label className="inline"><input type="checkbox" checked={team} onChange={e => setTeam(e.target.checked)} />多 Agent 协作</label>
+          <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={team} onChange={e => setTeam(e.target.checked)} />自动编排</label>
           <div className="spacer" />
           <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>
             <ArrowUp />

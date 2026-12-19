@@ -25,7 +25,10 @@ git('switch', '-q', 'main')
 // Reproduce a folder registered before it had a Git history.
 renameSync(join(path, '.git'), join(dir, 'saved-git'))
 const posted = join(dir, 'posted')
-writeFileSync(join(dir,'gh'), `#!/usr/bin/env node
+// The host excludes its working directory (RELAY_DATA) from PATH.
+const bin = join(dir, 'bin')
+mkdirSync(bin)
+writeFileSync(join(bin,'gh'), `#!/usr/bin/env node
   const args = process.argv.slice(2)
   const send = value => console.log(JSON.stringify(value))
   if (args.includes('--input')) {
@@ -55,7 +58,7 @@ writeFileSync(join(dir,'gh'), `#!/usr/bin/env node
 const app = await _electron.launch({
   executablePath: process.argv[2] || resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
   args: process.argv[2] ? ['--user-data-dir=' + dir] : ['.'],
-  env: { ...process.env, PATH: dir + ':' + process.env.PATH, RELAY_DATA: dir },
+  env: { ...process.env, PATH: bin + ':' + process.env.PATH, RELAY_DATA: dir },
 })
 try {
   const page = await app.firstWindow()
@@ -101,6 +104,8 @@ try {
   await page.locator('.taskForm .primary').click()
   await page.waitForFunction(() => document.querySelector('.messages article')?.textContent.includes('local result'))
   const state = await page.evaluate(() => window.relay.call('state'))
+  assert.equal(state.tasks[0].auto, undefined)
+  assert.equal(state.tasks[0].role, 'worker')
   assert.equal(state.tasks[0].github.sha, sha)
   assert.equal(state.tasks[0].pr.number, 12)
   await button('文件改动').click()

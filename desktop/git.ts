@@ -97,7 +97,7 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
     throw Error('前置任务仍有未提交改动。提交后请重试。')
   t.base = previous?.branch || t.workflow?.baseBranch || p.base
-  t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.proposalBase || t.competition?.base || t.batch?.head ||
+  t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.proposalBase || t.competition?.base || t.batch?.head || t.teamBase ||
     await localHead(p, t.base)
   const branch = 'relay/' + t.seq + '-' + t.id.slice(0, 6)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })

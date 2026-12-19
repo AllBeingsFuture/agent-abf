@@ -10,8 +10,8 @@ The desktop app uses Electron, React, and TypeScript. A separate Node.js process
 
 1. Open `abf.app`. The built-in adapters work without a terminal. The board is empty on first launch.
 2. Go to **Settings → Manage Agents**. Click **Sign In** if needed. Expand an agent to check its executable path and test the connection. If you’re already signed in, you can start a task immediately. Model availability depends on your account, network, quota, and provider permissions.
-3. Click **Open Project** and select the root of a trusted Git repository. Press **⌘N** and choose a single agent or a team. Select **Confirm plan before dispatch** to review task descriptions and assignments before work starts.
-4. Check the starting branch and permissions. For Codex, you can choose **Auto Review**, **Workspace Access**, or **Read Only** in place of **Full Access**. You can save a project default and change supported permissions in task details. Reconnecting preserves the session’s selection. Planning and review use read-only access. Standalone chats and scheduled tasks start with workspace access.
+3. Click **Open Project** and select the root of a trusted Git repository. Press **⌘N** to start in **Auto**. The primary assistant can work directly and delegate independent tasks when useful. **Confirm plan before dispatch** lets you review assignments before workers start. The primary assistant can already make changes before this confirmation.
+4. Check the starting branch and permissions. For Codex, you can choose **Auto Review**, **Workspace Access**, or **Read Only** in place of **Full Access**. You can save a project default and change supported permissions in task details. Reconnecting preserves the session’s selection. Custom team coordinators and reviewers use read-only access. Standalone chats and scheduled tasks start with workspace access.
 5. Review the diff before confirming a commit. The commit includes all changes that Git doesn’t ignore. abf checks the target branch and looks for conflicts before merging.
 
 ### Workspaces and parallel tasks
@@ -115,7 +115,13 @@ With menu bar mode enabled in the same settings, **⌘Q** hides the app and leav
 
 ## Roles and collaboration
 
-Press **⌘N** in a folder or Git project and choose **Multi-Agent Collaboration**. Under **Planning**, select an agent you’ve added. Assign executors yourself or let the planner choose. By default, the executor also serves as reviewer. Select **Confirm plan before dispatch** to adjust individual assignments for this task.
+Press **⌘N** in a folder or Git project to choose how the task runs.
+
+- **Auto** is the default. The primary assistant uses the planning model with execution permissions and follows both planning and execution rules. It can answer directly, edit files, continue working in parallel with workers, and request corrections after checking their reports, test status and available diffs. Set a preferred worker or let the assistant choose. Each new delegation waits for approval if you select **Confirm plan before dispatch**.
+- **Single Agent** keeps execution with one assistant. The optional review setting still applies.
+- **Custom Team** lets you specify roles and assignments in a template or have a read-only planner split the request before execution.
+
+In Git projects, Auto workers start from the primary assistant’s original commit in separate worktrees. The primary assistant receives up to 14,000 characters of each worker’s diff. Review and deliver each branch separately. abf does not merge them automatically.
 
 Expand **Project Rules and Defaults** to set model IDs and instructions for planning, execution, and review. Each role also receives the shared rules. Project rules start empty.
 
@@ -220,7 +226,7 @@ In Git projects, choose **Multi-Model Competition** to compare two to six soluti
 
 ## Team communication
 
-Open **Collaboration Team** in the main conversation to see members, visit individual sessions, pause or resume work, or add members. Each team supports up to six executors. You can also enable multi-agent collaboration in a new chat. After you confirm the plan, the agents work in parallel in separate directories. In ordinary folder projects, executors share a directory and the coordinator uses a separate one. Scheduling applies only to agents managed by abf. Editors and terminals remain free to modify files.
+Open **Collaboration Team** in the main conversation to see members, visit individual sessions, pause or resume work, or add members. Each team supports up to six workers. Standalone chats can opt into **Auto** and always ask before dispatching workers to separate directories. In ordinary folder projects, Auto assistants and workers share the project directory. Avoid overlapping edits. Editors and terminals remain free to modify files.
 
 The lead assistant can take new requests while waiting for subtasks. Members communicate asynchronously through structured messages at the end of their replies, with up to two messages per turn and 24 per team. Busy recipients handle messages on the next turn. Paused recipients must resume first.
 
