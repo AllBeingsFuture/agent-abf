@@ -1,13 +1,15 @@
 import { useRef, useState, useLayoutEffect } from 'react'
 import { Check, ChevronRight, Infinity as InfinityIcon } from 'lucide-react'
-import type { Task, SessionControl } from '../desktop/shared'
+import type { Choice, Task, SessionControl } from '../desktop/shared'
 import './model-picker.css'
 
-const levels = new Map([
-  ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'],
-  ['max', '最大'], ['ultra', '极高'], ['persistent', '持续'], ['off', '关闭'],
-])
-const levelName = (name: string) => levels.get(name.toLowerCase()) ?? name
+const levels = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'off'])
+function levelName({ id, name }: Choice) {
+  const level = id.toLowerCase()
+  if (levels.has(level)) return level
+  const label = name.toLowerCase()
+  return levels.has(label) ? label : name
+}
 
 type Props = {
   task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session'>
@@ -38,7 +40,9 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
   useLayoutEffect(focusPanel, [showModels, pending])
   if (!models.length && !efforts.length) return null
   const model = models.find(m => m.id === task.model)?.name ?? task.model
-  const effort = efforts.map(c => levelName(c.options.find(o => o.id === c.value)?.name ?? c.value)).join(' · ')
+  const effort = efforts.map(c =>
+    levelName(c.options.find(o => o.id === c.value) ?? { id: c.value, name: c.value })
+  ).join(' · ')
   const label = [model, effort].filter(Boolean).join(' · ') || '选择模型'
 
   async function setEffort(control: SessionControl, value: string) {
@@ -120,14 +124,14 @@ function EffortDial({ control, disabled, preview, commit }: {
   preview: (name?: string) => void
   commit: (id: string) => void
 }) {
-  const persistent = control.options.find(o => o.id === 'persistent')
-  const stops = control.options.filter(o => o !== persistent)
+  const persistent = control.options.find(o => levelName(o) === 'persistent')
+  const stops = persistent ? [...control.options.filter(o => o !== persistent), persistent] : control.options
   const index = stops.findIndex(o => o.id === control.value)
   const [draft, setDraft] = useState<number>()
   const dragging = useRef(false)
   const position = draft ?? Math.max(0, index)
-  const infinite = persistent && persistent.id === control.value && draft == null
   const selected = stops[position]
+  const infinite = !!persistent && selected === persistent
   const fraction = position / Math.max(1, stops.length - 1)
   function reset() {
     dragging.current = false
@@ -135,13 +139,13 @@ function EffortDial({ control, disabled, preview, commit }: {
     preview()
   }
   return <div className="effortDial">
-    {selected && <div className="effortTrack" data-infinite={!!infinite}>
+    {selected && <div className="effortTrack">
       <div className="effortFill" style={{width: `calc(${fraction * 100}% + ${12 - fraction * 24}px)`}} />
       <div className="effortDots">{stops.map(o => <i key={o.id} />)}</div>
       <input aria-label="思考强度" type="range" step={1} min={0} max={stops.length - 1}
-        value={position} disabled={disabled || (stops.length < 2 && !infinite)}
-        aria-valuetext={infinite ? '持续' : levelName(selected.name)}
-        title={selected.description || levelName(selected.name)}
+        value={position} disabled={disabled || stops.length < 2}
+        aria-valuetext={levelName(selected)}
+        title={selected.description || levelName(selected)}
         onPointerDown={e => {
           dragging.current = true
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -149,7 +153,7 @@ function EffortDial({ control, disabled, preview, commit }: {
         onChange={e => {
           const next = e.currentTarget.valueAsNumber
           setDraft(next)
-          preview(levelName(stops[next].name))
+          preview(levelName(stops[next]))
         }}
         onPointerUp={e => {
           if (dragging.current) commit(stops[e.currentTarget.valueAsNumber].id)
@@ -166,7 +170,7 @@ function EffortDial({ control, disabled, preview, commit }: {
           e.preventDefault()
           const next = Math.max(0, Math.min(last, Math.round(keys[e.key])))
           setDraft(next)
-          preview(levelName(stops[next].name))
+          preview(levelName(stops[next]))
         }}
         onKeyUp={e => {
           if (draft != null && /^(Arrow|Home|End|Page)/.test(e.key)) {
@@ -176,10 +180,13 @@ function EffortDial({ control, disabled, preview, commit }: {
         }}
         onBlur={reset} />
     </div>}
-    {persistent && <button aria-label="持续思考" title="持续思考" className="persistent"
-      aria-pressed={!!infinite} disabled={disabled}
-      onClick={() => commit(infinite && stops.length ? (stops.find(o => o.id === 'medium') ?? stops[0]).id : persistent.id)}>
+    <button aria-label="persistent" className="persistent"
+      title={persistent ? 'persistent' : 'persistent（当前模型未提供持续思考）'}
+      aria-pressed={infinite} disabled={disabled || !persistent || stops.length < 2}
+      onClick={() => {
+        if (persistent) commit(infinite ? (stops.find(o => o.id === 'medium') ?? stops[0]).id : persistent.id)
+      }}>
       <InfinityIcon size={16} strokeWidth={1.7} />
-    </button>}
+    </button>
   </div>
 }

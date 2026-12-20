@@ -132,8 +132,6 @@
   background: #fff;
   box-shadow: 0 1px 5px #0003, 0 0 0 1px #0000000a;
 }
-.effortTrack[data-infinite=true] .effortFill { width: 100% !important; border-radius: inherit; }
-.effortTrack[data-infinite=true] input::-webkit-slider-thumb { opacity: 0; }
 .effortTrack input:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 #modelSettings .persistent {
   width: 24px;
@@ -144,7 +142,7 @@
   color: #505055;
   box-shadow: 0 1px 4px #0002;
 }
-#modelSettings .persistent:hover { color: #1685ff; }
+#modelSettings .persistent:enabled:hover { color: #1685ff; }
 #modelSettings .persistent[aria-pressed=true] { color: white; background: #1685ff; }
 @media (prefers-reduced-motion: no-preference) {
   #modelSettings:popover-open { animation: modelOpen 100ms ease-out; }
