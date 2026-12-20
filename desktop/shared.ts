@@ -136,6 +136,7 @@ export type Task = {
 }
 export const archiveDays = [1, 7, 15, 30] as const
 export type State = {
+  reasoningDefaults?: Record<string, Pick<SessionControl, 'key' | 'value'>[]>
   notifications?: { enabled: boolean; sound: boolean }
   archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
   schedules?: import('./schedules.js').Schedule[]

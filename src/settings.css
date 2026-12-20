@@ -89,7 +89,7 @@
   line-height: 1.55;
   color: var(--sub);
 }
-.settingsView .settingRow select, .settingsView .settingRow button,
+.settingsView .settingRow select,
 .settingsView .archiveHeading select {
   flex: none;
   max-width: 45%;

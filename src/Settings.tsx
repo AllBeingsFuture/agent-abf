@@ -11,7 +11,7 @@ const sections = {
   agents: { group: '应用', name: 'Agent 管理', icon: Boxes, keywords: '助手 Codex Claude 登录 连接' },
   speech: { group: '应用', name: '语音', icon: Mic, keywords: '听写 转文字 朗读 文字转语音 麦克风 密钥 API Key DeepSeek OpenAI' },
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '聊天 自动删除 保留时间 恢复' },
-  extensions: { group: '集成', name: '项目技能与 MCP', icon: Blocks, keywords: '配置 Skills' },
+  extensions: { group: '集成', name: '技能与 MCP', icon: Blocks, keywords: '全局配置 项目配置 项目技能 全局技能 Skills' },
 }
 
 type Props = {
@@ -77,12 +77,6 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
               onChange={e => call('notifications', { key: 'sound', value: e.target.checked })} />
           </div>
           <div className="settingRow">
-            <div><h3>归档管理</h3><p>查看已归档的会话，设置自动删除时间。</p></div>
-            <button className="secondary" onClick={() => { search(''); select(sections.archive) }}>
-              {state.archiveRetention ? state.archiveRetention.days + ' 天后删除' : '永久保留'}<ChevronRight />
-            </button>
-          </div>
-          <div className="settingRow">
             <div><h3>GitHub CLI</h3><p>{state.gh ? '已检测到 gh，请确保已登录。'
               : '未检测到 gh。安装并运行 gh auth login 后重启应用即可启用 PR。'}</p></div>
           </div>
@@ -90,9 +84,8 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
         {section === sections.agents && agents}
         {section === sections.speech && <SpeechPreferences call={call} />}
         {section === sections.archive && <ArchiveSettings state={state} call={call} open={open} />}
-        {section === sections.extensions && (project
-          ? <Extensions key={project.id} project={project} call={call} />
-          : <p>请先打开项目，再查看项目技能与 MCP 配置。</p>)}
+        {section === sections.extensions && <Extensions projects={state.projects.filter(p => !p.removed)}
+          project={project} call={call} />}
       </div>
     </main>
   </div>

@@ -12,7 +12,7 @@ export async function launch(dir, env = {}, args = []) {
     const output = file.replace(/\.(c?)ts$/, '.$1js')
     cpSync(join('build', output), join(root, 'build', output))
   }
-  for (const name of ['smol-toml', '@agentclientprotocol/sdk'])
+  for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', '@agentclientprotocol/sdk'])
     if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), 'dir')
   return _electron.launch({
     executablePath: resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),

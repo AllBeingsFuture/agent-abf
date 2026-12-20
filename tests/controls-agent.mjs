@@ -26,7 +26,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     values[params.configId] = params.value
     send({ id, result: { configOptions: options() } })
   } else if (method === 'session/prompt') {
-    const text = legacy ? values.model : params.prompt[0].text
+    const text = process.argv.includes('--echo-effort') ? values.effort : legacy ? values.model : params.prompt[0].text
     send({ method: 'session/update', params: {
       sessionId: 'session', update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },

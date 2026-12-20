@@ -53,6 +53,34 @@ test('advertised ACP controls preserve the workspace and attribution', async (ct
   assert.equal(t.controls.find(c => c.kind === 'mode').value, 'workspace-write')
 })
 
+test('new chats use the last selected effort per agent before the first prompt, even after restart', async ctx => {
+  const dir = mkdtempSync(join(tmpdir(), 'abf-effort-'))
+  const root = offline(dir, ['--echo-effort'], ['codex', 'claude'])
+  const open = () => new Engine(dir, root, process.execPath, () => {})
+  let e = open()
+  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const project = await e.command('add', { path: dir })
+  async function firstPrompt(agent, expected, project) {
+    const id = await e.command(project ? 'create' : 'chat', { project, agent, text: 'hello' })
+    const t = e.task(id)
+    for (let n = 0; n < 200 && e.jobs.size; n++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(t.phase, 'review', t.error)
+    assert.equal(t.messages.at(-1).text, expected)
+    assert.equal(t.controls.find(c => c.kind === 'reasoning').value, expected)
+    return id
+  }
+  const id = await firstPrompt('codex', 'low')
+  await e.command('config', { id, key: 'effort', value: 'high' })
+  e.shutdown()
+  e.db.close()
+  e = open()
+  await firstPrompt('claude', 'low')
+  const next = await firstPrompt('codex', 'high', project)
+  await e.command('config', { id: next, key: 'effort', value: 'low' })
+  await firstPrompt('codex', 'low')
+  assert.equal(e.task(id).controls.find(c => c.kind === 'reasoning').value, 'high')
+})
+
 test('legacy ACP models work across configuration changes, rejection and native session restore', async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-legacy-models-'))
   const e = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})

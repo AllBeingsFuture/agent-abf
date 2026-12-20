@@ -1,3 +1,36 @@
+.extensions .extToolbar {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 12px;
+}
+.extensions .extScopes {
+  display: flex;
+  background: var(--hover);
+  border-radius: 10px;
+  padding: 3px;
+}
+.extensions .extScopes button {
+  height: 29px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+.extensions .extScopes button[aria-pressed=true] {
+  background: var(--white);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.extensions .extToolbar select,
+.extensions .extItem select {
+  max-width: 42%;
+  text-overflow: ellipsis;
+}
+.extensions .extToolbar:disabled button[aria-pressed=true] { opacity: 1; }
+.extensions .form label { overflow-wrap: anywhere; }
+.extensions .extItem code { user-select: text; color: var(--grey); }
+.extensions .extItem b { margin-right: 5px; font-size: 13px; }
 .extensions .extItem {
   justify-content: space-between;
   margin: 10px 0;
@@ -15,9 +48,14 @@
 }
 .extensions strong {
   display: block;
-  margin-top: 18px;
-  font-size: 13px;
+  margin: 22px 0 14px;
+  border-top: 1px solid var(--thin);
+  padding-top: 20px;
+  font-size: 15px;
 }
 .extensions p {
   overflow-wrap: anywhere;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--sub);
 }

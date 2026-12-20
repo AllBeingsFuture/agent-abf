@@ -416,7 +416,9 @@ export class Engine {
     await link.init()
     if ((!configuring && !active(t.phase)) || this.quitting) throw Error('已取消')
     const wanted = t.model
-    const efforts = t.controls?.filter(c => c.kind === 'reasoning') ?? []
+    const newChat = !t.session && !t.controls && !t.parent && !t.scheduleId
+    const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
+      : t.controls?.filter(c => c.kind === 'reasoning')
     const info = await link.start(t.cwd, t.session, this.sessionInstructions(t))
     Object.assign(t, info)
     t.supportsResume = link.load
@@ -433,7 +435,7 @@ export class Engine {
       if (safe && mode.value !== safe) Object.assign(t, await link.setControl(mode, safe))
     }
     if (t.scheduleId) t.scheduleMode ??= t.controls?.find(c => c.kind === 'mode')?.value ?? ''
-    if (t.model === wanted) {
+    if (efforts && (newChat || t.model === wanted)) {
       for (const prior of efforts) {
         const control = t.controls?.find(c => c.kind === 'reasoning' && c.key === prior.key)
         if (control && control.value !== prior.value && control.options.some(o => o.id === prior.value))
@@ -1002,7 +1004,13 @@ export class Engine {
     if (desktop && op === 'githubRepos') return githubRepos(this, d)
     if (desktop && op === 'githubIntake') return githubIntake(this, d)
     if (desktop && op === 'githubWrite') return githubWrite(this.project(d.project), d)
-    if (op === 'extensions') return extensions(this.project(d.project), d)
+    if (op === 'extensions') {
+      if (d.scope === 'global') {
+        if (!desktop) throw Error('请在应用设置中管理全局配置。')
+        return extensions(undefined, d)
+      }
+      return extensions(this.project(d.project), d)
+    }
     if (op === 'schedule') {
       if (d.action === 'run') return runSchedule(this, d.id)
       const id = editSchedule(this.state, d)
@@ -1337,6 +1345,13 @@ export class Engine {
             const control = t.controls?.find((c) => c.key === d.key)
             if (control?.kind !== 'reasoning') throw Error('思考强度选项已变化。')
             Object.assign(t, await link.setControl(control, d.value))
+            if (control?.kind === 'reasoning' && t.controls?.some(c =>
+              c.kind === 'reasoning' && c.key === control.key && c.value === d.value
+            )) {
+              const defaults = this.state.reasoningDefaults ??= {}
+              const prior = defaults[t.agent] ?? []
+              defaults[t.agent] = [...prior.filter(c => c.key !== control.key), { key: control.key, value: d.value }]
+            }
           }
         } finally {
           const link = this.links.get(t.id)

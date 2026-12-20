@@ -147,7 +147,8 @@ Browse workspace files, edit small text files and inspect artifacts. Use **⌘S*
 
 ### Settings and schedules
 
-- **Settings** includes appearance, project skills and MCP configuration. Git worktrees inherit only committed configuration.
+- **Settings** includes appearance and **技能与 MCP**. Choose **全局配置** to share skills and MCP servers across projects and standalone chats, or **项目配置** to edit one project's files. New Git worktrees inherit only committed project files.
+- **Global configuration** uses the same files as the local CLIs. By default, Codex reads MCP servers from `~/.codex/config.toml` and Claude Code from `~/.claude.json`. The editor shows only the MCP section of each user file. Select the skill directory for your agent. Start a new session after saving. Loading and trust decisions belong to each agent.
 - **Automation** supports daily, weekday, weekly, or custom schedules with multiple days of the week. Use local time or a fixed time zone. Run once while paused, continue the previous session, or use report mode. Templates cover PRs awaiting review, issue triage, and release notes. The Mac must be awake and abf running. Missed runs are skipped.
 
 ## Browser preview
