@@ -10,6 +10,10 @@ const tools = [
 type Tool = typeof tools[number][0]
 type Point = { x: number; y: number }
 
+export function imageSource(data: string) {
+  return 'data:image/' + (data.startsWith('iVBOR') ? 'png' : 'jpeg') + ';base64,' + data
+}
+
 // Mark pixels on enqueue so each pixel enters the queue at most once.
 function removeRegion(ctx: CanvasRenderingContext2D, point: Point, tolerance: number) {
   const { width, height } = ctx.canvas
@@ -86,7 +90,7 @@ export function ImageEditor({ image, close, save }: {
       original.current = history.current[0]
     }
     source.onerror = () => setError('无法读取图片。')
-    source.src = 'data:image/' + (image.data.startsWith('iVBOR') ? 'png' : 'jpeg') + ';base64,' + image.data
+    source.src = imageSource(image.data)
     return () => {
       source.onload = source.onerror = null
       modal.close()

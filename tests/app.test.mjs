@@ -195,11 +195,39 @@ test('messages cannot answer a structured question, images are accepted after th
   await wait(() => t.phase === 'review')
   assert.deepEqual(t.messages.filter(m => m.role === 'user').map(m => m.text), ['question-test', 'second'])
   assert.equal(t.messages.at(-1).text, 'received image/jpeg /9j/AA==')
-  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  const imageId = t.messages.at(-2).images[0].id
+  assert.equal(await e.command('messageImage', { id, imageId }, true), images[0].data)
 })
 
 const screenshot = { data: '/9j/AA==', preview: 'data:image/jpeg;base64,/9j/AA==' }
 const png = { ...screenshot, data: 'iVBORw0KGgoAAA==' }
+
+test('sent images survive restart, stay scoped to their session and are removed on deletion', async ctx => {
+  const { e, restart } = await setup(ctx)
+  const id = await e.command('chat', { agent: 'codex', text: 'picture', images: [screenshot, png] })
+  const other = await e.command('chat', { agent: 'codex', text: 'another chat' })
+  await wait(() => !e.jobs.size)
+  e.shutdown()
+  const next = restart()
+  try {
+    const [first, second] = next.task(id).messages[0].images
+    assert.deepEqual(Object.keys(first).sort(), ['id', 'preview'])
+    const read = (task, imageId) => next.command('messageImage', { id: task, imageId }, true)
+    assert.equal(await read(id, second.id), png.data)
+    assert.equal(await read(other, second.id), null)
+    await assert.rejects(next.command('messageImage', { id, imageId: first.id }))
+    // Earlier versions discarded the sent copy after delivery.
+    next.db.prepare('DELETE FROM attachments WHERE id=?').run(first.id)
+    assert.equal(await read(id, first.id), null)
+    assert.equal(first.preview, screenshot.preview)
+    await next.command('session', { id, action: 'archive' })
+    await next.command('session', { id, action: 'delete', confirm: id })
+    assert.equal(next.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
+})
 
 test('running turns receive text and images in order over the existing ACP prompt', async ctx => {
   const { e, repo, create } = await setup(ctx)
@@ -223,7 +251,8 @@ test('running turns receive text and images in order over the existing ACP promp
   assert.equal(t.messages.at(-2).images.length, 2)
   assert.equal(t.outbox, undefined)
   assert.equal((await e.command('draft', { id, action: 'load' }, true)).text, '')
-  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  for (const [i, image] of t.messages.at(-2).images.entries())
+    assert.equal(await e.command('messageImage', { id, imageId: image.id }, true), images[i].data)
   assert.doesNotMatch(JSON.stringify(t), /iVBOR/)
   const logEntries = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.equal(logEntries.filter(r => r.method === 'session/prompt').length, 1)
@@ -261,7 +290,7 @@ test('a rejected live send leaves the original turn and its unsent draft intact'
   await e.command('send', { id, images: [png] }, true)
   await wait(() => !e.jobs.size)
   assert.equal(t.messages.at(-1).text, 'steered with image/png')
-  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 1)
 })
 
 test('shutdown keeps unsent follow-ups visible without replaying them on restart', async ctx => {
@@ -310,5 +339,5 @@ test('adapters without steering run follow-ups serially without replacing active
   await wait(() => !e.jobs.size)
   assert.deepEqual(calls, [['first', [png.data]], ['second', [screenshot.data]], ['third', []]])
   assert.deepEqual(t.messages.map(m => m.text), ['first', 'done first', 'second', 'done second', 'third', 'done third'])
-  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 2)
 })

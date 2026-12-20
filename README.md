@@ -118,6 +118,10 @@ Standalone chats use dedicated local directories. The agent still has the permis
 
 Paste, drop, or select up to four images per message, each up to 20 MB. abf limits the longest edge to 2,048 pixels, uses PNG for transparency and JPEG otherwise, and takes the first frame of animations. Click a draft thumbnail to draw, add arrows or text, erase, remove connected areas of similar background color, or resize proportionally. Saving replaces the draft image and leaves the original file intact.
 
+Click a sent thumbnail to view the image. Use the arrow keys to move between images in the same message and **Esc** to close. abf keeps the sent copy locally until you delete the session. Older messages may have only a thumbnail.
+
+Click a link in an assistant reply to open a web page in your default browser or preview a file in the current workspace with macOS Quick Look. Images in replies appear as links so remote images load only when you click.
+
 Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
 
 ### Settings and schedules

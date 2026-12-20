@@ -523,7 +523,6 @@ export class Engine {
     t.teamLog ??= []
     if (t.auto) {
       delete t.rewindPoints
-      this.attachments.remove(t.id, t.pendingImages)
       t.pendingImages = undefined
       t.summary = false
       t.auto.verifying = false
@@ -666,7 +665,6 @@ export class Engine {
           return
         }
       }
-      this.attachments.remove(t.id, t.pendingImages)
       t.pendingImages = undefined
       const reply = t.messages
         .slice(from)
@@ -766,7 +764,7 @@ export class Engine {
         if (item !== submitted)
           t.messages.push({ ...item, role: 'system', text: failure.message + '\n' + item.text })
       }
-      this.attachments.remove(t.id, item.images)
+      if (failure) this.attachments.remove(t.id, item.images)
       t.outbox.shift()
       if (!t.outbox.length) delete t.outbox
       this.save()
@@ -795,7 +793,6 @@ export class Engine {
     this.deliverUserMessage(t, item)
   }
   private deliverUserMessage(t: Task, item: UserMessage) {
-    this.attachments.remove(t.id, t.pendingImages)
     t.pendingImages = item.images
     t.messages.push(item)
     this.startTurn(t, item.text)
@@ -1141,6 +1138,7 @@ export class Engine {
       return true
     }
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
+    if (desktop && op === 'messageImage') return this.attachments.get(t.id, d.imageId)
     if (desktop && op === 'rewindHistory') return readRewind(this.db, t.id, d.key, d.offset)
     if (desktop && op === 'forkOptions')
       return forkOptions({ task: t, project: this.project(t.project) }, d.index)

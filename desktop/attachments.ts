@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { DraftImage, StoredImage } from './shared.js'
 
-// Keep full images out of the streaming state. Only unsent payloads need storage.
+// Keep the sent image until session deletion. Only thumbnails travel with state.
 export class Attachments {
   constructor(private db: DatabaseSync) {
     db.exec('CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, task TEXT, data BLOB)')
@@ -25,11 +25,15 @@ export class Attachments {
       return { id, preview }
     })
   }
+  get(task: string, id: string) {
+    const row = this.db.prepare('SELECT data FROM attachments WHERE task=? AND id=?').get(task, id)
+    return row ? Buffer.from(row.data as Uint8Array).toString('base64') : null
+  }
   load(task: string, images: StoredImage[] = []) {
     return images.map(({ id }) => {
-      const row = this.db.prepare('SELECT data FROM attachments WHERE task=? AND id=?').get(task, id)
-      if (!row) throw Error('未找到图片，请重新添加。')
-      return Buffer.from(row.data as Uint8Array).toString('base64')
+      const data = this.get(task, id)
+      if (!data) throw Error('未找到图片，请重新添加。')
+      return data
     })
   }
   remove(task: string, images: StoredImage[] = []) {
