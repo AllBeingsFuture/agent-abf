@@ -12,10 +12,13 @@ let steered
 const settings = { model: '6.3 Astra', effort: 'medium' }
 if (process.argv.includes('--modes')) settings.mode = 'write'
 function configOptions() {
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+  if (settings.model === '6.3 Astra') efforts.push('persistent')
+  if (!efforts.includes(settings.effort)) settings.effort = 'medium'
   return Object.entries(settings).map(([id, currentValue]) => ({
     id, name: id, type: 'select', currentValue, category: id === 'effort' ? 'thought_level' : id,
-    options: (id === 'mode' ? ['plan', 'write'] : id === 'model' ? ['6.3 Astra', 'Fast'] :
-      ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']).map(value => ({ value, name: value })),
+    options: (id === 'mode' ? ['plan', 'write'] : id === 'model' ? ['6.3 Astra', 'Fast'] : efforts)
+      .map(value => ({ value, name: value })),
   }))
 }
 function finish(id, text, usage) {
