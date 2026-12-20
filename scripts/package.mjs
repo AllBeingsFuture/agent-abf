@@ -36,7 +36,7 @@ const [dir] = await packager({
   asar: false,
   prune: true,
   electronZipDir: process.env.ELECTRON_ZIP_DIR || await cachedElectron(),
-  icon: resolve('assets/relay.icns'),
+  icon: resolve('assets/abf.icns'),
   ignore: [
     /^\/(?!(?:(?:node_modules|dist|build)(?:\/|$)|package\.json$))/,
     new RegExp('^/build/(?!(?:' + allowed + ')$)'),

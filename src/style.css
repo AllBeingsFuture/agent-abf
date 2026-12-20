@@ -169,6 +169,10 @@ select option {
   gap: 10px;
   margin: 5px 9px 26px;
 }
+.brand img {
+  /* Account for the transparent padding around the app icon. */
+  margin: -3px;
+}
 nav {
   display: grid;
   gap: 4px;

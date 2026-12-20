@@ -1,5 +1,7 @@
 # agent-abf · abf
 
+![abf — One request, two agents working in parallel](media/abf-cover.jpg)
+
 abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Claude Code through the Agent Client Protocol (ACP). The main process owns the local SQLite database, tasks, schedules and GitHub polling. Closing the main window quits the app.
 
 ## Getting started
