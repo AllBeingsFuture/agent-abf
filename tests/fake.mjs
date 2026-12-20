@@ -207,6 +207,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         { content: '运行检查', status: 'in_progress', priority: 'medium' },
       ] })
       await new Promise(resolve => setTimeout(resolve, 350))
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checking the workspace.' } })
       update({ sessionUpdate: 'tool_call', toolCallId: 'a', kind: 'execute', title: 'git status --short', status: 'completed' })
       update({ sessionUpdate: 'tool_call', toolCallId: 'b', kind: 'execute',
         title: 'rg -n "toolGroup" src/main.tsx src/style.css scripts/smoke.mjs tests/fake.mjs desktop/engine.ts', status: 'in_progress' })

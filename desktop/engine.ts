@@ -478,6 +478,12 @@ export class Engine {
     this.cancelOutbox(t)
     this.cancelTeamMessages(t)
     if (!active(t.phase) && t.phase !== 'team') return
+    const turn = t.messages.findLast(m => m.turn)?.turn
+    if (turn && turn.finished == null) {
+      turn.interrupted = true
+      // Recovery after a crash has no reliable stop time.
+      if (this.quitting) turn.finished = Date.now()
+    }
     this.commands.stop(t)
     this.preview?.stop(t)
     this.clear(t)
@@ -512,6 +518,7 @@ export class Engine {
       if (step.after) child.after = made[step.after - 1].id
       made.push(child)
     }
+    this.beginTurn(t)
     t.phase = 'team'
     t.teamLog ??= []
     if (t.auto) {
@@ -575,8 +582,17 @@ export class Engine {
     t.cwd = path
     t.contextUsage = t.turnUsage = undefined
   }
+  // Team prompts and live follow-ups share the initiating message's clock.
+  private beginTurn(t: Task): import('./shared.js').TurnTiming {
+    const current = t.messages.findLast(m => m.turn)?.turn
+    if (current && current.finished == null && !current.interrupted) return current
+    const turn = { started: Date.now() }
+    t.messages.at(-1)!.turn = turn
+    return turn
+  }
   async run(t: Task) {
     this.jobs.add(t.id)
+    const turn = this.beginTurn(t)
     t.phase = 'running'
     t.progress = undefined
     t.plans = undefined
@@ -700,6 +716,10 @@ export class Engine {
       this.clear(t)
       this.jobs.delete(t.id)
       t.updated = Date.now()
+      if (['review', 'done', 'failed'].includes(t.phase)) {
+        turn.finished = t.updated
+        if (t.phase === 'failed') turn.interrupted = true
+      }
       this.save()
       this.pump()
     }

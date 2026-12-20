@@ -20,7 +20,7 @@ export function FindInChat({ content, pause, close }: {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
         let node
         while ((node = walker.nextNode()) && hits.length < 2000) {
-          if (node.parentElement?.closest('button, .agent, summary .toolTitle')) continue
+          if (node.parentElement?.closest('button, .agent, summary .toolTitle, .turnTime, .replyActions')) continue
           const value = node.nodeValue!.toLowerCase()
           for (let i = value.indexOf(term); i >= 0 && hits.length < 2000; i = value.indexOf(term, i + term.length)) {
             if (i + term.length > node.nodeValue!.length) break
@@ -36,8 +36,8 @@ export function FindInChat({ content, pause, close }: {
     }
     find()
     let timer = 0
-    const observer = new MutationObserver(() => {
-      if (!term || timer) return
+    const observer = new MutationObserver(changes => {
+      if (!term || timer || changes.every(change => change.target.parentElement?.closest('.turnTime'))) return
       timer = window.setTimeout(() => { timer = 0; find() }, 200)
     })
     observer.observe(root, { childList: true, subtree: true, characterData: true })

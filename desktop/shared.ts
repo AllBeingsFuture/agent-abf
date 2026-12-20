@@ -37,7 +37,9 @@ export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
 export type UserMessage = { role: 'user'; text: string; images?: StoredImage[] }
 export type TeamMessage = { sender: number; id: string; text: string }
+export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
 export type Message = {
+  turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
   toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
   role: 'user' | 'agent' | 'tool' | 'system'; text: string; key?: string

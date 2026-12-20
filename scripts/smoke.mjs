@@ -271,21 +271,62 @@ try {
   assert.ok(Math.abs(usageButton.y - usagePopup.y - usagePopup.height - 8) < 2)
   assert.match(await bar.innerText(), /缓存命中 —/)
   await page.keyboard.press('Escape')
+  const copies = page.getByTitle('复制回复')
+  const previousCopies = await copies.count()
   await page.locator('.composer textarea').fill('stream-ui-test')
-  await page.locator('.send').click()
-  await page.waitForSelector('.thinking')
+  await Promise.all([page.waitForSelector('.thinking'), page.locator('.send').click()])
   await page.waitForSelector('.streaming')
   const log = page.locator('.messages')
+  const work = log.locator('.turnWork').last()
+  const summary = work.locator(':scope > summary')
+  const progress = work.getByText('Checking the workspace.', { exact: true })
+  const checkSpacing = async () => {
+    // Streaming output can move the viewport between two Playwright calls.
+    const gap = await progress.evaluate(text => {
+      const commands = text.closest('.turnWork').querySelector('.toolGroup > summary')
+      return commands.getBoundingClientRect().top - text.getBoundingClientRect().bottom
+    })
+    assert.ok(gap >= 0 && gap <= 10, 'Unexpected gap before commands: ' + gap)
+    assert.equal(await work.locator('.replyActions').count(), 0)
+  }
+  await progress.waitFor()
+  assert.equal(await copies.count(), previousCopies)
+  await checkSpacing()
+  const initialTime = await summary.innerText()
+  assert.match(initialTime, /^用时 /)
+  await page.waitForFunction(initial => {
+    const summary = document.querySelector('.turnWork[open] > summary')
+    return summary && summary.innerText !== initial
+  }, initialTime)
   await page.waitForFunction(() => document.querySelector('.messages').scrollTop > 200)
   await log.evaluate(el => { el.scrollTop = 0 })
   await page.waitForSelector('.jumpLatest')
   await page.waitForSelector('.streaming', { state: 'detached' })
   assert.equal(await log.evaluate(el => el.scrollTop), 0)
   assert.ok((await log.textContent()).includes('流式结束'))
+  assert.equal(await work.evaluate(el => el.open), false)
+  assert.equal(await progress.isVisible(), false)
+  assert.equal(await copies.count(), previousCopies + 1)
+  const answer = log.locator('.replyTurn').last()
+  assert.ok(await answer.isVisible())
+  assert.match(await answer.locator('.replyActions time').innerText(), /星期.\s*\d{2}:\d{2}/)
+  const copied = await answer.getByTitle('复制回复').evaluate(button => {
+    let value
+    const clipboard = navigator.clipboard
+    clipboard.writeText = async text => { value = text }
+    try { button.click(); return value } finally { delete clipboard.writeText }
+  })
+  assert.ok(copied.endsWith('流式结束'))
+  assert.doesNotMatch(copied, /Checking the workspace|git status/)
   await page.getByRole('button', { name: '会话用量' }).click()
   assert.match(await bar.innerText(), /[0-9]+\.[0-9] tok\/s\s*16.3K \/ 200K tok\s*缓存命中 75%\s*上下文 8%/)
   await page.keyboard.press('Escape')
   await page.getByTitle('打开侧聊').click()
+  await summary.click()
+  await progress.waitFor()
+  await checkSpacing()
+  assert.equal(await copies.count(), previousCopies + 1)
+  assert.match(await page.locator('.toolGroup > summary').innerText(), /执行了 2 条命令/)
   await page.locator('.toolGroup > summary').click()
   assert.equal(await page.locator('.toolGroup[open] .tool').count(), 2)
   const command = page.locator('.tool').last()
