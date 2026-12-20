@@ -12,7 +12,7 @@ import { Archive, FolderMinus, PanelRight } from 'lucide-react'
 import { useImages } from './images'
 import { DraftGate, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
-import { Extensions } from './Extensions'
+import { Settings } from './Settings'
 import { Issues } from './Issues'
 import type { GitHubDraft } from '../desktop/githubTypes'
 import { Files } from './Files'
@@ -72,6 +72,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import {
+  archivedBranches,
   phases,
   type Agent,
   type State,
@@ -323,9 +324,13 @@ function NewTask({
     p(value)
   }
   const media = useImages(toast)
-  const workflow = options[id] ?? (draft ? {
+  const configured = options[id] ?? (draft ? {
     rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
   } as WorkflowOptions : repo?.workflow) ?? {}
+  const archivedBase = store(s => repo && configured.baseBranch &&
+    archivedBranches(repo, s.state.tasks).has(configured.baseBranch))
+  // Override the saved default for this task only, so restoring the session brings it back.
+  const workflow = archivedBase ? { ...configured, baseBranch: '' } : configured
   function update(values: WorkflowOptions) {
     configure({ ...options, [id]: { ...workflow, ...values } })
   }
@@ -1285,7 +1290,7 @@ function App() {
   const [groupId, selectGroup] = useState('')
   const [groupDialog, editGroup] = useState<'new' | 'edit'>()
   useEffect(() => { localStorage.project = selected }, [selected])
-  const [agentSettings, showAgents] = useState(false)
+  const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
   const [modal, show] = useState<boolean | GitHubDraft>(false),
     [theme, mode] = useState(localStorage.theme || 'light')
@@ -1377,6 +1382,14 @@ function App() {
       setTask(t.id)
     } else choose(t.project, t.id)
   }
+  const notification = notice && <button className="toast" onClick={() => store.setState({ toast: '' })}>
+    {notice}<X size={16} />
+  </button>
+  if (settings) return <>
+    <Settings state={state} project={project} theme={theme} setTheme={mode} agents={<Agents />} call={call}
+      close={() => showSettings(false)} open={t => { showSettings(false); open(t) }} />
+    {notification}
+  </>
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   const hiddenProjects = projects.filter(p => p.hidden)
@@ -1459,7 +1472,7 @@ function App() {
             <FolderPlus />
             打开项目
           </button>
-          <button onClick={() => nav('settings')} className={page === 'settings' ? 'active' : ''}>
+          <button onClick={() => showSettings(true)}>
             <Settings2 />
             设置
           </button>
@@ -1487,42 +1500,8 @@ function App() {
             onOpen={select} onDraft={show} /></React.Suspense>
         ) : page === 'schedules' ? (
           <Schedules state={state} call={call} open={open} />
-        ) : page === 'usage' ? (
-          <Usage state={state} open={open} />
         ) : (
-          <div className="page">
-            <h1>设置</h1>
-            <div className="tabs preferences">
-              <button aria-pressed={!agentSettings} className={!agentSettings ? 'active' : ''} onClick={() => showAgents(false)}>
-                <Settings2 />通用
-              </button>
-              <button aria-pressed={agentSettings} className={agentSettings ? 'active' : ''} onClick={() => showAgents(true)}>
-                <Boxes />Agent 管理
-              </button>
-            </div>
-            {agentSettings ? <Agents /> : <>
-            <div className="setup">
-              <div className="row">
-                <Sun size={17} />
-                外观
-                <span className="spacer" />
-                <select value={theme} onChange={(e) => mode(e.target.value)}>
-                  <option value="light">浅色</option>
-                  <option value="dark">深色</option>
-                </select>
-              </div>
-            </div>
-            {project && <Extensions key={project.id} project={project} call={call} />}
-            <div className="setup">
-              <h3>GitHub CLI</h3>
-              <p>
-                {state.gh
-                  ? '已检测到 gh，请确保已登录。'
-                  : '未检测到 gh。安装并运行 gh auth login 后重启应用即可启用 PR。'}
-              </p>
-            </div>
-            </>}
-          </div>
+          <Usage state={state} open={open} />
         )}
       </main>
       {groupDialog && <GroupDialog projects={projects} group={groupDialog === 'edit' ? group : undefined}
@@ -1539,12 +1518,7 @@ function App() {
           }}
         />
       )}
-      {notice && (
-        <button className="toast" onClick={() => store.setState({ toast: '' })}>
-          {notice}
-          <X size={16} />
-        </button>
-      )}
+      {notification}
     </div>
   )
 }

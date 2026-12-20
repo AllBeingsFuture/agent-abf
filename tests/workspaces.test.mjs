@@ -74,6 +74,26 @@ test('local branch selection is literal, persists as a default and can be reset 
   assert.equal(e.project(project).workflow.baseBranch, 'feature/一')
 })
 
+test('starting branches follow session archive and restore within each project', async ctx => {
+  const { e, call, create, settle, path, project } = await setup(ctx)
+  const task = await create({ baseBranch: 'feature/一' })
+  const active = await create({})
+  await settle()
+  await git(path, 'branch', 'relay/manual')
+  const other = await e.command('add', { path: active.cwd })
+  const names = async (id = project) => (await call('localBranches', { project: id })).map(b => b.name)
+  const before = await names()
+  assert.deepEqual(before, ['feature/一', 'main', task.branch, active.branch, 'relay/manual'])
+  for (const action of ['fold', 'archive']) {
+    await call('session', { action, id: task.id })
+    assert.deepEqual(await names(), before.filter(name => name !== task.branch))
+    assert.ok((await names(other)).includes(task.branch))
+    assert.equal(await git(path, 'rev-parse', 'refs/heads/' + task.branch), task.start)
+    await call('session', { action: 'restore', id: task.id })
+    assert.deepEqual(await names(), before)
+  }
+})
+
 test('initialize once before work, isolate role instructions and models, ignore outdated review settings for siblings', async ctx => {
   const { e, call, create, settle, turns, head, project } = await setup(ctx)
   const workflow = {

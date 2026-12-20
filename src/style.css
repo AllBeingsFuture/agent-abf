@@ -1137,12 +1137,6 @@ pre,
 }
 .auth-in { color: var(--green); }
 .auth-out { color: var(--red); }
-.tabs.preferences {
-  padding: 0;
-  margin: 12px 0 22px;
-  border-color: var(--line);
-}
-.preferences button { font-size: 13px; }
 .setup.agentList { padding: 0; overflow: hidden; }
 .agentEntry { padding: 14px 16px 14px 20px; }
 .agentEntry + .agentEntry { border-top: 1px solid var(--thin); }

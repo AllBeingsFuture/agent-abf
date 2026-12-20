@@ -17,7 +17,7 @@ const index = join(root, 'dist', 'index.html')
 const ops = new Set(
   ('state usage forkOptions fork draft discover probe auth claudeLogin create answer send launch model ' +
    'loadControls workflow config teamAdd chat session manageProject fileList fileArtifacts fileRead fileSave ' +
-   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup').split(' '),
+   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention').split(' '),
 )
 let win: BrowserWindow | null = null
 let engine: Engine
@@ -221,6 +221,12 @@ app.whenReady().then(() => {
     previews.sync()
     win.webContents.send('relay:state', state)
   }, browser)
+  const expireArchives = () => {
+    try { engine.expireArchives() }
+    catch (error) { console.warn('清理到期归档失败，将自动重试。', error) }
+  }
+  expireArchives()
+  setInterval(expireArchives, 60000)
   show()
   void engine.detectRepositories().catch(() => {})
   const schedules = () => void tickSchedules(engine).catch(() => {})

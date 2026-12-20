@@ -1,0 +1,109 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Engine } from '../build/engine.js'
+import { archiveExpiry, archivedBranches } from '../build/shared.js'
+import { offline } from './offline.mjs'
+
+const day = 86400000
+function fixture(ctx) {
+  const dir = mkdtempSync(join(tmpdir(), 'abf-archive-'))
+  const open = () => new Engine(dir, offline(dir), process.execPath, () => {})
+  let engine = open()
+  function close() { engine.shutdown(); engine.db.close() }
+  ctx.after(() => { close(); rmSync(dir, { recursive: true, force: true }) })
+  const session = (project = 'chat') => {
+    const task = engine.create(project, 'codex', '', 'test')
+    task.phase = 'review'
+    return task
+  }
+  return {
+    engine, dir, session,
+    restart() { close(); return engine = open() },
+    set: days => engine.command('archiveRetention', { days }, true),
+    change: (task, action) => engine.command('session', { action, id: task.id }),
+  }
+}
+
+test('automatic deletion is opt-in, validates presets and gives existing archives a full period', async ctx => {
+  const { engine, session, set, change } = fixture(ctx)
+  const old = session()
+  old.folded = true // Archives saved before timestamps were introduced.
+  old.updated -= 90 * day
+  engine.expireArchives(Date.now() + day * 365)
+  assert.equal(engine.task(old.id), old)
+  for (const invalid of [-1, 31, 0.5, '7', null]) await assert.rejects(set(invalid))
+  assert.equal(engine.state.archiveRetention, undefined)
+  for (const days of [1, 7, 15, 30]) {
+    await set(days)
+    const policy = engine.state.archiveRetention
+    assert.equal(archiveExpiry(old, policy), policy.enabledAt + days * day)
+  }
+  await set(0)
+  engine.expireArchives(Date.now() + 31 * day)
+  assert.equal(engine.task(old.id), old)
+  await set(1)
+  const expiry = engine.state.archiveRetention.enabledAt + day
+  engine.expireArchives(expiry - 1)
+  assert.equal(engine.task(old.id), old)
+  await change(old, 'restore')
+  engine.expireArchives(expiry)
+  assert.equal(engine.task(old.id), old)
+  await change(old, 'fold')
+  const archivedAt = old.archivedAt
+  await change(old, 'archive')
+  assert.equal(old.archivedAt, archivedAt)
+  await change(old, 'restore')
+  assert.equal(old.archivedAt, undefined)
+})
+
+test('expiry survives restart, removes local records and keeps project files and hidden branches', async ctx => {
+  const { engine, dir, session, set, change, restart } = fixture(ctx)
+  engine.state.projects.push({ id: 'p', path: dir, base: 'main', name: 'Example' })
+  const task = session('p')
+  const chat = session()
+  const live = session()
+  const keep = join(dir, 'local.txt')
+  writeFileSync(keep, 'keep')
+  task.cwd = dir
+  task.branch = 'relay/example'
+  await engine.command('draft', { id: task.id, action: 'save', text: 'draft', version: '1' }, true)
+  engine.db.prepare('INSERT INTO attachments VALUES (?,?,?)').run('a', task.id, Buffer.from('image'))
+  engine.recordUsage(task, 'codex', 'test')
+  await set(7)
+  await change(chat, 'archive')
+  await change(task, 'fold')
+  const expiry = task.archivedAt + 7 * day
+  const reloaded = restart()
+  assert.equal(reloaded.state.archiveRetention.days, 7)
+  reloaded.expireArchives(expiry - 1)
+  assert.equal(reloaded.task(task.id).archivedAt, task.archivedAt)
+  reloaded.expireArchives(expiry)
+  assert.deepEqual(reloaded.state.tasks.map(t => t.id), [live.id])
+  assert.ok(existsSync(keep))
+  assert.ok(archivedBranches(reloaded.project('p'), reloaded.state.tasks).has(task.branch))
+  for (const table of ['attachments', 'drafts', 'usage_daily'])
+    assert.equal(reloaded.db.prepare('SELECT * FROM ' + table + ' WHERE task=?').get(task.id), undefined)
+  assert.deepEqual(restart().state.tasks.map(t => t.id), [live.id])
+})
+
+test('expiry retries busy and dependent sessions and leaves restored sessions alone', async ctx => {
+  const { engine, set, session, change } = fixture(ctx)
+  await set(1)
+  const busy = session(), parent = session(), dependent = session(), running = session()
+  dependent.after = parent.id
+  running.phase = 'running'
+  for (const t of [busy, parent, running]) await change(t, 'fold')
+  engine.busy.add(busy.id)
+  const now = Date.now() + 2 * day
+  engine.expireArchives(now)
+  assert.equal(engine.state.tasks.length, 4)
+  engine.busy.clear()
+  await change(busy, 'restore')
+  running.phase = 'review'
+  delete dependent.after
+  engine.expireArchives(now)
+  assert.deepEqual(engine.state.tasks.map(t => t.id), [dependent.id, busy.id])
+})
