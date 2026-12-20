@@ -167,7 +167,7 @@ export class WorkspaceCommands {
       run.output = (error || '测试进程意外中断。') + '\n' + run.output
       t.messages.push({ role: 'system', text: '本地测试未完成，请检查测试命令和环境。' })
     } else {
-      t.messages.push({ role: 'system', text: '本地测试失败，请在 Agent 设置中查看输出。' })
+      t.messages.push({ role: 'system', text: '本地测试失败，请在对话下方查看输出。' })
       run.output = '退出码 ' + code + '\n' + run.output
     }
     return false

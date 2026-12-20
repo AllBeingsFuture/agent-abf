@@ -51,3 +51,21 @@ test('accepted sends clear only their draft version and busy sends preserve the 
   await command('send', { text: 'kept', draftVersion: 'v2' })
   assert.equal((await command('draft', { action: 'load' })).text, '')
 })
+
+test('reply quotes survive a restart without draft text and can be removed independently', async ctx => {
+  const f = setup(ctx)
+  let e = f.e
+  const task = e.create('chat', 'codex', 'quote', 'question')
+  task.phase = 'review'
+  e.save()
+  const draft = data => e.command('draft', { id: task.id, ...data }, true)
+  const quotes = ['第一段\n下一行', 'Second excerpt']
+  await draft({ action: 'save', text: '', quotes, version: 'a' })
+  e = f.restart()
+  assert.deepEqual((await draft({ action: 'load' })).quotes, quotes)
+  await draft({ action: 'save', text: 'ask', version: 'b' })
+  await assert.rejects(draft({ action: 'save', text: '', quotes: [' '], version: 'c' }))
+  assert.deepEqual((await draft({ action: 'load' })).quotes, quotes)
+  await draft({ action: 'save', text: 'ask', quotes: [], version: 'd' })
+  assert.deepEqual(await draft({ action: 'load' }), { text: 'ask', images: [], version: 'd' })
+})

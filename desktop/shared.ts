@@ -36,10 +36,11 @@ export type Phase =
 export type DraftImage = { preview: string; data: string }
 export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
-export type UserMessage = { role: 'user'; text: string; images?: StoredImage[] }
+export type UserMessage = { quotes?: string[]; role: 'user'; text: string; images?: StoredImage[] }
 export type TeamMessage = { sender: number; id: string; text: string }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
 export type Message = {
+  quotes?: string[]
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
   toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
@@ -135,6 +136,7 @@ export type Task = {
 }
 export const archiveDays = [1, 7, 15, 30] as const
 export type State = {
+  notifications?: { enabled: boolean; sound: boolean }
   archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
   schedules?: import('./schedules.js').Schedule[]
   lastSeq?: number; agents: Agent[]; projects: Project[]; projectGroups?: ProjectGroup[]; tasks: Task[]; gh: boolean
@@ -193,4 +195,12 @@ export type DevServerState = {
   url?: string
   starting?: boolean
   error?: string
+}
+
+export function validateQuotes(quotes?: string[]) {
+  if (quotes === undefined) return
+  if (!Array.isArray(quotes) || quotes.length > 20 ||
+      quotes.some(q => typeof q !== 'string' || !q.trim()) ||
+      quotes.reduce((total, q) => total + q.length, 0) > 64000)
+    throw Error('每条消息最多添加 20 条非空注释，合计不超过 64000 字。')
 }

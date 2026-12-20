@@ -1,4 +1,4 @@
-import type { Task, Workflow } from '../desktop/shared'
+import type { Workflow } from '../desktop/shared'
 import './automation.css'
 
 const sources = [
@@ -43,25 +43,5 @@ export function AutomationSettings({ workflow, update, git }: {
         {git && 'PR 反馈共用修复上限，0 次只报告。自动修复不会提交、合并或推送。'}
       </div>
     </details>
-  )
-}
-
-export function AutomationStatus({ t }: { t: Task }) {
-  if (t.role !== 'worker' || !t.workflow) return null
-  const run = t.testRun
-  const selected = sources.filter(([key]) => t.workflow?.[key]).map(([, label]) => label)
-  if (!t.workflow.testCommand && !selected.length) return null
-  const badge = run && { running: '测试中', passed: '测试通过', failed: '测试失败', cancelled: '测试已停止' }[run.status]
-  return (
-    <div className="automationStatus">
-      <div className="row">
-        <strong className={run?.status}>{badge || '自动检查'}</strong>
-        {!!selected.length && <span>PR 修复尝试 {t.fixCount ?? 0}/{t.workflow.maxFixes ?? 1} 轮</span>}
-      </div>
-      {t.workflow.testCommand && <code>{t.workflow.testCommand}</code>}
-      {run?.output && <details><summary>查看测试输出</summary><pre>{run.output}</pre></details>}
-      {!!selected.length && <div>自动处理 {selected.join('、')}</div>}
-      {t.pr?.feedback && <details><summary>查看 PR 反馈</summary><pre>{t.pr.feedback}</pre></details>}
-    </div>
   )
 }

@@ -8,8 +8,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { mediaKind, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from 'electron'
 import { Speech } from './speech.js'
+import type { Task } from './shared.js'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -18,9 +19,9 @@ const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
 const ops = new Set(
-  ('state usage forkOptions fork draft messageImage discover probe auth claudeLogin create answer send launch model ' +
+  ('state forkOptions fork draft messageImage discover probe auth claudeLogin create answer send stop launch model ' +
    'loadControls workflow config teamAdd chat session manageProject fileList fileArtifacts fileRead fileSave ' +
-   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention').split(' '),
+   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications').split(' '),
 )
 let win: BrowserWindow | null = null
 let engine: Engine
@@ -84,6 +85,30 @@ function show() {
   })
   win.webContents.on('render-process-gone', () => { previews.dispose(); speech.cancel() })
   void win.loadFile(index)
+}
+// Keep recent notifications alive while macOS displays them.
+const banners = new Set<Notification>()
+function notifyCompletion(task: Task, sound: boolean) {
+  try {
+    if (!Notification.isSupported()) return
+    const banner = new Notification({
+      title: task.testRun?.status === 'failed' ? '任务结束，测试未通过' : '任务已完成',
+      body: task.title.replace(/\s+/g, ' ').trim() || 'AG-' + task.seq,
+      silent: !sound,
+      sound: sound ? 'Glass' : undefined,
+    })
+    banner.once('click', () => { if (!quitting) show() })
+    banner.once('close', () => banners.delete(banner))
+    banner.once('failed', (_, error) => {
+      banners.delete(banner)
+      console.warn('任务通知发送失败', error)
+    })
+    banners.add(banner)
+    if (banners.size > 50) banners.delete(banners.values().next().value!)
+    banner.show()
+  } catch (error) {
+    console.warn('任务通知发送失败', error)
+  }
 }
 function send(op: string, d?: any) {
   return engine.command(op, d, true)
@@ -257,7 +282,7 @@ app.whenReady().then(() => {
     if (quitting || !win || win.isDestroyed()) return
     previews.sync()
     win.webContents.send('relay:state', state)
-  }, browser)
+  }, browser, notifyCompletion)
   const expireArchives = () => {
     try { engine.expireArchives() }
     catch (error) { console.warn('清理到期归档失败，将自动重试。', error) }

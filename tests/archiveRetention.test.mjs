@@ -71,7 +71,6 @@ test('expiry survives restart, removes local records and keeps project files and
   task.branch = 'relay/example'
   await engine.command('draft', { id: task.id, action: 'save', text: 'draft', version: '1' }, true)
   engine.db.prepare('INSERT INTO attachments VALUES (?,?,?)').run('a', task.id, Buffer.from('image'))
-  engine.recordUsage(task, 'codex', 'test')
   await set(7)
   await change(chat, 'archive')
   await change(task, 'fold')
@@ -84,7 +83,7 @@ test('expiry survives restart, removes local records and keeps project files and
   assert.deepEqual(reloaded.state.tasks.map(t => t.id), [live.id])
   assert.ok(existsSync(keep))
   assert.ok(archivedBranches(reloaded.project('p'), reloaded.state.tasks).has(task.branch))
-  for (const table of ['attachments', 'drafts', 'usage_daily'])
+  for (const table of ['attachments', 'drafts'])
     assert.equal(reloaded.db.prepare('SELECT * FROM ' + table + ' WHERE task=?').get(task.id), undefined)
   assert.deepEqual(restart().state.tasks.map(t => t.id), [live.id])
 })

@@ -1,0 +1,55 @@
+.quoteMenu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  border-radius: 10px;
+  background: var(--white);
+  border: 1px solid var(--thin);
+  box-shadow: 0 3px 12px #0002;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+.quoteMenu button { padding: 7px 10px; font-size: 13px; font-weight: 500; }
+.quoteMenu button + button { border-left: 1px solid var(--thin); }
+.quoteMenu button:hover, .sentQuotes summary:hover, .quoteChip button:hover { background: var(--hover); }
+.quoteDraft {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 108px;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+.quoteChip, .sentQuotes summary {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text);
+  border: 1px solid var(--thin);
+  border-radius: 11px;
+  padding: 5px 10px;
+  background: var(--white);
+}
+.quoteChip { max-width: min(100%, 266px); padding-right: 5px; }
+.quoteChip svg, .sentQuotes svg { color: var(--sub); }
+.quoteChip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quoteChip button { flex: none; width: 20px; height: 20px; border-radius: 50%; }
+.sentQuotes { margin-bottom: 8px; }
+.sentQuotes summary { margin-left: auto; border-radius: 18px; cursor: pointer; user-select: none; }
+.sentQuotes blockquote {
+  margin: 8px 0 0 auto;
+  width: fit-content;
+  max-width: 90%;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 3px solid var(--line);
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--sub);
+  user-select: text;
+}

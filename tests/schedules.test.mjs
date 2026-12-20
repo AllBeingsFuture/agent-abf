@@ -228,7 +228,7 @@ test('schedules fall back to new sessions after losing a non-resumable link or c
   }
 })
 
-test('scheduled reports prefer declared planning mode and never reuse a manually broadened ACP link', async t => {
+test('scheduled reports prefer declared planning mode and never reuse a broadened ACP link', async t => {
   const { Engine } = await import('../build/engine.js')
   const { mkdtempSync, rmSync, readFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -268,7 +268,7 @@ test('scheduled reports prefer declared planning mode and never reuse a manually
   assert.match(calls[0].params.systemPrompt.content[0].text, /scheduled report is read-only/)
   assert.equal(calls[1].params.value, 'plan')
   assert.equal((await run()).id, first.id)
-  await e.command('config', { id: first.id, key: 'mode', value: 'write' })
+  first.controls.find(c => c.kind === 'mode').value = 'write'
   assert.notEqual((await run()).id, first.id)
 })
 

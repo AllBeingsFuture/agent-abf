@@ -28,7 +28,6 @@ export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T
 export interface Hooks {
   cursors?: boolean
   question?: (q: CreateElicitationRequest, signal: AbortSignal) => Promise<import('./questions.js').AnswerResult>
-  usage?: (tokens?: import('./usageTypes.js').ReportedTokens) => void
   update: (u: SessionUpdate) => void
 }
 
@@ -278,7 +277,6 @@ export class Link {
     if (result.stopReason !== 'end_turn') throw Error('本轮停止 · ' + result.stopReason)
     const elapsed = performance.now() - started
     const usage = result.usage
-    this.hooks.usage?.(usage ?? undefined)
     if (!usage) return
     const reads = usage.cachedReadTokens
     const input = usage.inputTokens + (reads ?? 0) + (usage.cachedWriteTokens ?? 0)

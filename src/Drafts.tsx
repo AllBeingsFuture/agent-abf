@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type { DraftImage } from '../desktop/shared'
 import { useImages } from './images'
 
-export type LocalDraft = { version: string; text: string; images: DraftImage[] }
+export type LocalDraft = { quotes?: string[]; version: string; text: string; images: DraftImage[] }
 
 export function DraftGate({ id, children }: { id: string; children: (value: LocalDraft) => ReactNode }) {
   const [draft, setDraft] = useState<LocalDraft>()
@@ -23,6 +23,7 @@ export function DraftGate({ id, children }: { id: string; children: (value: Loca
 
 export function useDraft(id: string, initial: LocalDraft, toast: (text: string) => void) {
   const [text, set] = useState(initial.text)
+  const [quotes, setQuotes] = useState(initial.quotes)
   const attachments = useImages(toast, initial.images)
   const saved = useRef(initial)
   const images = attachments.images
@@ -30,17 +31,19 @@ export function useDraft(id: string, initial: LocalDraft, toast: (text: string) 
   // in flight get another version and cannot be erased by its acknowledgement.
   useLayoutEffect(() => {
     const prev = saved.current
-    if (prev.text === text && prev.images === images) return
+    if (prev.text === text && prev.quotes === quotes && prev.images === images) return
     const version = crypto.randomUUID()
-    saved.current = { version, text, images }
+    saved.current = { version, text, images, quotes }
     void window.relay.call('draft', {
-      action: 'save', id, text, version, images: prev.images === images ? undefined : images,
+      action: 'save', id, text, version,
+      quotes: prev.quotes === quotes ? undefined : quotes,
+      images: prev.images === images ? undefined : images,
     }).catch(() => {
       if (saved.current.version === version) {
         saved.current = initial
         toast('草稿未能保存，请先复制内容。')
       }
     })
-  }, [text, images, id, initial, toast])
-  return { text, set, attachments, saved }
+  }, [text, images, quotes, id, initial, toast])
+  return { text, set, attachments, saved, quotes, setQuotes }
 }

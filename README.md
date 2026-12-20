@@ -11,7 +11,7 @@ abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Cl
 1. Open `abf.app`. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
 2. Open **设置 → Agent 管理** to sign in or check a connection. Expand the agent to see the local CLI path and adapter capabilities. Other detected CLIs are listed for reference.
 3. Select **新建任务** from the project's **…** menu in the sidebar. Check the project, branch, agent, permissions and optional commands before starting.
-4. Use the sidebar to open a session. Its title menu contains conversation search, agent settings, usage and appearance. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
+4. Use the sidebar to open a session. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
 
 Codex also supports Auto Review, Workspace Access and Read Only. The app declines requests for additional tool permissions. The chosen mode still governs what an agent can do without asking. A structured question is a separate form. Never enter credentials or verification codes into it.
 
@@ -43,7 +43,7 @@ Adapted from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/
 
 ### Closing the app
 
-Closing the window or pressing **⌘Q** ends active work and local preview servers. Transcripts and saved drafts remain on disk. The app does not replay interrupted instructions on startup. Send a new message to start another turn. Restoring the provider context depends on adapter support.
+Click the square stop button in the composer to interrupt a running task. Stopping a team lead also stops its active assignments. Edits already made remain in the workspace. Press **Return** during execution to send a follow-up. Closing the window or pressing **⌘Q** ends active work and local preview servers. Transcripts and saved drafts remain on disk. The app does not replay interrupted instructions on startup. Send a new message to start another turn. Restoring the provider context depends on adapter support.
 
 ## Development and testing
 
@@ -120,7 +120,7 @@ The command runs under your macOS account and can modify files even when the age
 
 ### Sessions and messages
 
-Select a session from the sidebar. Press **⌘F** to search the current conversation, including collapsed tool details. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Closing the app keeps pending messages in local history without sending them on restart.
+Select a session from the sidebar. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Closing the app keeps pending messages in local history without sending them on restart.
 
 Each turn shows elapsed time as it runs. When the answer is ready, click the elapsed time to review intermediate messages, commands and plans. The copy button below the final answer copies just that answer. Older turns without timing data use **执行过程** for expandable details.
 
@@ -129,8 +129,9 @@ Long conversations open at the latest messages. Click **Show Earlier Messages** 
 - **Manage sessions.** The session menu lets you pin, rename and archive. Archiving hides the session’s branch from **新建任务** until you restore the session. If that branch was the saved default, the picker temporarily selects the project’s initial branch. Restore a session from its project menu, the standalone chat archive or **设置 → 已归档的会话**. You can clean selected worktrees separately. Finish archiving a session before manually deleting its record and attachments.
 - **Archive retention.** Archives are kept indefinitely by default. In **设置 → 已归档的会话**, choose automatic deletion after 1, 7, 15 or 30 days. Existing archives get the full period when you enable it. New archives count from the time of archiving. Restoring a session cancels its countdown. The app checks on startup and every minute while open, deferring sessions still in use or required by other tasks. Deletion removes local records and attachments while preserving working files and Git branches.
 - **Answer questions.** Agents can ask for text, choices, numbers, or yes/no answers. Only **Submit Answers** sends your response. Never enter passwords, keys, or verification codes. Adapters can update plans, summarize compressed context, and suggest next steps. Clicking a suggestion adds it to your draft.
+- **Quote a reply.** Select text in an assistant reply and choose **添加到对话** or **在侧边聊天中提问**. Use **引用回复** in the reply menu for the entire answer. Review the excerpts above your draft and remove any you don't want to share. Sending includes the full excerpts with your question, even when side chat task context is off. Expand the annotation count above a sent message to read them again.
 - **Rewind or fork.** If the adapter provides a checkpoint, select **Rewind Before This Turn** on a user message while the executor is idle. The original messages remain in the local record. Rewinding leaves workspace files, Git state, and external actions unchanged. If rewind is unavailable, you can still fork from a reply.
-- **Model settings.** Available models, reasoning levels and modes depend on the adapter. Use the model selector by the send button or the agent settings in the title menu.
+- **Model settings.** Use the selector by the send button to choose a model and reasoning level when supported by the adapter.
 
 Standalone chats use dedicated local directories. The agent still has the permissions granted to it on your Mac.
 
@@ -177,7 +178,7 @@ Open **Side Chat** from the title bar to keep questions and answers separate fro
 
 ### Tests and automatic fixes
 
-You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your macOS account, with a five-minute timeout. A local failure is reported in the conversation. Open **Agent 设置** to inspect the output. The app does not send it back for automatic repair.
+You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your macOS account, with a five-minute timeout. A local failure is reported in the conversation. Expand **查看测试输出** in the conversation to inspect the output. The app does not send it back for automatic repair.
 
 You can enable responses to CI failures, PR review feedback, and merge conflicts independently. abf checks open PRs about every two minutes. Automatic follow-up requires a clean workspace and matching branch and commit. Duplicate feedback is skipped. Conflict handling is limited to editing ordinary files or suggesting changes.
 

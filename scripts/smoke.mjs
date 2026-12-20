@@ -23,7 +23,7 @@ try {
   assert.equal(await page.locator('main > header').count(), 0)
   assert.deepEqual(await page.locator('.sidebar > nav:first-of-type button').allTextContents(), ['新聊天', 'GitHub', '自动化'])
   for (const op of ['mobile', 'device', 'resident', 'permission', 'adapter', 'history', 'steer', 'unqueue',
-    'stop', 'resume', 'done', 'handoff', 'terminal', 'diff', 'notices', 'insights', 'cleanupTree']) {
+    'resume', 'done', 'handoff', 'terminal', 'diff', 'notices', 'insights', 'cleanupTree']) {
     await assert.rejects(page.evaluate(op => window.relay.call(op), op), /不支持的操作/)
   }
   assert.equal(await page.locator('.projectName').count(), 0)
@@ -405,9 +405,7 @@ try {
   assert.equal(await page.locator('.projectGroup .recent').count(), 2)
   await page.locator('.projectGroup').last().locator('.recent button').first().click()
   await page.waitForSelector('.messages')
-  await page.getByTitle('更多选项').click()
-  assert.equal(await page.locator('.sessionInfo span').first().innerText(), 'sample')
-  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.projectGroup').last().locator('.sidebarSession > button.selected').count(), 1)
   await manage('sample', '移除项目')
   await page.getByLabel('管理项目 sample', { exact: true }).waitFor({ state: 'detached' })
   await app.evaluate(({ dialog }, path) => {

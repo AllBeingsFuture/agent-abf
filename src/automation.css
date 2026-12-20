@@ -11,12 +11,10 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.automationStatus .row { justify-content: space-between; }
 .automationStatus .passed { color: var(--green); }
 .automationStatus .failed { color: var(--red); }
 .automationStatus .running { color: var(--blue); }
-.automationStatus summary { cursor: pointer; }
-.automationStatus code,
+.automationStatus > summary { cursor: pointer; }
 .automationStatus pre {
   user-select: text;
   overflow-wrap: anywhere;

@@ -143,7 +143,7 @@ try {
   }, shared.id)
   await preview(second, 'profile', { name: '' })
   assert.deepEqual((await preview(second, 'deleteProfile', { name: 'Fixture' })).profiles, [])
-  // Use the real renderer bounds, disappear behind a modal, and drive the hidden
+  // Use the real renderer bounds, disappear behind a popover, and drive the hidden
   // WebContentsView from a desktop follow-up through the offline ACP fixture.
   await page.locator('.sidebarSession').getByText('Second preview', { exact: true }).click()
   await workspaceView(page, '预览')
@@ -151,9 +151,8 @@ try {
   await page.getByLabel('本地地址').press('Enter')
   await page.getByText('允许 AI', { exact: true }).click()
   await page.getByText('AI 已开启').waitFor()
-  await page.getByTitle('更多选项').click()
-  await page.locator('.actionMenu:popover-open').getByText('新建任务').click()
-  await page.locator('.modal').waitFor()
+  await page.getByTitle('切换工作区视图').click()
+  await page.locator('.actionMenu:popover-open').waitFor()
   await until(second, () => true)
   assert.equal((await visible()).length, 0)
   await page.keyboard.press('Escape')

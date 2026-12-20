@@ -1,4 +1,4 @@
-import { autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
+import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
 import { projectGroup } from './projectGroups.js'
 import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
 import { AgentActivity } from './activity.js'
@@ -9,7 +9,6 @@ import { defaultTaskMode, initialCodexMode, isCodexMode, readMode } from './perm
 import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
-import { UsageLedger } from './usage.js'
 import { forkOptions, forkSession } from './forks.js'
 import { automationOptions, routeFeedback, WorkspaceCommands } from './automation.js'
 import type { PreviewAgent } from './previewAgent.js'
@@ -30,7 +29,7 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
-import { archiveDays, archiveExpiry, archivedBranches } from './shared.js'
+import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
 import type { Workflow, State, Task, Phase, Project, UserMessage } from './shared.js'
 
 export { parsePlan } from './team.js'
@@ -41,7 +40,6 @@ export class Engine {
   db: DatabaseSync
   private attachments: Attachments
   private drafts: Drafts
-  private usage: UsageLedger
   private commands = new WorkspaceCommands()
   state: State
   links = new Map<string, Link>()
@@ -62,11 +60,11 @@ export class Engine {
     public host: string,
     public emit: (s: State) => void,
     private preview?: PreviewAgent,
+    private onComplete?: (task: Task, sound: boolean) => void,
   ) {
     this.db = new DatabaseSync(join(dir, 'relay.db'))
     this.attachments = new Attachments(this.db)
     this.drafts = new Drafts(this.db, this.attachments)
-    this.usage = new UsageLedger(this.db)
     this.db.exec(
       'PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, data TEXT)',
     )
@@ -269,12 +267,6 @@ export class Engine {
         t.workflow?.codexMode !== 'read-only' && initialCodexMode(t) !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
   }
-  recordUsage(t: Task, agent: string, model: string | undefined, tokens?: import('./usageTypes.js').ReportedTokens) {
-    if (this.quitting || !this.state.tasks.includes(t)) return
-    // A statistics failure must not turn a completed prompt into a retry.
-    try { this.usage.record(t.id, agent, model, tokens) }
-    catch { console.warn('用量统计写入失败。') }
-  }
   hasLiveSession(t: Task) {
     const link = this.links.get(t.id)
     return !!link && !!link.session && link.session === t.session && !link.closed && !link.conn.signal.aborted
@@ -294,7 +286,6 @@ export class Engine {
       this.host,
       {
         cursors: !!timeline,
-        usage: tokens => this.recordUsage(t, t.agent, t.model, tokens),
         update: (u) => {
           if (this.links.get(t.id) !== link) return
           if (u.sessionUpdate === 'cursor_update') {
@@ -479,7 +470,7 @@ export class Engine {
     }
     delete t.teamInbox
   }
-  private interrupt(t: Task) {
+  private interrupt(t: Task, stoppedAt?: number) {
     this.cancelOutbox(t)
     this.cancelTeamMessages(t)
     if (!active(t.phase) && t.phase !== 'team') return
@@ -487,7 +478,7 @@ export class Engine {
     if (turn && turn.finished == null) {
       turn.interrupted = true
       // Recovery after a crash has no reliable stop time.
-      if (this.quitting) turn.finished = Date.now()
+      if (stoppedAt != null || this.quitting) turn.finished = stoppedAt ?? Date.now()
     }
     this.commands.stop(t)
     this.preview?.stop(t)
@@ -565,7 +556,7 @@ export class Engine {
     if (last?.role === 'agent' && last.text === reply) last.text = body || '已处理协作请求。'
     for (const { to, text } of messages) {
       const target = members.find(m => m.seq === to)
-      if (!target || target === t || target.phase === 'done' || target.phase === 'failed' || this.busy.has(target.id) ||
+      if (!target || target === t || ['done', 'failed', 'paused'].includes(target.phase) || this.busy.has(target.id) ||
           leader.teamLog.length >= 24 || (target.teamInbox?.length ?? 0) >= 12) {
         t.messages.push({ role: 'system', text: '未投递给 AG-' + to + '，目标不可用或已达到通信上限。' })
         continue
@@ -725,6 +716,11 @@ export class Engine {
       }
       this.save()
       this.pump()
+      // A queued follow-up may have started immediately after this reply.
+      const settings = this.state.notifications
+      if (!this.quitting && !t.parent && !t.archived && !t.outbox?.length &&
+          ['review', 'done'].includes(t.phase) && settings?.enabled !== false)
+        this.onComplete?.(t, settings?.sound !== false)
     }
   }
   private async sendPrompt(t: Task, link: Link, text: string, images: string[]) {
@@ -755,7 +751,7 @@ export class Engine {
       const index = t.messages.length
       let failure: Error | undefined
       try {
-        const injected = await link.steer(item.text, this.attachments.load(t.id, item.images))
+        const injected = await link.steer(withQuotes(item.text, item.quotes), this.attachments.load(t.id, item.images))
         if (t.outbox?.[0] !== item) return
         if (!injected) {
           this.livePrompts.delete(t.id)
@@ -783,13 +779,14 @@ export class Engine {
     }
     delete t.outbox
   }
-  private sendMessage(t: Task, d: { text?: string; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
+  private sendMessage(t: Task, d: { text?: string; quotes?: string[]; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
     const images = this.attachments.validate(d.images)
     const text = d.text?.trim() || (images.length ? prompts.image : '')
     if (!text) throw Error('请输入消息。')
     if (images.length && this.links.get(t.id)?.supportsImages === false && t.session)
       throw Error('当前 Agent 不支持图片。')
-    const item: UserMessage = { role: 'user', text, images: this.attachments.store(t.id, images) }
+    validateQuotes(d.quotes)
+    const item: UserMessage = { ...(d.quotes?.length && { quotes: d.quotes }), role: 'user', text, images: this.attachments.store(t.id, images) }
     if (t.phase === 'running') {
       ;(t.outbox ??= []).push(item)
       return this.flushOutbox(t, item)
@@ -800,7 +797,7 @@ export class Engine {
   private deliverUserMessage(t: Task, item: UserMessage) {
     t.pendingImages = item.images
     t.messages.push(item)
-    this.startTurn(t, item.text)
+    this.startTurn(t, withQuotes(item.text, item.quotes))
   }
   private deliverTeamMessage(t: Task) {
     const item = t.teamInbox!.shift()!
@@ -823,7 +820,7 @@ export class Engine {
   }
   private teamReady(t: Task) {
     return this.state.tasks.every(c => c.parent !== t.id || c.archived ||
-      (!this.jobs.has(c.id) && !this.busy.has(c.id) && (c.phase === 'failed' ||
+      (!this.jobs.has(c.id) && !this.busy.has(c.id) && (c.phase === 'failed' || c.phase === 'paused' ||
         (!c.teamInbox?.length && ['review', 'done'].includes(c.phase)))))
   }
   pump() {
@@ -881,7 +878,7 @@ export class Engine {
               ' [' +
               c.branch +
               ']\n' +
-              (c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) :
+              (c.phase === 'paused' ? prompts.stopped : c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) :
                 (c.messages.findLast(m => m.role === 'agent')?.text || prompts.noReport).slice(-5000)) +
               (c.testRun ? prompts.localTests + c.testRun.status : ''),
           )
@@ -926,7 +923,6 @@ export class Engine {
         this.db.prepare('DELETE FROM attachments WHERE task=?').run(t.id)
         this.db.prepare('DELETE FROM rewind_history WHERE task=?').run(t.id)
         this.drafts.remove(t.id)
-        this.usage.remove(t.id)
         closeSidechat(this, t.id, true)
       }
       this.writeState({ ...this.state, tasks: remaining, lastSeq, projects: this.state.projects.map(p =>
@@ -963,6 +959,15 @@ export class Engine {
     }
     if (op === 'state') return this.state
     if (desktop && op === 'projectGroup') return projectGroup(this, d)
+    if (desktop && op === 'notifications') {
+      if ((d.key !== 'enabled' && d.key !== 'sound') || typeof d.value !== 'boolean')
+        throw Error('无效的通知设置。')
+      const notifications = { enabled: true, sound: true, ...this.state.notifications, [d.key]: d.value }
+      this.writeState({ ...this.state, notifications })
+      this.state.notifications = notifications
+      this.emit(this.state)
+      return true
+    }
     if (desktop && op === 'archiveRetention') {
       if (d.days !== 0 && !archiveDays.includes(d.days)) throw Error('请选择有效的归档保留时间。')
       const archiveRetention = d.days ? {
@@ -981,7 +986,6 @@ export class Engine {
       const hidden = archivedBranches(p, this.state.tasks)
       return branches.filter(b => !hidden.has(b.name))
     }
-    if (op === 'usage') return this.usage.report(d.days)
     if (desktop && op === 'draft') {
       if (d.id !== 'new-chat' && this.task(d.id).archived) throw Error('请先恢复已归档的会话。')
       if (d.action === 'load') return this.drafts.load(d.id)
@@ -1211,6 +1215,22 @@ export class Engine {
       return true
     }
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
+    if (desktop && op === 'stop') {
+      if (!active(t.phase) && t.phase !== 'team') throw Error('任务当前未在执行。')
+      const now = Date.now()
+      const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
+      for (const task of [t, ...children]) {
+        if (!active(task.phase) && task.phase !== 'team') continue
+        this.interrupt(task, now)
+        this.links.get(task.id)?.cancel()
+        this.release(task.id)
+        task.updated = now
+        task.messages.push({ role: 'system', text: '任务已停止。' })
+      }
+      this.save()
+      this.pump()
+      return true
+    }
     if (desktop && op === 'messageImage') return this.attachments.get(t.id, d.imageId)
     if (desktop && op === 'rewindHistory') return readRewind(this.db, t.id, d.key, d.offset)
     if (desktop && op === 'forkOptions')
@@ -1305,7 +1325,7 @@ export class Engine {
         if (op === 'model' && !t.models?.some((m) => m.id === d.model))
           throw Error('模型不可用。')
         if (op === 'config' && !t.controls?.some((c) =>
-          c.key === d.key && (c.kind !== 'mode' || t.role === 'worker') &&
+          c.key === d.key && c.kind === 'reasoning' &&
           c.options.some((o) => o.id === d.value)
         )) throw Error('此选项已不可用。')
         try {
@@ -1315,8 +1335,7 @@ export class Engine {
             t.contextUsage = t.turnUsage = undefined
           } else if (op === 'config') {
             const control = t.controls?.find((c) => c.key === d.key)
-            if (d.reasoningOnly && control?.kind !== 'reasoning') throw Error('思考强度选项已变化。')
-            if (control?.kind === 'mode' && t.role !== 'worker') throw Error('此任务不能更改模式。')
+            if (control?.kind !== 'reasoning') throw Error('思考强度选项已变化。')
             Object.assign(t, await link.setControl(control, d.value))
           }
         } finally {

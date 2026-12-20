@@ -7,7 +7,7 @@ import { ArchiveSettings } from './Sessions'
 import './settings.css'
 
 const sections = {
-  general: { group: '应用', name: '通用', icon: Settings2, keywords: '外观 深色 浅色 主题 GitHub CLI' },
+  general: { group: '应用', name: '通用', icon: Settings2, keywords: '外观 深色 浅色 主题 任务完成通知 提醒 声音 提示音 GitHub CLI' },
   agents: { group: '应用', name: 'Agent 管理', icon: Boxes, keywords: '助手 Codex Claude 登录 连接' },
   speech: { group: '应用', name: '语音', icon: Mic, keywords: '听写 转文字 朗读 文字转语音 麦克风 密钥 API Key DeepSeek OpenAI' },
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '聊天 自动删除 保留时间 恢复' },
@@ -28,6 +28,7 @@ type Props = {
 export function Settings({ state, project, theme, setTheme, agents, call, close, open }: Props) {
   const [section, select] = useState(sections.general)
   const [query, search] = useState('')
+  const { enabled, sound } = state.notifications ?? { enabled: true, sound: true }
   const matches = Object.values(sections).filter(item =>
     (item.name + item.group + item.keywords).toLowerCase().includes(query.trim().toLowerCase()))
   return <div className="settingsView" onKeyDown={e => {
@@ -64,6 +65,16 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
               <option value="light">浅色</option>
               <option value="dark">深色</option>
             </select>
+          </div>
+          <div className="settingRow">
+            <div><h3>任务完成通知</h3><p>任务完成时显示 macOS 通知，包含会话标题。</p></div>
+            <input type="checkbox" role="switch" aria-label="任务完成通知" checked={enabled}
+              onChange={e => call('notifications', { key: 'enabled', value: e.target.checked })} />
+          </div>
+          <div className="settingRow">
+            <div><h3>通知提示音</h3><p>收到任务完成通知时播放提示音。</p></div>
+            <input type="checkbox" role="switch" aria-label="通知提示音" disabled={!enabled} checked={sound}
+              onChange={e => call('notifications', { key: 'sound', value: e.target.checked })} />
           </div>
           <div className="settingRow">
             <div><h3>归档管理</h3><p>查看已归档的会话，设置自动删除时间。</p></div>

@@ -2,16 +2,17 @@ import { drafts } from './prompts'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftToLine, ArrowUp, MessagesSquare, RefreshCw, Square, Trash2 } from 'lucide-react'
 import type { Choice, State, Task } from '../desktop/shared'
+import { QuoteDraft, SentQuotes } from './Quotes'
 import './sidechat.css'
 
 type SideState = {
-  turns: { agent: string; name: string; model: string; question: string; reply: string; error?: string }[]
+  turns: { quotes?: string[]; agent: string; name: string; model: string; question: string; reply: string; error?: string }[]
   running: boolean
   models?: Choice[]
 }
-type Props = { t: Task; state: State; onInsert: (suggestion: string) => void }
+type Props = { quotes: string[]; setQuotes: (quotes: string[]) => void; t: Task; state: State; onInsert: (suggestion: string) => void }
 
-export function SideChat({ t, state, onInsert }: Props) {
+export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
   const [chat, setChat] = useState<SideState>()
   const [agent, setAgent] = useState(() => state.agents.find(a => a.id === t.agent)?.id ?? '')
   const [model, setModel] = useState('')
@@ -24,6 +25,7 @@ export function SideChat({ t, state, onInsert }: Props) {
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (quotes.length) input.current?.focus() }, [quotes])
   const models = catalog ?? (agent === t.agent ? t.models : undefined) ?? []
   const busy = !!pending || !!chat?.running
   const ready = !!agent && !!chat && !busy && !!draft.trim()
@@ -62,11 +64,12 @@ export function SideChat({ t, state, onInsert }: Props) {
     setConfirm(false)
     try {
       const next = await request(action, action === 'send'
-        ? { agent, model, text: draft, context }
+        ? { agent, model, text: draft, quotes, context }
         : { agent })
       if (action === 'send') {
         follow.current = true
         setDraft('')
+        setQuotes([])
       }
       if (action === 'models') {
         setCatalog(next.models ?? [])
@@ -112,6 +115,7 @@ export function SideChat({ t, state, onInsert }: Props) {
         {chat?.turns.map((turn, i) => {
           const live = i === chat.turns.length - 1 && chat.running
           return <div className="sideTurn" key={i}>
+            <SentQuotes quotes={turn.quotes} />
             <div className="sideQuestion">{turn.question}</div>
             <strong>{turn.name}{turn.model && ' · ' + turn.model}</strong>
             <div className="sideReply">{turn.reply}{live && '…'}</div>
@@ -120,8 +124,8 @@ export function SideChat({ t, state, onInsert }: Props) {
               <button onClick={() => onInsert(drafts.advice + turn.reply)}>
                 <ArrowLeftToLine size={13} />加入主对话草稿
               </button>}
-            {turn.error && !draft && !busy &&
-              <button onClick={() => { setDraft(turn.question); input.current?.focus() }}>重新编辑</button>}
+            {turn.error && !draft && !quotes.length && !busy &&
+              <button onClick={() => { setDraft(turn.question); setQuotes(turn.quotes ?? []); input.current?.focus() }}>重新编辑</button>}
           </div>
         })}
       </div>
@@ -137,6 +141,7 @@ export function SideChat({ t, state, onInsert }: Props) {
         </button>
       </div>}
       <div className="sideInput">
+        <QuoteDraft quotes={quotes} change={setQuotes} />
         <textarea ref={input} value={draft} maxLength={12000} disabled={pending === 'send'}
           onChange={e => setDraft(e.target.value)} aria-label="侧聊问题" placeholder="向侧聊 Agent 提问…"
           onKeyDown={e => {
@@ -146,7 +151,7 @@ export function SideChat({ t, state, onInsert }: Props) {
             }
           }} />
         <div className="row">
-          <span>勾选的资料与最近 4 轮侧聊会发给所选 Agent。</span>
+          <span>注释、勾选的资料与最近 4 轮侧聊会发给所选 Agent。</span>
           {chat?.running
             ? <button className="secondary" title="停止侧聊" onClick={() => run('stop')}><Square size={14} /></button>
             : <button className="primary" title="发送侧聊" disabled={!ready} onClick={() => run('send')}>

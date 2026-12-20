@@ -60,6 +60,29 @@
 }
 .settingsView .settingRow + .settingRow { border-top: 0; }
 .settingsView .settingRow h3 { font-size: 15px; }
+.settingsView input[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--line);
+  cursor: pointer;
+}
+.settingsView input[role="switch"]::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+}
+.settingsView input[role="switch"]:checked { background: var(--primary); }
+.settingsView input[role="switch"]:checked::before { transform: translateX(16px); }
+.settingsView input[role="switch"]:disabled { opacity: .45; cursor: default; }
 .settingsView .settingRow p, .settingsView .emptyArchive p {
   margin: 4px 0 0;
   font-size: 14px;

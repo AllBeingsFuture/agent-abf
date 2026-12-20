@@ -1,4 +1,5 @@
-import { prompts } from './prompts.js'
+import { validateQuotes } from './shared.js'
+import { prompts, withQuotes } from './prompts.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,12 +14,14 @@ type Request = {
   agent: string
   model?: string
   text?: string
+  quotes?: string[]
   context?: boolean
 }
 type Turn = {
   agent: string
   name: string
   model: string
+  quotes?: string[]
   question: string
   reply: string
   error?: string
@@ -80,7 +83,6 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
   const cwd = mkdtempSync(join(tmpdir(), 'abf-sidechat-'))
   try {
     const link = job.link = new Link(agent, cwd, e.root, e.host, {
-      usage: tokens => e.recordUsage(t, agent.id, job.turn.model, tokens),
       update: u => {
         if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text')
           job.turn.reply = (job.turn.reply + u.content.text).slice(0, 64000)
@@ -122,8 +124,9 @@ async function ask(e: Engine, t: Task, agent: Agent, job: Job, d: Request, turns
       } : undefined,
     }
     if (active.get(e)?.get(t.id) !== job) return
-    const prompt = !history.length && !references.task ? job.turn.question :
-      JSON.stringify(references) + prompts.question + job.turn.question
+    const question = withQuotes(job.turn.question, job.turn.quotes)
+    const prompt = !history.length && !references.task ? question :
+      JSON.stringify(references) + prompts.question + question
     await respond(e, t, agent, job, prompt)
     finish(e, t.id, job)
   } catch (error: any) {
@@ -156,6 +159,8 @@ export async function sidechat(e: Engine, d: Request): Promise<SideState> {
     throw Error('请输入 1 至 12000 个字符的侧聊问题。')
   if (d.model != null && (typeof d.model !== 'string' || d.model.length > 512)) throw Error('侧聊模型无效。')
   const { turns } = read(e, t.id)
+  validateQuotes(d.quotes)
+  if (d.quotes?.length) job.turn.quotes = d.quotes
   job.turn.question = d.text.trim()
   job.turn.model = d.model || ''
   const pending = { ...job.turn, error: '上次侧聊中断，请重新提问。' }

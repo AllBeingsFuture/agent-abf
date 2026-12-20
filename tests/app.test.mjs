@@ -61,7 +61,7 @@ test('the client declines tool permissions and rejects retired operations', asyn
   const t = await create('permission-test')
   await wait(() => t.phase === 'review')
   assert.equal(t.messages.at(-1).text, 'cancelled')
-  for (const op of ['permission','diff','commit','merge','publish','stop','resume','fresh','done','handoff','steer','unqueue','editQueue','adapter','trackPull','cleanupTree'])
+  for (const op of ['permission','diff','commit','merge','publish','resume','fresh','done','handoff','steer','unqueue','editQueue','adapter','trackPull','cleanupTree'])
     await assert.rejects(e.command(op, { id: t.id }, true))
   await e.command('send', { id: t.id, text: 'next' })
   await wait(() => t.phase === 'review')
@@ -236,7 +236,8 @@ test('running turns receive text and images in order over the existing ACP promp
   const t = await create('steer-test')
   const id = t.id
   // Send before the adapter has even connected.
-  await e.command('send', { id, text: '先看布局' }, true)
+  const quotes = ['左侧导航', '操作区示例']
+  await e.command('send', { id, text: '先看布局', quotes }, true)
   assert.equal(t.pending, 'steer-test')
   await wait(() => t.messages.some(m => m.text === '先看布局'))
   assert.equal(t.phase, 'running')
@@ -257,7 +258,10 @@ test('running turns receive text and images in order over the existing ACP promp
   const logEntries = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.equal(logEntries.filter(r => r.method === 'session/prompt').length, 1)
   const steers = logEntries.filter(r => r.method === '_session/steering')
-  assert.deepEqual(steers.map(r => r.params.prompt[0].text), ['先看布局', '再看截图'])
+  assert.deepEqual(t.messages.find(m => m.text === '先看布局').quotes, quotes)
+  assert.ok(steers[0].params.prompt[0].text.includes(JSON.stringify(quotes)))
+  assert.ok(steers[0].params.prompt[0].text.endsWith('先看布局'))
+  assert.equal(steers[1].params.prompt[0].text, '再看截图')
   assert.deepEqual(steers[1].params.prompt.slice(1).map(i => i.data), images.map(i => i.data))
 })
 
@@ -340,4 +344,43 @@ test('adapters without steering run follow-ups serially without replacing active
   assert.deepEqual(calls, [['first', [png.data]], ['second', [screenshot.data]], ['third', []]])
   assert.deepEqual(t.messages.map(m => m.text), ['first', 'done first', 'second', 'done second', 'third', 'done third'])
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 2)
+})
+
+test('manual stop interrupts the active prompt, cancels queued messages and permits a new turn', async ctx => {
+  const { e, create } = await setup(ctx)
+  const completed = []
+  e.onComplete = task => completed.push(task.id)
+  const t = await create('hold-test')
+  await wait(() => !!t.session)
+  const link = e.links.get(t.id)
+  await e.command('send', { id: t.id, text: 'queued' })
+  await e.command('stop', { id: t.id }, true)
+  await wait(() => !e.jobs.has(t.id))
+  assert.equal(link.closed, true)
+  assert.equal(t.phase, 'paused')
+  assert.equal(t.messages[0].turn.interrupted, true)
+  assert.ok(t.messages[0].turn.finished)
+  assert.equal(t.outbox, undefined)
+  assert.ok(t.messages.some(m => m.text === '未发送 · queued'))
+  assert.deepEqual(completed, [])
+  await assert.rejects(e.command('stop', { id: t.id }, true))
+  await e.command('send', { id: t.id, text: 'verify-load' })
+  await wait(() => t.phase === 'review')
+  assert.deepEqual(completed, [t.id])
+})
+
+test('manual stop on a team lead cancels pending questions and queued dependencies', async ctx => {
+  const { e, create } = await setup(ctx)
+  const lead = await create('build', true, true)
+  await wait(() => lead.phase === 'plan')
+  lead.steps[0].brief = 'question-test'
+  lead.steps[1].after = 1
+  await e.command('launch', { id: lead.id })
+  const [second, first] = e.state.tasks
+  await wait(() => first.phase === 'waiting')
+  assert.equal(second.phase, 'queued')
+  await e.command('stop', { id: lead.id }, true)
+  await wait(() => !e.jobs.size)
+  assert.deepEqual(first.questions, [])
+  assert.ok([lead, first, second].every(t => t.phase === 'paused'))
 })

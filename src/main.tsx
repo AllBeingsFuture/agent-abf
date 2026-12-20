@@ -2,7 +2,7 @@ import { drafts } from './prompts'
 import { TeamTemplates } from './TeamTemplates'
 import { GroupDialog } from './ProjectGroups'
 import { SideChat } from './SideChat'
-import { AutomationSettings, AutomationStatus } from './Automation'
+import { AutomationSettings } from './Automation'
 import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
@@ -20,13 +20,10 @@ import { Issues } from './Issues'
 import type { GitHubDraft } from '../desktop/githubTypes'
 import { Files } from './Files'
 import { Preview } from './Preview'
-import { AgentControls } from './AgentControls'
 import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
 import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
-import { Usage } from './Usage'
-import { FindInChat } from './Navigate'
 import { CompletionTime, conversationTurns, TurnWork } from './TurnWork'
 import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
@@ -36,7 +33,6 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
-  ChartColumn,
   Bot,
   Boxes,
   Check,
@@ -57,19 +53,15 @@ import {
   Github,
   LoaderCircle,
   MessageSquare,
-  Moon,
   Plus,
   ImagePlus,
   Paperclip,
   Lightbulb,
   FileText,
-  Search,
   Settings2,
-  SquarePen,
   Monitor,
   Package,
   SquareTerminal,
-  Sun,
   Undo2,
   Users,
   X,
@@ -77,7 +69,7 @@ import {
 } from 'lucide-react'
 import {
   archivedBranches,
-  phases,
+  validateQuotes,
   type Agent,
   type State,
   type Task,
@@ -86,6 +78,7 @@ import {
   type LocalCli,
   type PlanStep,
 } from '../desktop/shared'
+import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quotes'
 import './style.css'
 declare global {
   interface Window {
@@ -141,9 +134,6 @@ function AgentName({ id }: { id: string }) {
       {a?.name || id}
     </span>
   )
-}
-function Tag({ t }: { t: Task }) {
-  return <span className="tag">{phases[t.phase]}</span>
 }
 function AgentSelect({ value, set }: { value: string; set: (id: string) => void }) {
   const agents = store((s) => s.state.agents)
@@ -599,10 +589,9 @@ function CopyMessage({ text, label }: { text: string; label: '回复' | '消息'
 
 const historyPageSize = 80
 
-function Conversation({ t, children, append, fork, finding, closeFind, rewind, openLink }: {
+function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
+  quote: QuoteAction
   openLink: (href: string) => void
-  finding: boolean
-  closeFind: () => void
   t: Task
   children: React.ReactNode
   append: (value: string) => void
@@ -620,11 +609,11 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
   // absolute reply indices and already-expanded details.
   let start = Math.min(first, Math.max(0, t.messages.length - historyPageSize))
   while (start % historyPageSize && t.messages[start]?.role === 'tool' && t.messages[start - 1]?.role === 'tool') start--
-  function earlier(count: number) {
+  function earlier() {
     const firstRow = content.current?.querySelector(':scope > :not(.loadHistory)')
     const node = firstRow?.matches('.turnWork[open]') ? firstRow.children[1] : firstRow
     if (node && !follow.current) anchor.current = { node, top: node.getBoundingClientRect().top }
-    setFirst(Math.max(0, start - count))
+    setFirst(Math.max(0, start - historyPageSize))
   }
   React.useLayoutEffect(() => {
     const before = anchor.current
@@ -634,11 +623,9 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
       lastTop.current = el.scrollTop
     }
     anchor.current = null
-    // The text finder searches rendered text including Markdown and tool details.
-    if (finding && start) earlier(start)
-    else if (!finding && follow.current && t.messages.length - first >= historyPageSize * 2)
+    if (follow.current && t.messages.length - first >= historyPageSize * 2)
       setFirst(t.messages.length - historyPageSize)
-  }, [finding, first, t.messages.length, paused])
+  }, [first, t.messages.length, paused])
   const live = t.phase === 'running' && !t.questions.length
   const last = t.messages.at(-1)
   function jump() {
@@ -692,7 +679,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
             <CopyMessage text={m.text} label="回复" />
             <ReadAloud text={m.text} toast={toast} />
             <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
-              <button onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
+              <button onClick={() => quote(m.text)}>
                 <Quote />引用回复
               </button>
               {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
@@ -712,6 +699,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
         const point = rewind && t.rewindPoints?.find(p => p.index === i)
         rows.push(
           <div key={i} className="userTurn">
+            <SentQuotes quotes={m.quotes} />
             {bubble}
             {(m.text || point) && <div className="userActions">
               {m.text && <CopyMessage text={m.text} label="消息" />}
@@ -738,9 +726,8 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
     rows.push(...renderMessages(workEnd, end, final, timing?.finished))
   }
   return (
-    <>
-    {finding && <FindInChat content={content} pause={() => { follow.current = false; pause(true) }} close={closeFind} />}
     <div className="conversation">
+      <SelectionMenu root={content} quote={quote} />
       <div className="scroll messages" ref={viewport} onScroll={e => trackScroll(e.currentTarget)}>
         <div ref={content} className="transcript" onClick={e => {
           if (!(e.target as Element).closest('.turnWork summary')) return
@@ -751,7 +738,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
           {start > 0 && <button className="loadHistory" onClick={() => {
             follow.current = false
             pause(true)
-            earlier(historyPageSize)
+            earlier()
           }}>显示更早的消息 · 还有 {start} 条</button>}
           {rows}
           {live && last?.role !== 'agent' && (
@@ -769,7 +756,6 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
         </button>
       )}
     </div>
-    </>
   )
 }
 
@@ -812,15 +798,14 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   )
 }
 
-function ActionMenu({ label, name, trigger, children }: {
+function ActionMenu({ label, trigger, children }: {
   label: string
-  name?: string
   trigger: React.ReactNode
   children: React.ReactNode
 }) {
   const id = React.useId()
   return <>
-    <button className="menuTrigger" title={label} aria-label={name || label} popoverTarget={id}>{trigger}</button>
+    <button className="menuTrigger" title={label} aria-label={label} popoverTarget={id}>{trigger}</button>
     <div className="actionMenu" id={id} popover="auto" role="group" aria-label={label}
       onClick={e => {
         if ((e.target as Element).closest('button') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover()
@@ -834,14 +819,12 @@ function Detail({
   initial,
   t,
   open,
-  menuActions,
 }: {
-  menuActions: React.ReactNode
   t: Task
   open: (t: Task) => void
   initial: LocalDraft
 }) {
-  const { text, set, attachments, saved } = useDraft(t.id, initial, toast)
+  const { text, set, attachments, saved, quotes, setQuotes } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
   const [media, setMedia] = useState<ReplyMedia & { href: string }>()
   const openLink = React.useCallback((href: string) => {
@@ -850,34 +833,33 @@ function Detail({
     })
   }, [t.id])
   const [forkIndex, setForkIndex] = useState<number>()
-  const [finding, find] = useState(false)
   const [tab, change] = useState('chat')
   const [sideChat, showSideChat] = useState<boolean>()
-  const settings = useRef<HTMLDialogElement>(null)
   const state = store((s) => s.state),
     busy = ['waiting', 'queued', 'running', 'team'].includes(t.phase)
   const action = (op: string, extra: any = {}) => call(op, { id: t.id, ...extra })
   const input = useRef<HTMLTextAreaElement>(null)
+  const [sideQuotes, setSideQuotes] = useState<string[]>([])
+  function quote(value: string, side = false) {
+    const next = [...(side ? sideQuotes : quotes ?? []), value]
+    try { validateQuotes(next) } catch (e: any) { toast(e.message); return }
+    if (side) {
+      showSideChat(true)
+      setSideQuotes(next)
+    } else {
+      setQuotes(next)
+      input.current?.focus()
+    }
+  }
   const references = useReferenceMenu(t, text, set, input)
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (tab !== 'chat' || document.querySelector('dialog[open], .veil, :popover-open')) return
-      if (media) {
-        if (e.key === 'Escape' && !document.fullscreenElement) setMedia(undefined)
-        return
-      }
-      if (e.metaKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault()
-        find(true)
-        document.querySelector<HTMLInputElement>('.chatFind input')?.select()
-      } else if (e.key === 'Escape' && finding) {
-        e.stopPropagation()
-        find(false)
-      }
+      if (media && e.key === 'Escape' && !document.fullscreenElement &&
+          !document.querySelector('dialog[open], .veil, :popover-open')) setMedia(undefined)
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
-  }, [tab, finding, media])
+  }, [media])
   function append(value: string) {
     set((draft) => (draft ? draft + '\n' : '') + value + '\n')
     input.current?.focus()
@@ -914,9 +896,10 @@ function Detail({
     setSubmitting(true)
     const draftVersion = saved.current.version
     try {
-      const result = await action('send', { text, images: attachments.images, draftVersion })
+      const result = await action('send', { text, quotes, images: attachments.images, draftVersion })
       if (result !== null && saved.current.version === draftVersion) {
         set((current) => current === text ? '' : current)
+        if (quotes?.length) setQuotes([])
         attachments.clear()
       }
     } finally {
@@ -934,24 +917,7 @@ function Detail({
         reveal={() => action('revealFile', { path: media.path })}
         quickLook={() => action('openReplyLink', { href: media.href, quickLook: true })} />}
       <header className="drag detailhead" inert={!!media}>
-        <div className="sessionTitle">
-          <ActionMenu label="更多选项" name={t.title + '，更多选项'} trigger={<>
-            <span title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</span>
-            <ChevronDown size={13} />
-          </>}>
-            <div className="row sessionInfo">
-              <span>{t.project === 'chat' ? '独立聊天' : state.projects.find(p => p.id === t.project)?.name}</span>
-              <Tag t={t} />
-            </div>
-            <hr />
-            <button title="查找对话 ⌘F" onClick={() => { change('chat'); find(true) }}>
-              <Search />查找对话<kbd>⌘F</kbd>
-            </button>
-            <button onClick={() => settings.current?.showModal()}><Settings2 />Agent 设置</button>
-            <hr />
-            {menuActions}
-          </ActionMenu>
-        </div>
+        <div className="sessionTitle" title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</div>
         <div className="spacer" />
         {tab !== 'chat' && <button onClick={() => change('chat')}><MessageSquare size={16} />对话</button>}
         {views.length > 0 && <ActionMenu label="切换工作区视图" trigger={<>
@@ -970,16 +936,6 @@ function Detail({
         <button title={sideChat ? '收起侧聊' : '打开侧聊'} aria-expanded={!!sideChat}
           onClick={() => showSideChat(!sideChat)}><PanelRight size={16} /></button>
       </header>
-      <dialog ref={settings} className="agentSettingsDialog" aria-label="Agent 设置">
-        <div className="row">
-          <AgentName id={t.agent} />
-          <span className="spacer" />
-          <button title="关闭设置" onClick={() => settings.current?.close()}><X size={16} /></button>
-        </div>
-        {t.setupRun?.status === 'passed' && <SetupStatus task={t} action={configure} />}
-        <AutomationStatus t={t} />
-        <AgentControls t={t} action={configure} busy={controlsLocked || configuring} />
-      </dialog>
       <div className="detail" inert={!!media}>
         <div className="thread">
           {tab === 'github' && githubProject ? (
@@ -997,12 +953,13 @@ function Detail({
           ) : (
             <>
               <Team t={t} state={state} call={call} />
-              <Conversation t={t} openLink={openLink} append={append} finding={finding} closeFind={() => find(false)}
+              <Conversation t={t} quote={quote} openLink={openLink} append={append}
                 rewind={t.phase !== 'review' || t.teamInbox?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
                   const version = saved.current.version
                   if (await configure('rewind', { ...point, updated: t.updated })) {
-                    if (!hasDraft && version === saved.current.version) {
+                    if (!hasDraft && !quotes?.length && version === saved.current.version) {
                       set(t.messages[point.index].text)
+                      setQuotes(t.messages[point.index].quotes ?? [])
                       input.current?.focus()
                     }
                     toast('会话已回退，原消息保存在本地回退记录中。')
@@ -1015,6 +972,9 @@ function Detail({
                   <button className="primary" onClick={() => action('analyzeIssue')}>只读分析</button>}
                 {t.after && t.phase === 'queued' && <p className="hint">等待前置任务完成并提交改动。</p>}
                 {t.setupRun && t.setupRun.status !== 'passed' && <SetupStatus key={t.workflow?.setupCommand} task={t} action={configure} />}
+                {t.testRun?.status === 'failed' && t.testRun.output && <details className="automationStatus">
+                  <summary>查看测试输出</summary><pre>{t.testRun.output}</pre>
+                </details>}
                 <AgentHints task={t} insert={!busy && t.phase !== 'plan' && t.role !== 'reviewer' ? append : undefined}/>
                 {t.phase === 'plan' && !unavailable && <Plan t={t} />}
                 {t.questions.map((q) => (
@@ -1023,9 +983,12 @@ function Detail({
                   </React.Suspense>
                 ))}
                 {t.outbox?.map((item, index) => (
-                  <div className="user" key={index}>
-                    <div className="hint">待发送{item.images?.length ? ' · ' + item.images.length + ' 张图片' : ''}</div>
-                    {item.text}
+                  <div key={index}>
+                    <SentQuotes quotes={item.quotes} />
+                    <div className="user">
+                      <div className="hint">待发送{item.images?.length ? ' · ' + item.images.length + ' 张图片' : ''}</div>
+                      {item.text}
+                    </div>
                   </div>
                 ))}
               </Conversation>
@@ -1040,6 +1003,7 @@ function Detail({
                   <Bot size={15} /><span>AI 可操作 {origin}</span>
                   <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
                 </div>}
+                <QuoteDraft quotes={quotes} change={setQuotes} />
                 {attachments.thumbnails}
                 {commands.menu}
                 {references.menu}
@@ -1053,7 +1017,7 @@ function Detail({
                   title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
-                  placeholder={sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，可发送补充消息…' : '输入消息…'}
+                  placeholder={sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，按回车发送补充消息…' : '输入消息…'}
                   onKeyDown={(e) => {
                     if (references.key(e) || commands.key(e)) return
                     if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
@@ -1068,10 +1032,11 @@ function Detail({
                   <div className="spacer" />
                   <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
-                  <button className="primary send" title="发送" disabled={!canSend}
+                  {busy ? <button className="stopTask" title="停止任务" aria-label="停止任务"
+                    onClick={() => void action('stop')} /> : <button className="primary send" title="发送" disabled={!canSend}
                     onClick={() => void send()}>
                     <ArrowUp />
-                  </button>
+                  </button>}
                 </div>
               </div>
               <UsageBar t={t} />
@@ -1079,7 +1044,7 @@ function Detail({
           )}
         </div>
         {sideChat !== undefined && <aside className="sidePane" hidden={!sideChat}>
-          <SideChat t={t} state={state} onInsert={value => { append(value); change('chat') }} />
+          <SideChat t={t} state={state} quotes={sideQuotes} setQuotes={setSideQuotes} onInsert={value => { append(value); change('chat') }} />
         </aside>}
       </div>
     </>
@@ -1508,13 +1473,7 @@ function App() {
           <div className="empty">正在加载…</div>
         ) : selectedTask ? (
           <DraftGate key={selectedTask.id} id={selectedTask.id}>
-            {initial => <Detail t={selectedTask} initial={initial} open={open} menuActions={<>
-              <button onClick={() => show(true)}><SquarePen />新建任务</button>
-              <button title="用量统计" onClick={() => nav('usage')}><ChartColumn />用量统计</button>
-              <button title="切换外观" onClick={() => mode(theme === 'light' ? 'dark' : 'light')}>
-                {theme === 'light' ? <Moon /> : <Sun />}切换外观
-              </button>
-            </>} />}
+            {initial => <Detail t={selectedTask} initial={initial} open={open} />}
           </DraftGate>
         ) : page === 'chat' ? (
           <DraftGate key="new-chat" id="new-chat">
@@ -1523,10 +1482,8 @@ function App() {
         ) : page === 'github' ? (
           <React.Suspense><GitHub key={project?.id} project={project} projects={projects} tasks={tasks} allTasks={projectTasks} open={open}
             onOpen={select} onDraft={show} /></React.Suspense>
-        ) : page === 'schedules' ? (
-          <Schedules state={state} call={call} open={open} />
         ) : (
-          <Usage state={state} open={open} />
+          <Schedules state={state} call={call} open={open} />
         )}
       </main>
       {groupDialog && <GroupDialog projects={projects} group={groupDialog === 'edit' ? group : undefined}

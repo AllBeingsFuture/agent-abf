@@ -425,17 +425,6 @@ main {
   width: 18px;
   height: 18px;
 }
-kbd {
-  font:
-    11px -apple-system,
-    sans-serif;
-  opacity: 0.8;
-  color: var(--sub);
-}
-.primary kbd {
-  color: #fff;
-  margin-left: 4px;
-}
 h1,
 h2,
 h3,
@@ -694,8 +683,13 @@ h3 {
 .sessionTitle {
   min-width: 0;
   max-width: min(46%, 350px);
+  padding-left: 8px;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.detailhead > button, .sessionTitle > button {
+.detailhead > button {
   flex: none;
   height: 32px;
   min-width: 32px;
@@ -703,18 +697,7 @@ h3 {
   border-radius: 9px;
   gap: 7px;
 }
-.sessionTitle > button {
-  max-width: 100%;
-  font-size: 14px;
-  font-weight: 500;
-}
-.sessionTitle > button span, .sessionInfo > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sessionTitle > button svg { flex: none; }
-.detailhead > button:is(:hover, [aria-expanded=true]), .sessionTitle > button:hover,
+.detailhead > button:is(:hover, [aria-expanded=true]),
 .menuTrigger:has(+ :popover-open), .actionMenu button:is(:hover, [aria-pressed=true]) {
   background: var(--hover);
   color: var(--text);
@@ -737,17 +720,6 @@ h3 {
   padding: 5px;
   font-weight: 400;
 }
-.sessionTitle .actionMenu {
-  left: anchor(left);
-  right: auto;
-  width: 218px;
-}
-.sessionInfo {
-  justify-content: space-between;
-  padding: 6px 10px;
-  font-size: 12px;
-  color: var(--sub);
-}
 .actionMenu button {
   justify-content: start;
   width: 100%;
@@ -758,7 +730,7 @@ h3 {
   outline-offset: -2px;
 }
 .actionMenu svg { width: 16px; height: 16px; }
-.actionMenu :is(kbd, svg + svg) { position: static; margin-left: auto; }
+.actionMenu svg + svg { position: static; margin-left: auto; }
 .actionMenu hr { border: 0; border-top: 1px solid var(--thin); margin: 4px 8px; }
 .detail {
   display: flex;
@@ -1044,7 +1016,7 @@ pre,
   padding: 2px 6px;
   margin-bottom: 6px;
 }
-.thread .composer :is(.send, .addTool, .voiceButton) {
+.thread .composer :is(.send, .stopTask, .addTool, .voiceButton) {
   flex: none;
   width: 32px;
   height: 32px;
@@ -1053,12 +1025,19 @@ pre,
   border-radius: 50%;
   box-shadow: none;
 }
-.thread .composer .send {
+.thread .composer :is(.send, .stopTask) {
   color: var(--white);
   background: var(--text);
 }
 .thread .composer .send:disabled { opacity: .25; }
-.thread .composer .send:enabled:hover { opacity: .82; }
+.thread .composer :is(.send, .stopTask):enabled:hover { opacity: .82; }
+.stopTask::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
 .thread .composer .send svg { width: 18px; height: 18px; }
 .thread .composer :is(.addTool, .voiceButton) { background: transparent; }
 .thread .composer :is(.addTool, .voiceButton, .modelTrigger:enabled):hover,
