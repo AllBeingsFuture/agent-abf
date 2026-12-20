@@ -7,15 +7,16 @@ import { pollIntake } from './githubIntake.js'
 import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
+import { replyTarget } from './replyLinks.js'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
 process.umask(0o077)
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const ops = new Set(
-  ('state usage forkOptions fork draft discover probe auth claudeLogin create answer send launch model ' +
+  ('state usage forkOptions fork draft messageImage discover probe auth claudeLogin create answer send launch model ' +
    'loadControls workflow config teamAdd chat session manageProject fileList fileArtifacts fileRead fileSave ' +
    'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention').split(' '),
 )
@@ -79,6 +80,19 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
   )
     throw Error('无效窗口')
   if (op === 'preview') return previews.command(win, d)
+  if (op === 'openReplyLink') {
+    const task = engine.task(d.id)
+    const target = replyTarget(d.href)
+    if (!target) throw Error('不支持此链接。')
+    if (target.url !== undefined) return shell.openExternal(target.url)
+    if (!task.cwd) throw Error('当前会话的工作区不可用。')
+    const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
+    const file = await send('filePath', { id: task.id, path }).catch(() => {
+      throw Error('无法预览文件，请确认文件仍在当前会话的工作区内。')
+    })
+    if (!win.isDestroyed()) win.previewFile(file)
+    return
+  }
   if (op === 'fileReferences') return send(op, { id: d.id })
   if (op === 'previewAccess') return previews.access(d.id)
   if (op === 'rewindHistory') return send(op, d)

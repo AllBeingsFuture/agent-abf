@@ -6,7 +6,8 @@
   flex-wrap: wrap;
 }
 .draftThumb { position: relative; }
-.draftThumb img:hover { border-color: var(--blue); }
+.sentImages button { cursor: zoom-in; border-radius: 9px; }
+.draftThumb img:hover, .sentImages button:hover img { border-color: var(--blue); }
 .draftImages img, .sentImages img {
   width: 60px;
   height: 60px;
@@ -62,6 +63,13 @@
 }
 .imageEditor svg { width: 17px; height: 17px; }
 .imageStage { flex: 1; display: flex; overflow: auto; min-height: 0; }
+.imageViewer img { flex: none; margin: auto; cursor: zoom-out; }
+.imageViewer img:not(.actualSize) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
 .imageStage canvas {
   margin: auto;
   flex: none;

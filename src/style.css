@@ -705,7 +705,7 @@ h3 {
 .sessionTitle > button {
   max-width: 100%;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
 }
 .sessionTitle > button span, .sessionInfo > span:first-child {
   overflow: hidden;
@@ -900,6 +900,12 @@ summary.turnTime:hover { color: var(--text); }
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
+.messages .user,
+.messages article,
+.composer textarea {
+  font-size: 15px;
+  font-weight: 500;
+}
 .user {
   background: var(--side);
   white-space: pre-wrap;
@@ -967,6 +973,12 @@ summary.turnTime:hover { color: var(--text); }
   margin: 5px 0 9px;
 }
 .messages article > :last-child { margin-bottom: 0; }
+.replyLink {
+  color: var(--blue);
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.replyLink:hover { text-decoration-color: currentColor; }
 .messages pre,
 pre,
 .messages code {
@@ -1067,7 +1079,6 @@ pre,
 .composer textarea {
   width: 100%;
   height: 60px;
-  font-size: 14px;
 }
 .send {
   width: 31px;

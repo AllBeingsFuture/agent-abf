@@ -9,7 +9,7 @@ import { Team } from './Team'
 import { codexModes, defaultTaskMode, type CodexMode } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
-import { useImages } from './images'
+import { SentImages, useImages } from './images'
 import { DraftGate, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
@@ -491,8 +491,8 @@ function Plan({ t }: { t: Task }) {
 }
 const ReplyContent = React.lazy(() => import('./ReplyContent'))
 const Reply = React.memo(function Reply({
-  text, live,
-}: { text: string; live: boolean }) {
+  text, live, openLink,
+}: { text: string; live: boolean; openLink: (href: string) => void }) {
   // Only pace new output. Never replay a completed reply or delay its final text.
   const [shown, setShown] = useState(live ? '' : text)
   useEffect(() => {
@@ -513,7 +513,7 @@ const Reply = React.memo(function Reply({
   return (
     <article className={live ? 'streaming' : ''}>
       <React.Suspense fallback={<span>{live ? shown : text}</span>}>
-        <ReplyContent text={live ? shown : text} />
+        <ReplyContent text={live ? shown : text} openLink={openLink} />
       </React.Suspense>
     </article>
   )
@@ -604,6 +604,9 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
   rewind?: (point: { index: number; token: string }) => void
 }) {
   const viewport = useRef<HTMLDivElement>(null)
+  const openLink = React.useCallback((href: string) => {
+    void call('openReplyLink', { id: t.id, href })
+  }, [t.id])
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const lastTop = useRef(0)
@@ -681,7 +684,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
         const streaming = live && m === last
         const reply = streaming && t.auto ? m.text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : m.text
         rows.push(<div key={i} className="replyTurn">
-          <Reply text={reply} live={streaming} />
+          <Reply text={reply} live={streaming} openLink={openLink} />
           {i === final && <div className="replyActions">
             <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
               .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
@@ -698,11 +701,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
         const point = rewind && m.role === 'user' && t.rewindPoints?.find(p => p.index === i)
         rows.push(
           <div key={i} className={m.role}>
-            {!!m.images?.length && (
-              <div className="sentImages">
-                {m.images.map((image) => <img key={image.id} src={image.preview} alt="附图" />)}
-              </div>
-            )}
+            {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
             {m.text}
             {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
               onClick={() => rewind(point)}>回退到此轮之前</button>}

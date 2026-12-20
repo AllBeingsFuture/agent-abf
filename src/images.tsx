@@ -1,8 +1,69 @@
-import { useRef, useState, type HTMLAttributes } from 'react'
-import { X } from 'lucide-react'
-import type { DraftImage } from '../desktop/shared'
-import { ImageEditor } from './ImageEditor'
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react'
+import { createPortal } from 'react-dom'
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import type { DraftImage, StoredImage } from '../desktop/shared'
+import { ImageEditor, imageSource } from './ImageEditor'
 import './images.css'
+
+export function SentImages({ id, images }: { id: string; images: StoredImage[] }) {
+  const [index, select] = useState<number>()
+  return <div className="sentImages">
+    {images.map((image, i) => (
+      <button key={image.id} type="button" title="查看图片" aria-label={'查看图片 ' + (i + 1)}
+        onClick={() => select(i)}><img src={image.preview} alt="附图" /></button>
+    ))}
+    {index !== undefined && images[index] && <ImageViewer id={id} images={images} index={index} select={select} />}
+  </div>
+}
+
+function ImageViewer({ id, images, index, select }: {
+  id: string; images: StoredImage[]; index: number; select: (index?: number) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const image = images[index]
+  const [full, setFull] = useState<string | null>()
+  const [actual, setActual] = useState(false)
+  useEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    return () => modal.close()
+  }, [])
+  useLayoutEffect(() => {
+    let current = true
+    setActual(false)
+    setFull(undefined)
+    void window.relay.call<string | null>('messageImage', { id, imageId: image.id }).then(
+      data => { if (current) setFull(data ? imageSource(data) : null) },
+      () => { if (current) setFull(null) },
+    )
+    return () => { current = false }
+  }, [id, image.id])
+  return createPortal(
+    <dialog ref={dialog} className="imageEditor imageViewer" aria-label="查看图片" onClose={() => select()}
+      onKeyDown={e => {
+        if (e.key === 'ArrowLeft' && index > 0) select(index - 1)
+        if (e.key === 'ArrowRight' && index + 1 < images.length) select(index + 1)
+      }}>
+      <div className="imageBar">
+        <button title="关闭" onClick={() => dialog.current?.close()}><X /></button>
+        {images.length > 1 && <>
+          <button title="上一张" disabled={!index} onClick={() => select(index - 1)}><ChevronLeft /></button>
+          <span>{index + 1} / {images.length}</span>
+          <button title="下一张" disabled={index + 1 === images.length} onClick={() => select(index + 1)}><ChevronRight /></button>
+        </>}
+        <span role="status">{full === undefined ? '正在加载…' : full === null ? '仅有缩略图' : ''}</span>
+        <button style={{ marginLeft: 'auto' }} onClick={() => setActual(!actual)}>{actual ? '适应窗口' : '100%'}</button>
+      </div>
+      <div className="imageStage" onClick={e => {
+        if (e.target === e.currentTarget) dialog.current?.close()
+        else setActual(!actual)
+      }}>
+        <img key={image.id} src={full || image.preview} alt={'附图 ' + (index + 1)} className={actual ? 'actualSize' : ''}
+          onError={() => { if (full) setFull(null) }} />
+      </div>
+    </dialog>, document.body,
+  )
+}
 
 function encode(canvas: HTMLCanvasElement): DraftImage {
   const thumb = document.createElement('canvas')
