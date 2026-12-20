@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { mediaKind, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
+import { Speech } from './speech.js'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -23,6 +24,7 @@ const ops = new Set(
 )
 let win: BrowserWindow | null = null
 let engine: Engine
+let speech: Speech
 let previews: Previews
 let lock: DatabaseSync
 let quitting = false
@@ -61,16 +63,26 @@ function show() {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
+  const appUrl = pathToFileURL(index).href
+  win.webContents.session.setPermissionCheckHandler((contents, permission, _, details) => {
+    if (!contents || contents !== win?.webContents || !details.isMainFrame || contents.getURL() !== appUrl) return false
+    if (permission === 'media') return details.mediaType === 'audio' &&
+      (process.platform !== 'darwin' || systemPreferences.getMediaAccessStatus('microphone') === 'granted')
+    return permission === 'fullscreen' || permission === 'clipboard-sanitized-write'
+  })
   win.webContents.session.setPermissionRequestHandler((contents, permission, cb, details) => {
-    cb((permission === 'fullscreen' || permission === 'clipboard-sanitized-write') &&
-      contents === win?.webContents && details.isMainFrame && details.requestingUrl === pathToFileURL(index).href)
+    if (contents !== win?.webContents || !details.isMainFrame || details.requestingUrl !== appUrl) return cb(false)
+    if (permission !== 'media') return cb(permission === 'fullscreen' || permission === 'clipboard-sanitized-write')
+    if (!('mediaTypes' in details) || details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== 'audio') return cb(false)
+    if (process.platform !== 'darwin') return cb(true)
+    void systemPreferences.askForMediaAccess('microphone').then(cb, () => cb(false))
   })
   win.on('closed', () => { if (!quitting) app.quit() })
   win.once('ready-to-show', () => win?.show())
   win.webContents.on('did-start-navigation', e => {
-    if (e.isMainFrame && !e.isSameDocument) previews.dispose()
+    if (e.isMainFrame && !e.isSameDocument) { previews.dispose(); speech.cancel() }
   })
-  win.webContents.on('render-process-gone', () => previews.dispose())
+  win.webContents.on('render-process-gone', () => { previews.dispose(); speech.cancel() })
   void win.loadFile(index)
 }
 function send(op: string, d?: any) {
@@ -85,6 +97,7 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
   )
     throw Error('无效窗口')
   if (op === 'preview') return previews.command(win, d)
+  if (op === 'speech') return speech.command(d, frame => e.senderFrame?.send('relay:speech', d.id, frame))
   if (op === 'openReplyLink') {
     const task = engine.task(d.id)
     const target = replyTarget(d.href)
@@ -206,6 +219,7 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
 app.on('before-quit', () => {
   if (quitting) return
   quitting = true
+  speech?.cancel()
   previews?.dispose()
   engine?.shutdown()
 })
@@ -222,6 +236,7 @@ app.whenReady().then(() => {
   if (!app.hasSingleInstanceLock() || quitting) return
   if (!app.isPackaged) app.dock?.setIcon(appIcon)
   const dir = app.getPath('userData')
+  speech = new Speech(dir)
   mkdirSync(dir, { recursive: true })
   // Older versions can still own this database after their window has closed.
   lock = new DatabaseSync(join(dir, 'worker.lock.db'))

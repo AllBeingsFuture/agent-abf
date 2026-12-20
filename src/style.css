@@ -1044,7 +1044,7 @@ pre,
   padding: 2px 6px;
   margin-bottom: 6px;
 }
-.thread .composer :is(.send, .addTool) {
+.thread .composer :is(.send, .addTool, .voiceButton) {
   flex: none;
   width: 32px;
   height: 32px;
@@ -1060,8 +1060,8 @@ pre,
 .thread .composer .send:disabled { opacity: .25; }
 .thread .composer .send:enabled:hover { opacity: .82; }
 .thread .composer .send svg { width: 18px; height: 18px; }
-.thread .composer .addTool { background: transparent; }
-.thread .composer :is(.addTool, .modelTrigger:enabled):hover,
+.thread .composer :is(.addTool, .voiceButton) { background: transparent; }
+.thread .composer :is(.addTool, .voiceButton, .modelTrigger:enabled):hover,
 .thread .composer .addTool:has(+ :popover-open) { background: var(--hover); color: var(--text); }
 .usageBar {
   flex: none;
@@ -1167,18 +1167,22 @@ pre,
 .agentDetail > .row { margin-top: 14px; }
 .agentDetail .ok { margin: 0; }
 
-.addTool {
+.addTool, .voiceButton {
   flex: none;
   width: 31px;
   height: 31px;
   border-radius: 50%;
   background: var(--side);
 }
-.addTool:hover,
+.addTool:hover, .voiceButton:hover,
 .addTool:has(+ :popover-open) {
   background: var(--hover);
   color: var(--text);
 }
+.voiceCapture { flex: none; gap: 4px; color: var(--blue); font-size: 12px; }
+.voiceCapture [role=timer] { color: var(--red); font-variant-numeric: tabular-nums; }
+.voiceCapture [role=status] { display: flex; gap: 5px; align-items: center; }
+.voiceCapture .voiceButton:first-child { color: var(--sub); }
 #composerTools {
   position-anchor: --composer;
   inset: auto;

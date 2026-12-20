@@ -89,3 +89,12 @@
   color: var(--sub);
 }
 .settingsView .emptyArchive h3 { margin-top: 14px; color: var(--text); }
+.speechSettings { border: 0; margin: 0; padding: 0; min-width: 0; }
+.settingsView .speechSettings p { color: var(--sub); line-height: 1.6; margin: 0; font-size: 13px; }
+.speechKey { display: grid; gap: 9px; }
+.speechKey input { flex: 1; }
+.speechSettings .speechFields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.speechSettings label { min-width: 0; }
+.form.speechSettings :is(label, select, input:not([type='checkbox'])) { font-size: 14px; }
+.speechSettings select { width: 100%; }
+.speechSettings [role='status'] { color: var(--green); }

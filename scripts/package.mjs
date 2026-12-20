@@ -29,6 +29,7 @@ const [dir] = await packager({
   dir: process.cwd(),
   name: 'abf',
   appBundleId: 'local.abf.relay',
+  extendInfo: { NSMicrophoneUsageDescription: 'abf 使用麦克风录制语音，录音结束后交给所选语音服务转写为草稿。' },
   out: resolve(process.env.ABF_PACKAGE_OUT || 'release'),
   platform: 'darwin',
   arch: 'arm64',

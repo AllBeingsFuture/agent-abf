@@ -163,6 +163,7 @@ export type Probe = {
   load: boolean; images: boolean; systemPrompt: boolean
 }
 export type Bridge = {
+  onSpeech: (f: (id: string, pcm: Uint8Array) => void) => () => void
   onPreview: (f: (id: string, origin: string) => void) => () => void
   call: <T = any>(op: string, data?: any) => Promise<T>
   on: (f: (s: State) => void) => () => void

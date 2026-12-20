@@ -25,6 +25,22 @@ A request can produce up to six subtasks. Independent tasks can run in parallel,
 
 Type `@` in the task composer to find files and project skills. Selecting a result inserts only its relative path. To include code, choose **Quote Selection** or **Quote Entire File** in **Files** or **Artifacts**. Check the draft before sending.
 
+### Dictation and read-aloud
+
+Open **设置 → 语音**, choose a service independently for each direction, enter the corresponding API key and click **保存语音设置**. DeepSeek uses one key for both features. The OpenAI-compatible option has a separate key and base URL, including the version path. Changing that address clears its saved key. Use a trusted HTTPS endpoint or a loopback server. The service may charge for submitted audio or text.
+
+- **语音输入** in a new chat, new task or conversation records up to two minutes. Confirm to transcribe, or press Escape to discard the recording. At the time limit the recording is submitted automatically. The app inserts the transcript into the draft for review. Sending the message is a separate action.
+- **朗读回复** on a completed reply sends prose in segments for AI-generated playback. Code blocks, images and tables are skipped. Click again or press Escape to stop. Stopping cannot undo requests already submitted.
+
+| Service | Dictation | Read-aloud |
+| --- | --- | --- |
+| DeepSeek | `/v1/tools/asr` with a 16 kHz mono PCM16 WAV file | `/v1/tools/tts` with Stella or Tide |
+| OpenAI-compatible | `/audio/transcriptions` with multipart `file` and `model`, returning JSON with `text` | `/audio/speech` with `model`, `voice`, `input` and `response_format` set to `pcm`. Requires 24 kHz mono signed 16-bit little-endian PCM. |
+
+Keys are masked during entry and never returned to the UI. **The app stores them in plain text in `speech.json` in its user data directory.** Protect this file and its backups. Use **删除密钥** and save to remove a key. The app keeps recordings and playback audio in memory. Transcripts follow normal draft storage rules.
+
+Adapted from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/experimental) under the [MIT license](public/deepseek-harness-LICENSE.txt). Run `npm run build && node --test tests/speech.test.mjs && node scripts/speech-smoke.mjs` for focused checks with synthetic audio and mock services.
+
 ### Closing the app
 
 Closing the window or pressing **⌘Q** ends active work and local preview servers. Transcripts and saved drafts remain on disk. The app does not replay interrupted instructions on startup. Send a new message to start another turn. Restoring the provider context depends on adapter support.

@@ -15,6 +15,7 @@ import type { ReplyMedia } from '../desktop/replyLinks'
 import { DraftGate, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
+import { ReadAloud, stopSpeech, useDictation } from './speech/Controls'
 import { Issues } from './Issues'
 import type { GitHubDraft } from '../desktop/githubTypes'
 import { Files } from './Files'
@@ -319,6 +320,8 @@ function NewTask({
     p(value)
   }
   const media = useImages(toast)
+  const prompt = useRef<HTMLTextAreaElement>(null)
+  const voice = useDictation(prompt, x, toast, busy)
   const configured = options[id] ?? (draft ? {
     rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
   } as WorkflowOptions : repo?.workflow) ?? {}
@@ -335,7 +338,7 @@ function NewTask({
     : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
   const agents = store((s) => s.state.agents)
   async function submit() {
-    if (busy || media.loading || !repo || !text.trim()) return
+    if (busy || voice.active || media.loading || !repo || !text.trim()) return
     s(true)
     const task = await call('create', { project: id, agent, text, auto, team: multi && !auto, manual: multi && manual,
       workflow, images: media.images, template, github: draft?.source, title: draft?.title })
@@ -399,6 +402,7 @@ function NewTask({
         </div>
         {auto && <div className="hint">主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。</div>}</>}
         <textarea
+          ref={prompt}
           autoFocus
           className="prompt"
           value={text}
@@ -410,6 +414,7 @@ function NewTask({
         />
         {media.thumbnails}
         <div className="row taskTools">
+          {voice.button}
           <button onClick={media.pick}><ImagePlus size={15}/>添加图片</button>
           {!draft && repo?.base && <Issues key={repo.id} project={repo} call={call}
             onImport={value => x(draft => draft ? draft + '\n\n' + value : value)} />}
@@ -448,7 +453,7 @@ function NewTask({
         <div className="row taskFooter">
           <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。' : '仅在点击开始后发送。'}</div>
           <span className="spacer" />
-          <button className="primary" disabled={!repo || !text.trim() || busy || media.loading} onClick={submit}>
+          <button className="primary" disabled={!repo || !text.trim() || busy || voice.active || media.loading} onClick={submit}>
             开始任务 <span>⌘ ↵</span>
           </button>
         </div>
@@ -685,6 +690,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind, o
           <Reply text={reply} live={streaming} openLink={openLink} />
           {i === final && <div className="replyActions">
             <CopyMessage text={m.text} label="回复" />
+            <ReadAloud text={m.text} toast={toast} />
             <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
               <button onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
                 <Quote />引用回复
@@ -901,7 +907,8 @@ function Detail({
   const controlsLocked = busy || sendLocked || submitting
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
   const hasDraft = !!text.trim() || !!attachments.images.length
-  const canSend = !sendLocked && hasDraft && !attachments.loading && !submitting && !configuring
+  const voice = useDictation(input, set, toast, submitting || tab !== 'chat')
+  const canSend = !sendLocked && hasDraft && !attachments.loading && !submitting && !configuring && !voice.active
   async function send() {
     if (!canSend) return
     setSubmitting(true)
@@ -1057,6 +1064,7 @@ function Detail({
                 />
                 <div className="row">
                   <ComposerTools append={append} pick={attachments.pick} />
+                  {voice.button}
                   <div className="spacer" />
                   <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
@@ -1082,8 +1090,10 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
   const { text: draft, set: setDraft, attachments, saved } = useDraft('new-chat', initial, toast)
   const [team, setTeam] = useState(false)
-  const ready = !attachments.loading && (!!draft.trim() || !!attachments.images.length)
   const [sending, setSending] = useState(false)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const voice = useDictation(input, setDraft, toast, sending)
+  const ready = !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
   async function send() {
     if (!ready || sending) return
     setSending(true)
@@ -1101,7 +1111,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
       <p>无需打开项目，每个会话使用独立的本地工作目录。</p>
       <div className="composer" {...attachments.props}>
         {attachments.thumbnails}
-        <textarea autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
+        <textarea ref={input} autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
             if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
@@ -1113,6 +1123,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
           <AgentSelect value={agent} set={setAgent} />
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={team} onChange={e => setTeam(e.target.checked)} />自动编排</label>
           <div className="spacer" />
+          {voice.button}
           <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>
             <ArrowUp />
           </button>
@@ -1331,6 +1342,7 @@ function App() {
   }, [])
   useEffect(() => {
     if (!modal) return
+    stopSpeech()
     function close(e: KeyboardEvent) {
       if (e.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) show(false)
     }
