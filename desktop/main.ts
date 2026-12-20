@@ -15,6 +15,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 process.umask(0o077)
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
+const appIcon = join(root, 'dist', 'abf.png')
 const ops = new Set(
   ('state usage forkOptions fork draft messageImage discover probe auth claudeLogin create answer send launch model ' +
    'loadControls workflow config teamAdd chat session manageProject fileList fileArtifacts fileRead fileSave ' +
@@ -40,6 +41,7 @@ function show() {
     return
   }
   win = new BrowserWindow({
+    icon: appIcon,
     width: 1030,
     height: 650,
     center: true,
@@ -213,6 +215,7 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () =>
 
 app.whenReady().then(() => {
   if (!app.hasSingleInstanceLock() || quitting) return
+  if (!app.isPackaged) app.dock?.setIcon(appIcon)
   const dir = app.getPath('userData')
   mkdirSync(dir, { recursive: true })
   // Older versions can still own this database after their window has closed.

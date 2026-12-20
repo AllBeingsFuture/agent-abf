@@ -107,14 +107,6 @@ async function call(op: string, d?: any) {
     return null
   }
 }
-function Brand() {
-  return (
-    <svg width="29" height="29" viewBox="0 0 32 32" fill="none">
-      <rect width="32" height="32" rx="9" fill="#5159ed" />
-      <path d="M6 20 14 7h6l-8 13zM13 25l8-13h6l-8 13z" fill="white" />
-    </svg>
-  )
-}
 function Mark({ id }: { id: string }) {
   if (id === 'claude')
     return (
@@ -1397,7 +1389,7 @@ function App() {
       <div className="sidebar">
         <div className="traffic drag" />
         <div className="brand">
-          <Brand />
+          <img src="./abf.png" alt="" width="35" height="35" draggable={false} />
           abf
         </div>
         <nav>
