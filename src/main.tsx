@@ -1096,6 +1096,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   }
   return (
     <div className="page newChat">
+      <div className="traffic drag" aria-hidden="true" />
       <h1>新聊天</h1>
       <p>无需打开项目，每个会话使用独立的本地工作目录。</p>
       <div className="composer" {...attachments.props}>
