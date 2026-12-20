@@ -4,6 +4,8 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 const send = (p) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...p }) + '\n')
 const result = (id, result) => send({ id, result })
 const resumeOnly = process.argv.includes('resume-only')
+const steering = process.argv.includes('--steering')
+let activePrompt
 let waiting, loaded, previewStep, forms, question
 let cursorClient, previousMessage, turn = 0, rewindMode
 const cursorMessages = new Map()
@@ -29,13 +31,14 @@ function finish(id, text, usage) {
 }
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params, result: r } = JSON.parse(line)
-  if (process.argv[2] === '--record' && method?.startsWith('session/'))
+  if (process.argv[2] === '--record' && (method?.startsWith('session/') || method === '_session/steering'))
     appendFileSync(process.argv[3], JSON.stringify({ method, params }) + '\n')
   if (method === 'initialize') forms = params.clientCapabilities?.elicitation?.form
   if (method === 'initialize') cursorClient = params.clientCapabilities?.session?.rewind
   if (method === 'initialize')
     result(id, {
       protocolVersion: 1,
+      _meta: steering ? { steering: { supported: true } } : undefined,
       agentCapabilities: { loadSession: !resumeOnly, sessionCapabilities: resumeOnly ? { resume: {} } :
         process.argv[4] === 'modern' ? { systemPrompt: {} } : {}, promptCapabilities: { image: true } },
       agentInfo: { name: 'Local fixture', version: '1' },
@@ -67,8 +70,34 @@ for await (const line of createInterface({ input: process.stdin })) {
     } } })
     result(id, {})
   }
+  else if (method === '_session/steering') {
+    if (!steering || !activePrompt || params.sessionId !== 'test' ||
+        params._meta?.steering?.idleBehavior !== 'promptRequired') throw Error('Invalid steering request')
+    const text = params.prompt[0].text
+    if (text === 'reject-steer') {
+      send({ id, error: { code: -32602, message: 'Invalid input' } })
+    } else if (text === 'end-before-steer') {
+      finish(activePrompt, 'original reply')
+      activePrompt = undefined
+      setTimeout(() => result(id, { outcome: 'promptRequired', reason: 'noRunningTurn' }), 30)
+    } else {
+      result(id, { outcome: 'injected' })
+      if (params.prompt.length > 1) {
+        finish(activePrompt, 'steered with ' + params.prompt.slice(1).map(image => image.mimeType).join(', '))
+        activePrompt = undefined
+      }
+    }
+  }
   else if (method === 'session/prompt') {
     const p = params.prompt[0].text
+    if (activePrompt) throw Error('Concurrent prompts')
+    if (steering && p.endsWith('steer-test')) {
+      activePrompt = id
+      send({ method: 'session/update', params: { sessionId: 'test', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'awaiting follow-up' },
+      } } })
+      continue
+    }
     if (p.includes('rewind-test')) {
       if (!cursorClient) throw Error('rewind capability missing')
       const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })

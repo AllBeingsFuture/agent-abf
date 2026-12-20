@@ -58,6 +58,7 @@ export class Link {
   load = false
   private restoreMethod?: 'session/load' | 'session/resume'
   supportsImages = false
+  supportsSteering = false
   private supportsSystemPrompt = false
   private earlyCommands?: { id: string; update: SessionUpdate }
   private firstPromptPrefix = ''
@@ -140,6 +141,9 @@ export class Link {
       info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : undefined
     this.load = !!this.restoreMethod
     this.supportsImages = !!info.agentCapabilities?.promptCapabilities?.image
+    const steering = info._meta?.steering
+    this.supportsSteering = !!steering && typeof steering === 'object' &&
+      'supported' in steering && steering.supported === true
     return {
       name: info.agentInfo?.name || 'ACP',
       version: info.agentInfo?.version || '',
@@ -246,16 +250,30 @@ export class Link {
     if (!this.session || !this.hooks.cursors || this.closed) throw Error('当前连接无法回退。')
     await deadline(this.conn.agent.request('session/rewind', { sessionId: this.session, cursorId }), 20000, '会话回退')
   }
-  async send(text: string, images: string[] = []) {
+  private prompt(text: string, images: string[]) {
     if (images.length && !this.supportsImages) throw Error('当前 Agent 未声明支持图片，请更换 Agent 或仅发送文字。')
-    const started = performance.now()
-    const result = await this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').PromptResponse>('session/prompt', {
+    return {
       sessionId: this.session,
       prompt: [
-        { type: 'text', text: this.firstPromptPrefix + text },
+        { type: 'text' as const, text },
         ...images.map((data) => ({ type: 'image' as const, mimeType: data.startsWith('iVBOR') ? 'image/png' : 'image/jpeg', data })),
       ],
-    })
+    }
+  }
+  async steer(text: string, images: string[]) {
+    // Keep ownership of the next turn if this one has already ended.
+    const result = await deadline(this.conn.agent.request<{ outcome: string }>('_session/steering', {
+      ...this.prompt(text, images),
+      _meta: { steering: { idleBehavior: 'promptRequired' } },
+    }), 30000, '追加消息')
+    if (result.outcome === 'promptRequired') return false
+    if (result.outcome !== 'injected') throw Error('无法确认追加消息是否送达。')
+    return true
+  }
+  async send(text: string, images: string[] = []) {
+    const started = performance.now()
+    const result = await this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').PromptResponse>(
+      'session/prompt', this.prompt(this.firstPromptPrefix + text, images))
     this.firstPromptPrefix = ''
     if (result.stopReason !== 'end_turn') throw Error('本轮停止 · ' + result.stopReason)
     const elapsed = performance.now() - started

@@ -30,11 +30,12 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
-import type { Workflow, State, Task, Phase, Project } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, UserMessage } from './shared.js'
 
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
+type LivePrompt = { link: Link; sending?: Promise<Error | undefined> }
 export class Engine {
   db: DatabaseSync
   private attachments: Attachments
@@ -43,6 +44,7 @@ export class Engine {
   private commands = new WorkspaceCommands()
   state: State
   links = new Map<string, Link>()
+  private livePrompts = new Map<string, LivePrompt>()
   private timelines = new WeakMap<Link, Timeline>()
   jobs = new Set<string>()
   private questions = new Map<string, (answer: AnswerResult) => void>()
@@ -450,8 +452,11 @@ export class Engine {
     if (!resolve) throw Error('此问题已过期，请刷新。')
     this.questions.delete(id)
     t.questions = t.questions.filter(q => q.id !== id)
-    if (!t.questions.length && t.phase === 'waiting') t.phase = 'running'
     resolve(result)
+    if (!t.questions.length && t.phase === 'waiting') {
+      t.phase = 'running'
+      this.flushOutbox(t)
+    }
   }
   clear(t: Task) {
     for (const q of t.questions) {
@@ -470,6 +475,7 @@ export class Engine {
     delete t.teamInbox
   }
   private interrupt(t: Task) {
+    this.cancelOutbox(t)
     this.cancelTeamMessages(t)
     if (!active(t.phase) && t.phase !== 'team') return
     this.commands.stop(t)
@@ -626,9 +632,7 @@ export class Engine {
       }
       if (autoToken) text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), !!t.branch || t.project === 'chat') + prompts.task + text
       const images = this.attachments.load(t.id, t.pendingImages)
-      const usage = await (this.preview
-        ? this.preview.send(t, link, text, images, () => this.notify())
-        : link.send(text, images))
+      const usage = await this.sendPrompt(t, link, text, images)
       if (!active(t.phase)) return
       t.forkContext = undefined
       t.turnUsage = usage
@@ -688,6 +692,7 @@ export class Engine {
       this.release(t.id)
     } finally {
       if (t.phase === 'failed') {
+        this.cancelOutbox(t)
         this.cancelTeamMessages(t)
         if (t.teamLog) t.summary = true
         delete t.coordinating
@@ -699,18 +704,81 @@ export class Engine {
       this.pump()
     }
   }
+  private async sendPrompt(t: Task, link: Link, text: string, images: string[]) {
+    const reply = this.preview
+      ? this.preview.send(t, link, text, images, () => this.notify())
+      : link.send(text, images)
+    if (!link.supportsSteering) return reply
+    const turn: LivePrompt = { link }
+    this.livePrompts.set(t.id, turn)
+    this.flushOutbox(t)
+    try {
+      return await reply
+    } finally {
+      // A prompt can finish before the adapter acknowledges the last message.
+      this.livePrompts.delete(t.id)
+      await turn.sending
+    }
+  }
+  private flushOutbox(t: Task, submitted?: UserMessage) {
+    const turn = this.livePrompts.get(t.id)
+    if (!turn || turn.sending || !t.outbox?.length) return
+    turn.sending = this.injectMessages(t, turn.link, submitted).finally(() => { delete turn.sending })
+    return turn.sending
+  }
+  private async injectMessages(t: Task, link: Link, submitted?: UserMessage) {
+    while (t.outbox?.length && t.phase === 'running' && this.livePrompts.has(t.id)) {
+      const item = t.outbox[0]
+      const index = t.messages.length
+      let failure: Error | undefined
+      try {
+        const injected = await link.steer(item.text, this.attachments.load(t.id, item.images))
+        if (t.outbox?.[0] !== item) return
+        if (!injected) {
+          this.livePrompts.delete(t.id)
+          return
+        }
+        t.messages.splice(index, 0, item)
+      } catch (error) {
+        if (t.outbox?.[0] !== item) return
+        // Never replay an unacknowledged request, even if the connection recovers.
+        failure = Error('未确认送达 · ' + message(error))
+        if (item !== submitted)
+          t.messages.push({ ...item, role: 'system', text: failure.message + '\n' + item.text })
+      }
+      this.attachments.remove(t.id, item.images)
+      t.outbox.shift()
+      if (!t.outbox.length) delete t.outbox
+      this.save()
+      if (failure && item === submitted) return failure
+    }
+  }
+  private cancelOutbox(t: Task) {
+    for (const item of t.outbox ?? []) {
+      t.messages.push({ ...item, role: 'system', text: '未发送 · ' + item.text })
+      this.attachments.remove(t.id, item.images)
+    }
+    delete t.outbox
+  }
   private sendMessage(t: Task, d: { text?: string; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
     const images = this.attachments.validate(d.images)
     const text = d.text?.trim() || (images.length ? prompts.image : '')
     if (!text) throw Error('请输入消息。')
     if (images.length && this.links.get(t.id)?.supportsImages === false && t.session)
       throw Error('当前 Agent 不支持图片。')
-    const stored = this.attachments.store(t.id, images)
-    this.attachments.remove(t.id, t.pendingImages)
-    t.pendingImages = stored
-    t.messages.push({ role: 'user', text, images: stored })
+    const item: UserMessage = { role: 'user', text, images: this.attachments.store(t.id, images) }
+    if (t.phase === 'running') {
+      ;(t.outbox ??= []).push(item)
+      return this.flushOutbox(t, item)
+    }
     if (desktop) this.preview?.authorize(t)
-    this.startTurn(t, text)
+    this.deliverUserMessage(t, item)
+  }
+  private deliverUserMessage(t: Task, item: UserMessage) {
+    this.attachments.remove(t.id, t.pendingImages)
+    t.pendingImages = item.images
+    t.messages.push(item)
+    this.startTurn(t, item.text)
   }
   private deliverTeamMessage(t: Task) {
     const item = t.teamInbox!.shift()!
@@ -746,9 +814,16 @@ export class Engine {
       t.phase = 'failed'
       t.error = '前置任务 AG-' + previous.seq + ' 未完成，当前任务未启动。'
       t.messages.push({ role: 'system', text: t.error })
+      this.cancelOutbox(t)
       this.cancelTeamMessages(t)
     }
     for (const t of this.state.tasks) {
+      if (t.outbox?.length && ['review', 'done', 'team'].includes(t.phase) &&
+          !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
+        if (t.role === 'lead' && t.phase === 'team') t.coordinating = !t.summary
+        this.deliverUserMessage(t, t.outbox.shift()!)
+        if (!t.outbox.length) delete t.outbox
+      }
       if (t.phase === 'review' && t.role === 'worker' && t.teamInbox?.length &&
           !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id))
         this.deliverTeamMessage(t)
@@ -1080,7 +1155,8 @@ export class Engine {
       this.save()
       return true
     }
-    if (active(t.phase) || this.jobs.has(t.id) || this.busy.has(t.id) || t.phase === 'team')
+    const followUp = op === 'send' && t.phase === 'running'
+    if (this.busy.has(t.id) || (!followUp && (active(t.phase) || this.jobs.has(t.id) || t.phase === 'team')))
       throw Error('任务正在执行，请稍后重试。')
     this.busy.add(t.id)
     try {
@@ -1122,7 +1198,11 @@ export class Engine {
       } else if (op === 'send') {
         if (t.phase === 'plan') throw Error('请先确认分工。')
         this.agent(t.agent)
-        this.sendMessage(t, d, desktop)
+        const sending = this.sendMessage(t, d, desktop)
+        if (sending) {
+          const error = await sending
+          if (error) throw error
+        }
         if (desktop && typeof d.draftVersion === 'string') this.drafts.remove(t.id, d.draftVersion)
       } else if (desktop && op === 'analyzeIssue') {
         if (t.phase !== 'paused' || t.cwd || t.session || t.github?.kind !== 'issue' ||

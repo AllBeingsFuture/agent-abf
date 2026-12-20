@@ -101,7 +101,7 @@ The command runs under your macOS account and can modify files even when the age
 
 ### Sessions and messages
 
-Select a session from the sidebar. Press **⌘F** to search the current conversation, including collapsed tool details. Press **Return** to send, or **Shift+Return** for a new line. While the agent works, edits remain in the draft until you send them after the turn ends.
+Select a session from the sidebar. Press **⌘F** to search the current conversation, including collapsed tool details. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Closing the app keeps pending messages in local history without sending them on restart.
 
 Long conversations open at the latest messages. Click **Show Earlier Messages** at the top to load older pages or use the down arrow to return to the latest message.
 
