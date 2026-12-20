@@ -72,11 +72,15 @@ test('independent worktrees, parallel workers, aggregation', async (ctx) => {
   const lead = await create('build', true, true)
   await wait(() => lead.phase === 'plan' || lead.phase === 'failed')
   assert.equal(lead.phase, 'plan', lead.error)
+  const timing = lead.messages[0].turn
+  assert.equal(timing.finished, undefined)
   assert.equal(e.state.tasks.length, 1)
   await e.command('launch', { id: lead.id })
   const [a, b] = e.state.tasks
   await wait(() => lead.phase === 'done')
   assert.equal(lead.messages.at(-1).text, '合计 2 项')
+  assert.deepEqual(lead.messages.filter(m => m.turn).map(m => m.turn), [timing])
+  assert.ok(timing.started <= a.messages[0].turn.started && timing.finished >= a.messages[0].turn.finished)
   assert.notEqual(a.cwd, b.cwd)
   assert.equal(existsSync(resolve(repo, 'result.txt')), false)
   assert.equal(readFileSync(resolve(b.cwd, 'result.txt'), 'utf8'), 'code-a')
@@ -89,8 +93,13 @@ test('auto dispatch and aggregation', async (ctx) => {
 })
 test('shutdown and session recovery after restart', async (ctx) => {
   const { e, create, restart } = await setup(ctx)
-  const t = await create('hold-test')
-  await wait(() => !!t.session)
+  const t = await create('first')
+  await wait(() => t.phase === 'review')
+  const first = { ...t.messages[0].turn }
+  assert.ok(first.finished >= first.started)
+  await e.command('send', { id: t.id, text: 'hold-test' })
+  await wait(() => t.phase === 'running')
+  assert.ok(t.messages.at(-1).turn.started >= first.finished)
   e.shutdown()
   await wait(() => !e.jobs.size)
   assert.equal(t.phase, 'paused')
@@ -100,6 +109,11 @@ test('shutdown and session recovery after restart', async (ctx) => {
     await next.command('send', { id: t.id, text: 'continue' })
     await wait(() => next.task(t.id).phase === 'review')
     assert.equal(next.task(t.id).messages.at(-1).text, 'local result')
+    const turns = next.task(t.id).messages.filter(m => m.role === 'user').map(m => m.turn)
+    assert.deepEqual(turns[0], first)
+    assert.equal(turns[1].interrupted, true)
+    assert.ok(turns[1].finished >= turns[1].started)
+    assert.ok(turns[2].started >= turns[1].finished && turns[2].finished >= turns[2].started)
   } finally {
     next.shutdown()
     next.db.close()

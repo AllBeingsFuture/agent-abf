@@ -53,6 +53,7 @@ try {
   const composer = page.locator('.composer textarea')
   await composer.fill('activity-test')
   await composer.press('Enter')
+  await page.locator('.turnWork:not([open]) > summary').click()
   await page.getByText('上下文已压缩', { exact: true }).click()
   await page.getByText('已检查样式。', { exact: true }).waitFor()
   await page.getByText('本轮已使用缓存', { exact: true }).waitFor()

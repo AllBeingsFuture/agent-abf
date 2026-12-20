@@ -103,6 +103,8 @@ The command runs under your macOS account and can modify files even when the age
 
 Select a session from the sidebar. Press **⌘F** to search the current conversation, including collapsed tool details. Press **Return** to send, or **Shift+Return** for a new line. While the agent works, edits remain in the draft until you send them after the turn ends.
 
+Each turn shows elapsed time as it runs. When the answer is ready, click the elapsed time to review intermediate messages, commands and plans. The copy button below the final answer copies just that answer. Older turns without timing data use **执行过程** for expandable details.
+
 Long conversations open at the latest messages. Click **Show Earlier Messages** at the top to load older pages or use the down arrow to return to the latest message.
 
 - **Manage sessions.** The session menu lets you pin, rename and archive. Use the project menu or the standalone chat archive to restore a session. Reopen a removed project folder to access its archive. You can preview and clean selected worktrees while keeping branches and transcripts. Finish archiving a session before deleting its record and attachments. Deletion leaves the working directory on disk.

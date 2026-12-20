@@ -24,6 +24,7 @@ import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
 import { Usage } from './Usage'
 import { FindInChat } from './Navigate'
+import { CompletionTime, conversationTurns, TurnWork } from './TurnWork'
 import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -562,7 +563,7 @@ function ToolGroup({ tools }: { tools: Task['messages'] }) {
     <details className="toolGroup">
       <summary>
         <SquareTerminal size={14} />
-        {commands ? (running ? '正在运行命令' : '运行了命令') : tools.length + ' 次工具调用'}
+        {commands ? (running ? '正在执行 ' : '执行了 ') + tools.length + ' 条命令' : tools.length + ' 次工具调用'}
         {failed > 0 && <span className="toolError">{failed} 次失败</span>}
         <ChevronRight size={14} />
       </summary>
@@ -614,7 +615,8 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
   let start = Math.min(first, Math.max(0, t.messages.length - historyPageSize))
   while (start % historyPageSize && t.messages[start]?.role === 'tool' && t.messages[start - 1]?.role === 'tool') start--
   function earlier(count: number) {
-    const node = content.current?.querySelector(':scope > :not(.loadHistory)')
+    const firstRow = content.current?.querySelector(':scope > :not(.loadHistory)')
+    const node = firstRow?.matches('.turnWork[open]') ? firstRow.children[1] : firstRow
     if (node && !follow.current) anchor.current = { node, top: node.getBoundingClientRect().top }
     setFirst(Math.max(0, start - count))
   }
@@ -640,6 +642,13 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
     el.scrollTop = el.scrollHeight
     lastTop.current = el.scrollTop
   }
+  function trackScroll(el: HTMLDivElement) {
+    // Content can grow between our scroll write and its delayed scroll event.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) follow.current = true
+    else if (el.scrollTop < lastTop.current) follow.current = false
+    lastTop.current = el.scrollTop
+    pause(!follow.current)
+  }
   React.useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
       if (follow.current) jump()
@@ -650,71 +659,80 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
     return () => observer.disconnect()
   }, [])
 
-  const rows: React.ReactNode[] = []
-  for (let i = start; i < t.messages.length; i++) {
-    const m = t.messages[i]
-    if (m.rewound) {
-      rows.push(<React.Suspense key={m.rewound.key} fallback={<p>{m.text}</p>}>
-        <RewindHistory id={t.id} record={m.rewound} append={append}/>
-      </React.Suspense>)
-    } else if (m.compact) {
-      rows.push(<details key={i} className="agentPlan">
-        <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || 'Agent 未提供摘要。'}</div>
-      </details>)
-    } else if (m.role === 'tool') {
-      const start = i
-      while ((i + 1) % historyPageSize && t.messages[i + 1]?.role === 'tool') i++
-      const tools = t.messages.slice(start, i + 1)
-      rows.push(<ToolGroup key={start} tools={tools} />)
-    } else if (m.role === 'agent') {
-      const index = i
-      const streaming = live && m === last
-      const reply = streaming && t.auto ? m.text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : m.text
-      rows.push(<div key={i} className="replyTurn">
-        <Reply text={reply} live={streaming} />
-        {(!live || m !== last) && <div className="replyActions">
-          <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
-            .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
-          <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
-            <button onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
-              <Quote />引用回复
-            </button>
-            {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
-          </ActionMenu>
-        </div>}
-      </div>)
-    } else {
-      const point = rewind && m.role === 'user' && t.rewindPoints?.find(p => p.index === i)
-      rows.push(
-        <div key={i} className={m.role}>
-          {!!m.images?.length && (
-            <div className="sentImages">
-              {m.images.map((image) => <img key={image.id} src={image.preview} alt="附图" />)}
-            </div>
-          )}
-          {m.text}
-          {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
-            onClick={() => rewind(point)}>回退到此轮之前</button>}
-        </div>,
-      )
+  function renderMessages(from: number, end: number, final = -1, finished?: number) {
+    const rows: React.ReactNode[] = []
+    for (let i = from; i < end; i++) {
+      const m = t.messages[i]
+      if (m.rewound) {
+        rows.push(<React.Suspense key={m.rewound.key} fallback={<p>{m.text}</p>}>
+          <RewindHistory id={t.id} record={m.rewound} append={append}/>
+        </React.Suspense>)
+      } else if (m.compact) {
+        rows.push(<details key={i} className="agentPlan">
+          <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || 'Agent 未提供摘要。'}</div>
+        </details>)
+      } else if (m.role === 'tool') {
+        const start = i
+        while (i + 1 < end && (i + 1) % historyPageSize && t.messages[i + 1]?.role === 'tool') i++
+        const tools = t.messages.slice(start, i + 1)
+        rows.push(<ToolGroup key={start} tools={tools} />)
+      } else if (m.role === 'agent') {
+        const index = i
+        const streaming = live && m === last
+        const reply = streaming && t.auto ? m.text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : m.text
+        rows.push(<div key={i} className="replyTurn">
+          <Reply text={reply} live={streaming} />
+          {i === final && <div className="replyActions">
+            <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
+              .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
+            <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
+              <button onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
+                <Quote />引用回复
+              </button>
+              {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
+            </ActionMenu>
+            {finished != null && <CompletionTime at={finished} />}
+          </div>}
+        </div>)
+      } else {
+        const point = rewind && m.role === 'user' && t.rewindPoints?.find(p => p.index === i)
+        rows.push(
+          <div key={i} className={m.role}>
+            {!!m.images?.length && (
+              <div className="sentImages">
+                {m.images.map((image) => <img key={image.id} src={image.preview} alt="附图" />)}
+              </div>
+            )}
+            {m.text}
+            {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
+              onClick={() => rewind(point)}>回退到此轮之前</button>}
+          </div>,
+        )
+      }
     }
+    return rows
+  }
+
+  const rows: React.ReactNode[] = []
+  for (const { origin, from, workEnd, end, timing, final, latest, expanded } of conversationTurns(t, start)) {
+    rows.push(...renderMessages(Math.max(origin, start), from))
+    const work = renderMessages(from, workEnd)
+    if (latest && (t.progress?.length || t.plans?.length))
+      work.push(<AgentProgress key="progress" task={t} />)
+    rows.push(<TurnWork key={'work-' + origin} timing={timing} expanded={expanded}>{work}</TurnWork>)
+    rows.push(...renderMessages(workEnd, end, final, timing?.finished))
   }
   return (
     <>
     {finding && <FindInChat content={content} pause={() => { follow.current = false; pause(true) }} close={closeFind} />}
     <div className="conversation">
-      <div
-        className="scroll messages"
-        ref={viewport}
-        onScroll={({ currentTarget: el }) => {
-          // Content can grow between our scroll write and its delayed scroll event.
-          if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) follow.current = true
-          else if (el.scrollTop < lastTop.current) follow.current = false
-          lastTop.current = el.scrollTop
-          pause(!follow.current)
-        }}
-      >
-        <div ref={content} className="transcript">
+      <div className="scroll messages" ref={viewport} onScroll={e => trackScroll(e.currentTarget)}>
+        <div ref={content} className="transcript" onClick={e => {
+          if (!(e.target as Element).closest('.turnWork summary')) return
+          // Let the disclosure resize in place before resuming auto-scroll.
+          follow.current = false
+          requestAnimationFrame(() => { if (viewport.current) trackScroll(viewport.current) })
+        }}>
           {start > 0 && <button className="loadHistory" onClick={() => {
             follow.current = false
             pause(true)
@@ -952,7 +970,6 @@ function Detail({
                   }
                 }}
                 fork={busy || t.phase === 'plan' || t.folded ? undefined : setForkIndex}>
-                <AgentProgress task={t} />
                 {unavailable && <p className="hint">原 Agent 已不可用，历史记录仍可查看。</p>}
                 {t.phase === 'paused' && !t.cwd && t.github?.kind === 'issue' && t.agent === 'codex' &&
                   t.workflow?.codexMode === 'read-only' && t.pending &&

@@ -38,6 +38,7 @@
   border-radius: 7px;
 }
 .replyActions > button:is(:hover, :focus-visible) { color: var(--text); background: var(--hover); }
+.replyActions time { margin-left: 6px; font-size: 12px; color: var(--sub); }
 .replyActions .actionMenu {
   left: anchor(left);
   right: auto;

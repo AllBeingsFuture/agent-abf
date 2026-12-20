@@ -98,6 +98,10 @@ try {
   assert.ok(countBefore < 90)
   const firstRecord = page.getByText('history-record-0.', { exact: true })
   assert.equal(await firstRecord.count(), 0)
+  await page.locator('.turnWork:not([open]) > summary').click()
+  await page.getByTitle('回到最新消息').waitFor()
+  assert.equal(await page.locator('.messages').evaluate(el => el.scrollTop), 0)
+  assert.equal(await page.getByTitle('复制回复').count(), 1)
   await earlier.scrollIntoViewIfNeeded()
   const firstVisible = await page.locator('.replyTurn').first().elementHandle()
   const position = (await firstVisible.boundingBox()).y
