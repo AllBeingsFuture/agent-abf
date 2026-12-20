@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Archive, ArchiveRestore, Trash2, X } from 'lucide-react'
 import type { CleanupRow, State, Task } from '../desktop/shared'
-import { phases } from '../desktop/shared'
+import { archiveDays, archiveExpiry, phases } from '../desktop/shared'
 import './sessions.css'
 
 export const recentFirst = (a: Task, b: Task) =>
   Number(!!b.pinned) - Number(!!a.pinned) || b.updated - a.updated
+const expiryDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 type Props = {
   state: State
@@ -71,8 +72,9 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
   </div>
 }
 
-function ArchivedSession({ t, call, open }: Omit<Props, 'state'> & { t: Task }) {
+function ArchivedSession({ t, call, open, state, project }: Props & { t: Task; project?: string }) {
   const [deleting, confirm] = useState(false)
+  const expiry = archiveExpiry(t, state.archiveRetention)
   function run(action: string) {
     return call('session', { id: t.id, action, confirm: action === 'delete' ? t.id : undefined })
   }
@@ -80,7 +82,8 @@ function ArchivedSession({ t, call, open }: Omit<Props, 'state'> & { t: Task }) 
     <div className="row">
       <button className="sessionName" disabled={t.archived} onClick={async () => { if (await run('restore')) open({ ...t, folded: false }) }}>
         <strong title={t.title}>{t.title}</strong>
-        <span>AG-{t.seq} · {phases[t.phase]} · {new Date(t.updated).toLocaleDateString()}</span>
+        <span>{project && project + ' · '}AG-{t.seq} · {phases[t.phase]} · {new Date(t.archivedAt ?? t.updated).toLocaleDateString()}</span>
+        {expiry && <span>{expiry <= Date.now() ? '已到期，等待清理' : '预计删除于 ' + expiryDate.format(expiry)}</span>}
       </button>
       <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
       {t.archived ? <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
@@ -94,6 +97,54 @@ function ArchivedSession({ t, call, open }: Omit<Props, 'state'> & { t: Task }) 
   </div>
 }
 
+export function ArchiveSettings({ state, call, open }: Props) {
+  const [scope, filter] = useState('')
+  const [saving, save] = useState(false)
+  const policy = state.archiveRetention
+  const archived = state.tasks.filter(t => t.archived || t.folded)
+  const projects = new Map(state.projects.map(p => [p.id, p.name]))
+  projects.set('chat', '独立聊天')
+  const scopes = [...new Set(archived.map(t => t.project))]
+  const current = scopes.includes(scope) ? scope : ''
+  const visible = archived.filter(t => !current || t.project === current)
+    .sort((a, b) => (b.archivedAt ?? b.updated) - (a.archivedAt ?? a.updated))
+  async function change(days: typeof archiveDays[number] | 0) {
+    if (policy && days && days < policy.days) {
+      const shorter = { ...policy, days }
+      const due = archived.filter(t => (archiveExpiry(t, shorter) ?? Infinity) <= Date.now()).length
+      if (due && !window.confirm('缩短时间后，' + due + ' 个已归档会话将立即到期，记录和附件将永久删除。确定继续？')) return
+    }
+    save(true)
+    try { await call('archiveRetention', { days }) }
+    finally { save(false) }
+  }
+  return <>
+    <div className="settingRow">
+      <div>
+        <h3>自动删除</h3>
+        <p id="retentionHint">{policy ? '归档满 ' + policy.days + ' 天后，自动删除本地会话记录和附件。取消归档可停止计时。'
+          : '开启后，已有归档从开启时计时，到期将永久删除本地会话记录和附件。'}
+          工作区文件和 Git 分支会保留。</p>
+      </div>
+      <select aria-label="自动删除已归档的会话" aria-describedby="retentionHint" disabled={saving}
+        value={policy?.days ?? 0} onChange={e => change(archiveDays.find(d => d === Number(e.target.value)) ?? 0)}>
+        <option value="0">永久保留</option>
+        {archiveDays.map(days => <option key={days} value={days}>{days} 天后删除</option>)}
+      </select>
+    </div>
+    <div className="row archiveHeading">
+      <h2>会话记录</h2><span className="mini">{visible.length}</span><span className="spacer" />
+      {!!scopes.length && <select aria-label="筛选归档会话" value={current} onChange={e => filter(e.target.value)}>
+        <option value="">全部来源</option>
+        {scopes.map(id => <option key={id} value={id}>{projects.get(id)}</option>)}
+      </select>}
+    </div>
+    {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} project={projects.get(t.project)} call={call} open={open} />)}
+    {!visible.length && <div className="emptyArchive"><Archive size={28} /><h3>暂无归档会话</h3>
+      <p>归档的项目会话和独立聊天会显示在这里。</p></div>}
+  </>
+}
+
 export function Sessions({ state, open, call, scope, close }: Props & { scope: string; close: () => void }) {
   const name = scope === 'chat' ? '独立聊天' : state.projects.find(p => p.id === scope)?.name
   const visible = state.tasks.filter(t => t.project === scope && (t.archived || t.folded)).sort(recentFirst)
@@ -102,9 +153,10 @@ export function Sessions({ state, open, call, scope, close }: Props & { scope: s
       <h2 className="spacer">已归档会话 · {name}</h2>
       <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
-    <p className="hint">归档会话不会自动删除。完成归档后可删除记录。</p>
+    <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录和附件，取消归档可停止计时。'
+      : '当前永久保留，可在设置中开启自动删除。'}完成归档后可手动删除记录。</p>
     <Cleanup tasks={visible} call={call}/>
-    {visible.map(t => <ArchivedSession key={t.id} t={t} open={task => { close(); open(task) }} call={call} />)}
+    {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} open={task => { close(); open(task) }} call={call} />)}
     {!visible.length && <div className="blank">暂无归档</div>}
   </div>
 }

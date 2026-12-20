@@ -1,0 +1,91 @@
+.settingsView {
+  display: flex;
+  height: 100vh;
+  background: color-mix(in srgb, var(--side) 45%, var(--white));
+}
+.settingsView aside {
+  width: clamp(246px, 26vw, 310px);
+  padding: 0 14px 20px;
+  overflow-y: auto;
+}
+.settingsView .backToApp {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.settingsView .backToApp:hover,
+.settingsView nav button[aria-current] {
+  background: var(--hover);
+  color: var(--text);
+}
+.settingsView .search {
+  height: 36px;
+  margin: 15px 0 4px;
+  border-radius: 18px;
+  font-size: 14px;
+  background: transparent;
+  box-shadow: none;
+}
+.settingsView .search input { flex: 1; }
+.settingsView nav { gap: 2px; }
+.settingsView nav h3, .settingsView nav p {
+  margin: 20px 10px 7px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.settingsView nav button {
+  width: 100%;
+  height: 38px;
+  font-size: 15px;
+  color: var(--text);
+}
+.settingsView main {
+  min-height: 0;
+  border: 1px solid var(--thin);
+  border-radius: 16px 0 0 16px;
+  background: var(--white);
+}
+.settingsView main > .drag { height: 46px; flex: none; }
+.settingsView .page { width: min(850px, 100%); padding: 14px clamp(28px, 4vw, 60px) 50px; }
+.settingsView h1 { margin-bottom: 24px; }
+.settingsView .settingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 20px 0;
+  border-block: 1px solid var(--thin);
+}
+.settingsView .settingRow + .settingRow { border-top: 0; }
+.settingsView .settingRow h3 { font-size: 15px; }
+.settingsView .settingRow p, .settingsView .emptyArchive p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+.settingsView .settingRow select, .settingsView .settingRow button,
+.settingsView .archiveHeading select {
+  flex: none;
+  max-width: 45%;
+  border-radius: 11px;
+  box-shadow: none;
+  font-size: 14px;
+}
+.settingsView .archiveHeading {
+  margin-top: 34px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--thin);
+}
+.settingsView .sessionRow { border-color: var(--thin); }
+.settingsView .sessionName { padding-left: 0; white-space: nowrap; }
+.settingsView .sessionName strong { font-size: 14px; }
+.settingsView .emptyArchive {
+  display: grid;
+  justify-items: center;
+  padding: 54px 0;
+  color: var(--sub);
+}
+.settingsView .emptyArchive h3 { margin-top: 14px; color: var(--text); }

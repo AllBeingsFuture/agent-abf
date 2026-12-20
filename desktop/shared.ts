@@ -20,6 +20,7 @@ export type Workflow = {
 }
 export type Project = {
   githubIntake?: import('./githubIntakeTypes.js').IntakeOptions
+  hiddenBranches?: string[]
   removed?: boolean; pinned?: boolean; hidden?: boolean; id: string; name: string; path: string; base: string; workflow?: Workflow
 }
 export type Phase =
@@ -128,13 +129,35 @@ export type Task = {
   ignoredPull?: string
   archived?: boolean
   folded?: boolean
+  archivedAt?: number
   pinned?: boolean
   origin?: string
 }
+export const archiveDays = [1, 7, 15, 30] as const
 export type State = {
+  archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
   schedules?: import('./schedules.js').Schedule[]
   lastSeq?: number; agents: Agent[]; projects: Project[]; projectGroups?: ProjectGroup[]; tasks: Task[]; gh: boolean
 }
+
+export function archiveExpiry(t: Task, policy: State['archiveRetention']) {
+  if (!policy || !archiveDays.includes(policy.days) || (!t.archived && !t.folded)) return
+  // Give existing archives a full retention period when the user opts in.
+  return Math.max(t.archivedAt ?? policy.enabledAt, policy.enabledAt) + policy.days * 86400000
+}
+
+export function archivedBranches(project: Project, tasks: Task[]) {
+  const hidden = new Set(project.hiddenBranches)
+  const visible = new Set([project.base])
+  for (const t of tasks) {
+    if (t.project !== project.id || !t.branch) continue
+    if (t.archived || t.folded) hidden.add(t.branch)
+    else visible.add(t.branch)
+  }
+  for (const name of visible) hidden.delete(name)
+  return hidden
+}
+
 export type Probe = {
   name: string; version: string; auth: Choice[]
   load: boolean; images: boolean; systemPrompt: boolean
