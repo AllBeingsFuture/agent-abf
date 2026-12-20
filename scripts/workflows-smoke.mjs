@@ -175,7 +175,7 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, second)
-  await page.locator('.foot').getByText('打开项目', { exact: true }).click()
+  await page.locator('.sidetitle').getByTitle('打开项目').click()
   await page.locator('.taskForm').waitFor()
   await page.keyboard.press('Escape')
   await page.getByTitle('新建项目组').click()

@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { replyTarget } from '../build/replyLinks.js'
+import { mediaKind, replyTarget } from '../build/replyLinks.js'
+
+test('media previews use the decoded file extension, ignoring fragments and query strings', () => {
+  assert.equal(mediaKind(replyTarget('media/cover%201.PNG?rev=3').path), 'image')
+  assert.equal(mediaKind(replyTarget('file:///workspace/demo.Mp4#t=10').path), 'video')
+  assert.equal(mediaKind('media/capture.mov'), 'video')
+  assert.equal(mediaKind('media/cover.png.md'), undefined)
+  assert.equal(mediaKind('report.pdf'), undefined)
+})
 
 test('reply links preserve web queries and decode workspace filenames', () => {
   for (const url of ['https://example.org/a?q=1#details', 'http://localhost:3000/'])

@@ -7,10 +7,10 @@ import { pollIntake } from './githubIntake.js'
 import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
-import { replyTarget } from './replyLinks.js'
+import { mediaKind, replyTarget, type ReplyMedia } from './replyLinks.js'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { isAbsolute, join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { basename, isAbsolute, join, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
 process.umask(0o077)
 const root = app.getAppPath()
@@ -59,7 +59,10 @@ function show() {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
-  win.webContents.session.setPermissionRequestHandler((_a, _b, cb) => cb(false))
+  win.webContents.session.setPermissionRequestHandler((contents, permission, cb, details) => {
+    cb(permission === 'fullscreen' && contents === win?.webContents && details.isMainFrame &&
+      details.requestingUrl === pathToFileURL(index).href)
+  })
   win.on('closed', () => { if (!quitting) app.quit() })
   win.once('ready-to-show', () => win?.show())
   win.webContents.on('did-start-navigation', e => {
@@ -90,7 +93,9 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     const file = await send('filePath', { id: task.id, path }).catch(() => {
       throw Error('无法预览文件，请确认文件仍在当前会话的工作区内。')
     })
-    if (!win.isDestroyed()) win.previewFile(file)
+    const kind = mediaKind(path)
+    if (kind && !d.quickLook) return { kind, path, src: pathToFileURL(file).href } satisfies ReplyMedia
+    if (!win.isDestroyed()) win.previewFile(file, basename(file))
     return
   }
   if (op === 'fileReferences') return send(op, { id: d.id })

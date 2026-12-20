@@ -4,7 +4,7 @@ export const workerPolicy = [
   'Commit only when the user explicitly requests it. A commit request does not authorize a push.',
   'Do not spawn agents yourself. Use only the explicit team controls provided for this turn, if any.',
   'Reply in the user’s language unless asked otherwise. Answer greetings and general questions directly.',
-  'By default, limit tests to new or changed functionality and directly affected behavior. Run the full suite when the user requests it.',
+  'By default, limit tests to new or changed functionality and directly affected behavior. Run the full suite only when explicitly requested by the user. For simple UI changes, build and type checks are sufficient by default. If a test script covers unrelated workflows, use a focused check instead.',
   'For work tasks, briefly report actual changes, verification results, and anything unfinished.',
 ].join(' ')
 

@@ -74,7 +74,7 @@ try {
   }, path)
   const button = name => page.getByRole('button',{ name, exact:true }).first()
   assert.equal(await page.locator('.sidebar nav').getByText('GitLab', { exact: true }).count(), 0)
-  await button('打开项目').click()
+  await page.locator('.sidetitle').getByTitle('打开项目').click()
   await page.locator('.projectName').first().waitFor()
   await page.keyboard.press('Escape')
   await button('GitHub').click()

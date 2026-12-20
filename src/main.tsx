@@ -10,6 +10,8 @@ import { codexModes, defaultTaskMode, type CodexMode } from '../desktop/permissi
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
 import { SentImages, useImages } from './images'
+import { MediaViewer } from './MediaViewer'
+import type { ReplyMedia } from '../desktop/replyLinks'
 import { DraftGate, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
@@ -67,6 +69,7 @@ import {
   Package,
   SquareTerminal,
   Sun,
+  Undo2,
   Users,
   X,
   RefreshCw,
@@ -592,9 +595,15 @@ function ToolGroup({ tools }: { tools: Task['messages'] }) {
   )
 }
 
+function CopyMessage({ text, label }: { text: string; label: '回复' | '消息' }) {
+  return <button title={'复制' + label} onClick={() => void navigator.clipboard.writeText(text)
+    .then(() => toast('已复制' + label), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
+}
+
 const historyPageSize = 80
 
-function Conversation({ t, children, append, fork, finding, closeFind, rewind }: {
+function Conversation({ t, children, append, fork, finding, closeFind, rewind, openLink }: {
+  openLink: (href: string) => void
   finding: boolean
   closeFind: () => void
   t: Task
@@ -604,9 +613,6 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
   rewind?: (point: { index: number; token: string }) => void
 }) {
   const viewport = useRef<HTMLDivElement>(null)
-  const openLink = React.useCallback((href: string) => {
-    void call('openReplyLink', { id: t.id, href })
-  }, [t.id])
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const lastTop = useRef(0)
@@ -686,8 +692,7 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
         rows.push(<div key={i} className="replyTurn">
           <Reply text={reply} live={streaming} openLink={openLink} />
           {i === final && <div className="replyActions">
-            <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
-              .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
+            <CopyMessage text={m.text} label="回复" />
             <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
               <button onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
                 <Quote />引用回复
@@ -698,13 +703,26 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
           </div>}
         </div>)
       } else {
-        const point = rewind && m.role === 'user' && t.rewindPoints?.find(p => p.index === i)
+        const bubble = <div key={i} className={m.role}>
+          {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
+          {m.text}
+        </div>
+        if (m.role !== 'user') {
+          rows.push(bubble)
+          continue
+        }
+        const point = rewind && t.rewindPoints?.find(p => p.index === i)
         rows.push(
-          <div key={i} className={m.role}>
-            {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
-            {m.text}
-            {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
-              onClick={() => rewind(point)}>回退到此轮之前</button>}
+          <div key={i} className="userTurn">
+            {bubble}
+            {(m.text || point) && <div className="userActions">
+              {m.text && <CopyMessage text={m.text} label="消息" />}
+              {rewind && point && <ActionMenu label="更多消息操作" trigger={<Ellipsis size={16} />}>
+                <button title="回到此轮之前，工作区文件保持原样" onClick={() => rewind(point)}>
+                  <Undo2 />回退到此轮之前
+                </button>
+              </ActionMenu>}
+            </div>}
           </div>,
         )
       }
@@ -827,6 +845,12 @@ function Detail({
 }) {
   const { text, set, attachments, saved } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
+  const [media, setMedia] = useState<ReplyMedia & { href: string }>()
+  const openLink = React.useCallback((href: string) => {
+    void call('openReplyLink', { id: t.id, href }).then((file: ReplyMedia | undefined) => {
+      if (file) setMedia({ ...file, href })
+    })
+  }, [t.id])
   const [forkIndex, setForkIndex] = useState<number>()
   const [finding, find] = useState(false)
   const [tab, change] = useState('chat')
@@ -840,6 +864,10 @@ function Detail({
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (tab !== 'chat' || document.querySelector('dialog[open], .veil, :popover-open')) return
+      if (media) {
+        if (e.key === 'Escape' && !document.fullscreenElement) setMedia(undefined)
+        return
+      }
       if (e.metaKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         find(true)
@@ -851,7 +879,7 @@ function Detail({
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
-  }, [tab, finding])
+  }, [tab, finding, media])
   function append(value: string) {
     set((draft) => (draft ? draft + '\n' : '') + value + '\n')
     input.current?.focus()
@@ -903,7 +931,10 @@ function Detail({
   ]
   return (
     <>
-      <header className="drag detailhead">
+      {media && <MediaViewer key={media.src} media={media} close={() => setMedia(undefined)}
+        reveal={() => action('revealFile', { path: media.path })}
+        quickLook={() => action('openReplyLink', { href: media.href, quickLook: true })} />}
+      <header className="drag detailhead" inert={!!media}>
         <div className="sessionTitle">
           <ActionMenu label="更多选项" name={t.title + '，更多选项'} trigger={<>
             <span title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</span>
@@ -950,7 +981,7 @@ function Detail({
         <AutomationStatus t={t} />
         <AgentControls t={t} action={configure} busy={controlsLocked || configuring} />
       </dialog>
-      <div className="detail">
+      <div className="detail" inert={!!media}>
         <div className="thread">
           {tab === 'github' && githubProject ? (
             <React.Suspense><TaskGitHub t={t} project={githubProject} append={value => { append(value); change('chat') }}/></React.Suspense>
@@ -967,7 +998,7 @@ function Detail({
           ) : (
             <>
               <Team t={t} state={state} call={call} />
-              <Conversation t={t} append={append} finding={finding} closeFind={() => find(false)}
+              <Conversation t={t} openLink={openLink} append={append} finding={finding} closeFind={() => find(false)}
                 rewind={t.phase !== 'review' || t.teamInbox?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
                   const version = saved.current.version
                   if (await configure('rewind', { ...point, updated: t.updated })) {
@@ -1115,11 +1146,10 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
   popup.addEventListener('beforetoggle', () => events.abort(), { once: true })
 }
 
-function SidebarSessions({ tasks, current, open, create, chat }: {
+function SidebarSessions({ tasks, current, open, chat }: {
   tasks: Task[]
   current?: string
   open: (task: Task) => void
-  create?: () => void
   chat?: boolean
 }) {
   const [renaming, rename] = useState('')
@@ -1154,12 +1184,7 @@ function SidebarSessions({ tasks, current, open, create, chat }: {
       </div>
     )
   }
-  return (
-    <div className="recent">
-      {!visible.length && create && <button className="startProject" onClick={create}><Plus />新建任务</button>}
-      {visible.map(row)}
-    </div>
-  )
+  return visible.length ? <div className="recent">{visible.map(row)}</div> : null
 }
 
 function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
@@ -1276,7 +1301,7 @@ function SidebarProject({
         </>}
       </div>
       {expanded && (
-        <SidebarSessions tasks={tasks} current={current} open={open} create={create} />
+        <SidebarSessions tasks={tasks} current={current} open={open} />
       )}
     </div>
   )
@@ -1467,10 +1492,6 @@ function App() {
             close={() => archiveDialog.current?.close()} />}
         </dialog>
         <nav className="foot">
-          <button onClick={add}>
-            <FolderPlus />
-            打开项目
-          </button>
           <button onClick={() => showSettings(true)}>
             <Settings2 />
             设置
