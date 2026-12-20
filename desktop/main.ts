@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { mediaKind, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
+import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
 import { basename, isAbsolute, join, relative } from 'node:path'
@@ -86,29 +87,17 @@ function show() {
   win.webContents.on('render-process-gone', () => { previews.dispose(); speech.cancel() })
   void win.loadFile(index)
 }
-// Keep recent notifications alive while macOS displays them.
-const banners = new Set<Notification>()
-function notifyCompletion(task: Task, sound: boolean) {
-  try {
-    if (!Notification.isSupported()) return
-    const banner = new Notification({
-      title: task.testRun?.status === 'failed' ? '任务结束，测试未通过' : '任务已完成',
-      body: task.title.replace(/\s+/g, ' ').trim() || 'AG-' + task.seq,
-      silent: !sound,
-      sound: sound ? 'Glass' : undefined,
-    })
-    banner.once('click', () => { if (!quitting) show() })
-    banner.once('close', () => banners.delete(banner))
-    banner.once('failed', (_, error) => {
-      banners.delete(banner)
-      console.warn('任务通知发送失败', error)
-    })
-    banners.add(banner)
-    if (banners.size > 50) banners.delete(banners.values().next().value!)
-    banner.show()
-  } catch (error) {
-    console.warn('任务通知发送失败', error)
-  }
+function activateNotification() {
+  if (!quitting) show()
+}
+async function notifyCompletion(task: Task, sound: boolean) {
+  const title = task.testRun?.status === 'failed' ? '任务结束，测试未通过' : '任务已完成'
+  const body = task.title.replace(/\s+/g, ' ').trim() || 'AG-' + task.seq
+  const delivery = sendNotification(title, body, sound, activateNotification)
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+    win.webContents.send('relay:completion', title + ' · ' + body)
+  if (!await delivery && !quitting && win && !win.isDestroyed() && !win.isFocused() &&
+      engine.state.notifications?.enabled !== false) app.dock?.bounce('informational')
 }
 function send(op: string, d?: any) {
   return engine.command(op, d, true)
@@ -121,6 +110,13 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (op === 'testNotification') {
+    const settings = engine.state.notifications
+    if (settings?.enabled === false) throw Error('请先开启任务完成通知。')
+    return sendNotification('测试通知', '任务完成时会在这里显示会话标题。', settings?.sound !== false, activateNotification)
+  }
+  if (op === 'openNotificationSettings')
+    return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
   if (op === 'preview') return previews.command(win, d)
   if (op === 'speech') return speech.command(d, frame => e.senderFrame?.send('relay:speech', d.id, frame))
   if (op === 'openReplyLink') {

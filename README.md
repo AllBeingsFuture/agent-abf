@@ -26,6 +26,12 @@ A request can produce up to six subtasks. Independent tasks can run in parallel,
 
 Type `@` in the task composer to find files and project skills. Selecting a result inserts only its relative path. To include code, choose **Quote Selection** or **Quote Entire File** in **Files** or **Artifacts**. Check the draft before sending.
 
+### Completion notifications
+
+Use **设置 → 通用 → 测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app displays its own completion message and plays the chime independently of macOS notifications. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
+
+On macOS, `npm start` applies an ad hoc signature to the local Electron development bundle if it only has a linker signature. Run `npm run build && node --test tests/notifications.test.mjs && node scripts/notifications-smoke.mjs` to check the completion and settings paths with simulated system alerts.
+
 ### Dictation and read-aloud
 
 Open **设置 → 语音**, choose a service independently for each direction, enter the corresponding API key and click **保存语音设置**. DeepSeek uses one key for both features. The OpenAI-compatible option has a separate key and base URL, including the version path. Changing that address clears its saved key. Use a trusted HTTPS endpoint or a loopback server. The service may charge for submitted audio or text.
