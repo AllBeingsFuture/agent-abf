@@ -16,6 +16,8 @@ test('worktree delivery instructions are scoped to branch workers and preserve c
   const task = { role: 'worker', branch: 'relay/task', base: 'main', workflow: { rules: '保留我的规则' } }
   const policy = instructions(task)
   assert.match(policy, /limit tests to new or changed functionality and directly affected behavior/)
+  assert.match(policy, /Run the full suite only when explicitly requested by the user/)
+  assert.match(policy, /For simple UI changes, build and type checks are sufficient by default/)
   assert.match(policy, /保留我的规则/)
   assert.match(policy, /Never push directly from this worktree/)
   assert.match(policy, /only when the user explicitly requests that operation/)

@@ -67,7 +67,7 @@ try {
   }
   const taskForm = page.locator('.taskForm')
   const prompt = taskForm.locator('.prompt')
-  await page.locator('.foot').getByText('打开项目').click()
+  await page.locator('.sidetitle').getByTitle('打开项目').click()
   await taskForm.locator('.roleGrid select').first().waitFor()
   const taskDraft = 'Keep this draft until I close the dialog'
   await prompt.fill(taskDraft)
@@ -88,6 +88,8 @@ try {
   await close.click()
   await taskForm.waitFor({ state: 'hidden' })
 
+  assert.equal(await page.locator('.foot').getByText('打开项目').count(), 0)
+  assert.equal(await page.locator('.projectGroup > .recent').count(), 0)
   await manage('sample', '新建任务')
   await taskForm.locator('.roleGrid select').first().waitFor()
   assert.equal(await taskForm.locator('.modes .sel').textContent(), '自动编排')
@@ -411,7 +413,7 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, repo)
-  await page.locator('.foot').getByText('打开项目').click()
+  await page.locator('.sidetitle').getByTitle('打开项目').click()
   await taskForm.waitFor()
   await page.keyboard.press('Escape')
   await page.getByLabel('管理项目 sample').click()
