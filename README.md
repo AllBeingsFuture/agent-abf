@@ -8,7 +8,7 @@ abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Cl
 
 1. Open `abf.app`. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
 2. Open **设置 → Agent 管理** to sign in or check a connection. Expand the agent to see the local CLI path and adapter capabilities. Other detected CLIs are listed for reference.
-3. Select **新建任务** from the header or project menu. Check the project, branch, agent, permissions and optional commands before starting.
+3. Select **新建任务** from the project's **…** menu in the sidebar. Check the project, branch, agent, permissions and optional commands before starting.
 4. Use the sidebar to open a session. Its title menu contains conversation search, agent settings, usage and appearance. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
 
 Codex also supports Auto Review, Workspace Access and Read Only. The app declines requests for additional tool permissions. The chosen mode still governs what an agent can do without asking. A structured question is a separate form. Never enter credentials or verification codes into it.

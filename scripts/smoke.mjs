@@ -20,6 +20,7 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.locator('.newChat').waitFor()
+  assert.equal(await page.locator('main > header').count(), 0)
   assert.deepEqual(await page.locator('.sidebar > nav:first-of-type button').allTextContents(), ['新聊天', 'GitHub', '自动化'])
   for (const op of ['mobile', 'device', 'resident', 'permission', 'adapter', 'history', 'steer', 'unqueue',
     'stop', 'resume', 'done', 'handoff', 'terminal', 'diff', 'notices', 'insights', 'cleanupTree']) {
@@ -44,11 +45,21 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
   }, repo)
-  const newTask = page.locator('header .primary')
+  const manage = async (name, action) => {
+    const trigger = page.getByLabel('管理项目 ' + name, { exact: true })
+    await trigger.click()
+    const popup = page.locator('.projectMenu:popover-open')
+    await popup.waitFor()
+    const button = await trigger.boundingBox()
+    const menu = await popup.boundingBox()
+    assert.ok(Math.abs(menu.x - button.x) < 1)
+    const gap = menu.y > button.y ? menu.y - button.y - button.height : button.y - menu.y - menu.height
+    assert.ok(Math.abs(gap - 4) < 1)
+    await popup.getByText(action, { exact: true }).click()
+  }
   const taskForm = page.locator('.taskForm')
   const prompt = taskForm.locator('.prompt')
-  await newTask.click()
-  await taskForm.locator('.secondary').click()
+  await page.locator('.foot').getByText('打开项目').click()
   await taskForm.locator('.roleGrid select').first().waitFor()
   const taskDraft = 'Keep this draft until I close the dialog'
   await prompt.fill(taskDraft)
@@ -64,25 +75,12 @@ try {
     assert.equal(await prompt.inputValue(), taskDraft, `Clicking the ${area} should preserve the draft`)
   }
 
-  // At the compact 1030 × 650 startup size the X overlaps the draggable window header.
-  const button = await taskForm.getByRole('button', { name: '关闭', exact: true }).boundingBox()
-  const x = button.x + button.width / 2
-  const y = button.y + button.height / 2
-  // Playwright can deliver pointer events even where Electron would drag the window.
-  const hit = await page.evaluate(({ x, y }) => {
-    const layers = document.elementsFromPoint(x, y)
-    return {
-      overHeader: layers.some(el => el.matches('header')),
-      region: layers.map(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'))
-        .find(value => value === 'drag' || value === 'no-drag'),
-    }
-  }, { x, y })
-  assert.ok(hit.overHeader, 'New Task close button should overlap the window header')
-  assert.notEqual(hit.region, 'drag', 'The X must receive clicks instead of dragging the window')
-  await page.mouse.click(x, y)
+  const close = taskForm.getByRole('button', { name: '关闭', exact: true })
+  assert.equal(await close.evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region')), 'no-drag')
+  await close.click()
   await taskForm.waitFor({ state: 'hidden' })
 
-  await newTask.click()
+  await manage('sample', '新建任务')
   await taskForm.locator('.roleGrid select').first().waitFor()
   assert.equal(await taskForm.locator('.modes .sel').textContent(), '自动编排')
   await page.getByRole('button', { name: '自定义团队', exact: true }).click()
@@ -354,7 +352,7 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, gitRepo)
-  await page.locator('header .primary').click()
+  await manage('sample', '新建任务')
   await page.getByRole('button', { name:'打开文件夹', exact:true }).click()
   assert.equal(await page.locator('.modes .sel').textContent(), '自动编排')
   await page.getByLabel('起始分支').waitFor()
@@ -384,18 +382,6 @@ try {
   assert.equal(await page.locator('.thread').getByText(/ABF_AUTO_/).count(), 0)
   assert.equal((await page.evaluate(() => window.relay.call('state'))).tasks.filter(t => t.parent).length, 0)
   assert.deepEqual(await page.locator('.thread .aselect select').evaluateAll(nodes=>nodes.map(n=>n.value)), ['codex','codex'])
-  const manage = async (name, action) => {
-    const trigger = page.getByLabel('管理项目 ' + name, { exact: true })
-    await trigger.click()
-    const popup = page.locator('.projectMenu:popover-open')
-    await popup.waitFor()
-    const button = await trigger.boundingBox()
-    const menu = await popup.boundingBox()
-    assert.ok(Math.abs(menu.x - button.x) < 1)
-    const gap = menu.y > button.y ? menu.y - button.y - button.height : button.y - menu.y - menu.height
-    assert.ok(Math.abs(gap - 4) < 1)
-    await popup.getByText(action, { exact: true }).click()
-  }
   await manage('workflow', '置顶项目')
   await page.locator('.projectName').first().getByText('workflow').waitFor()
   await manage('workflow', '重命名')

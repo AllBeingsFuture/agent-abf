@@ -78,7 +78,7 @@ button,
 .mono,
 .search,
 .brand,
-header,
+.detailhead,
 .aselect,
 .inline {
   display: flex;
@@ -190,7 +190,6 @@ nav button > svg {
   height: 18px;
 }
 nav button:hover,
-.theme:hover,
 .selected {
   background: var(--hover);
   color: var(--text);
@@ -373,25 +372,6 @@ main {
   min-width: 0;
   flex-direction: column;
 }
-header {
-  background: var(--white);
-  border-bottom: 1px solid var(--line);
-  padding: 0 27px 0 20px;
-  height: 60px;
-  flex: none;
-  color: var(--grey);
-  gap: 11px;
-  font-weight: 500;
-}
-header strong {
-  color: var(--text);
-  font-size: 13px;
-}
-.theme {
-  height: 30px;
-  width: 30px;
-  border-radius: 7px;
-}
 .primary,
 .secondary,
 .modes button,
@@ -437,11 +417,9 @@ header strong {
   width: 15px;
   height: 15px;
 }
-header .primary,
 .empty .primary {
   font-size: 13px;
 }
-header .primary svg,
 .empty .primary svg {
   width: 18px;
   height: 18px;
@@ -704,11 +682,13 @@ h3 {
   accent-color: var(--primary);
 }
 .detailhead {
+  flex: none;
   height: 50px;
   padding: 0 10px 0 8px;
   gap: 5px;
+  background: var(--white);
   color: var(--text);
-  border-bottom: 0;
+  font-weight: 500;
 }
 .sessionTitle {
   min-width: 0;
