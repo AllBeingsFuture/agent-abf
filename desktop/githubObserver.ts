@@ -8,8 +8,8 @@ const schedules = new WeakMap<Engine, Map<Project, Schedule>>()
 const polling = new WeakSet<Engine>()
 
 function eligible(t: Task) {
-  return t.role === 'worker' && !t.archived && (t.phase === 'review' || t.phase === 'running') &&
-    t.cwd && t.branch && t.base && !t.pr && !t.legacyImport && (!t.github || t.github.kind === 'issue')
+  return t.role === 'worker' && !t.archived && !t.folded && (t.phase === 'review' || t.phase === 'running') &&
+    t.cwd && t.branch && t.base && !t.pr && (!t.github || t.github.kind === 'issue')
 }
 
 async function localHead(project: Project, cwd: string, branch: string, repo: string) {

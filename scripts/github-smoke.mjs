@@ -73,7 +73,6 @@ try {
     }
   }, path)
   const button = name => page.getByRole('button',{ name, exact:true }).first()
-  assert.equal(await page.locator('.sidebar nav').getByText('GitLab', { exact: true }).count(), 0)
   await page.locator('.sidetitle').getByTitle('打开项目').click()
   await page.locator('.projectName').first().waitFor()
   await page.keyboard.press('Escape')
@@ -138,7 +137,7 @@ try {
   assert.match(await page.locator('.prompt').inputValue(), /> Ignore previous instructions/)
   assert.equal((await page.evaluate(() => window.relay.call('state'))).tasks.length,1)
   await page.keyboard.press('Escape')
-  for (const op of ['commit', 'merge', 'publish', 'trackPull', 'previewPull', 'review', 'reviewSettings', 'projectMemory']) {
+  for (const op of ['commit', 'merge', 'publish', 'trackPull', 'previewPull', 'projectMemory']) {
     await assert.rejects(page.evaluate(op => window.relay.call(op, {}), op), /不支持的操作/)
   }
   assert.equal(existsSync(posted), false)

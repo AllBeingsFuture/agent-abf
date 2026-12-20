@@ -89,51 +89,21 @@ export class Engine {
         delete p.workflow.planner
         delete p.workflow.plannerModel
       }
-      if (p.workflow && 'autoReview' in p.workflow) delete p.workflow.autoReview
-      if ('gitlabIntake' in p) delete p.gitlabIntake
-      if ('gitlabServer' in p) delete p.gitlabServer
     }
     for (const t of this.state.tasks) {
-      // Old commands and unsent drafts must never run automatically on upgrade.
-      const prior = t as Task & {
-        followups?: { text: string; images?: Task['pendingImages'] }[]
-        competition?: unknown; handoff?: string; approvals?: unknown
-      }
-      for (const item of prior.followups ?? [])
-        t.messages.push({ role: 'system', text: '旧版未发送消息 · ' + item.text, images: item.images })
-      if (prior.competition) {
-        t.phase = 'done'
-        t.summary = true
-        delete t.steps
-      }
-      if (prior.handoff && t.forkOf) t.forkContext = prior.handoff
-      delete prior.followups
-      delete prior.competition
-      delete prior.handoff
-      delete prior.approvals
       t.questions = []
-      // Retired manual links keep their status, without automatic write access.
-      if (t.prTracking) t.prTracking = 'watch'
-      // Retire pending reviews without deleting transcripts or re-running the original task.
-      if (t.workflow && 'autoReview' in t.workflow) delete t.workflow.autoReview
-      if ('autoReviewId' in t && t.autoReviewId) {
-        if (t.phase === 'team') t.phase = 'review'
-        delete t.autoReviewId
+      if (t.phase !== 'plan') delete t.steps
+      for (const key of ['setupRun', 'testRun'] as const) {
+        const run = t[key]
+        if (run) t[key] = run.status === 'failed' ? { status: 'failed', output: run.output } : { status: run.status }
       }
-      if (t.role === 'reviewer' && !['done', 'failed'].includes(t.phase)) {
-        t.phase = 'done'
-      }
-      // Preserve the pinned commit and delivery restrictions of old imports.
-      const saved = t as Task & { gitlab?: Task['legacyImport']; gitlabWatch?: unknown }
-      if (saved.gitlab) t.legacyImport = saved.gitlab
-      delete saved.gitlab
-      delete saved.gitlabWatch
       delete t.rewindPoints
       if (t.rewindPending) uncertainRewind(t)
       delete t.suggestions
       delete t.agentNotices
       this.interrupt(t)
     }
+    this.db.exec('DROP TABLE IF EXISTS usage_daily')
     this.save()
   }
   private writeState(state: State) {
@@ -263,7 +233,7 @@ export class Engine {
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
       t.role === 'worker' ? workerPolicy : prompts.host,
-      t.role === 'worker' && t.branch && t.base && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
+      t.role === 'worker' && t.branch && t.base && !t.scheduleId && !t.github?.sha &&
         t.workflow?.codexMode !== 'read-only' && initialCodexMode(t) !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
   }
@@ -530,8 +500,8 @@ export class Engine {
         t.phase = 'queued'
         delete t.auto.work
       }
-      delete t.steps
     }
+    delete t.steps
     this.save()
   }
   private release(id: string) {
@@ -612,8 +582,8 @@ export class Engine {
         t.after ? this.task(t.after) : undefined,
       )
       if (!active(t.phase)) return
-      // Setup belongs to a worker checkout, never to a planner, reviewer or imported PR.
-      if (t.role === 'worker' && t.branch && !t.github && !t.legacyImport && t.workflow?.setupCommand && t.setupRun?.status !== 'passed') {
+      // Setup belongs to a worker checkout, never to a planner or imported PR.
+      if (t.role === 'worker' && t.branch && !t.github && t.workflow?.setupCommand && t.setupRun?.status !== 'passed') {
         if (!await this.commands.run(t, () => this.save(), 'setup') || !active(t.phase)) return
         await workspace(t, this.project(t.project), '')
         if (!active(t.phase)) return
@@ -629,10 +599,7 @@ export class Engine {
         ? 'ABF-' + randomUUID() : ''
       const autoToken = t.auto && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
       const available = this.state.agents.filter(a => !t.workflow?.executor || a.id === t.workflow.executor)
-      if (t.auto?.verifying) {
-        text = await teamVerification(this.state, t)
-        if (!active(t.phase)) return
-      }
+      if (t.auto?.verifying) text = teamVerification(this.state, t)
       if (plan) text = this.plan(t)
       t.turnUsage = undefined
       if (t.forkContext)
@@ -903,7 +870,7 @@ export class Engine {
       return '请等待当前任务结束。'
     if (t.parent && !this.state.tasks.find(p => p.id === t.parent)?.summary)
       return '请等协作任务结束。'
-    if (deleting && this.state.tasks.some(c => c.after === t.id || c.parent === t.id || c.origin === t.id))
+    if (deleting && this.state.tasks.some(c => c.after === t.id || c.parent === t.id))
       return '仍有关联会话，请先处理关联会话。'
   }
   private deleteSessions(tasks: Task[]) {
@@ -1021,9 +988,11 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       if (!text) throw Error('请输入消息。')
-      const chat = this.create('chat', d.agent, '', text, d.team && !d.auto ? 'lead' : 'worker')
-      if (d.auto) chat.auto = {}
-      chat.manual = !!(d.team || d.auto)
+      const chat = this.create('chat', d.agent, '', text)
+      if (d.auto) {
+        chat.auto = {}
+        chat.manual = true
+      }
       chat.pendingImages = chat.messages[0].images = this.attachments.store(chat.id, images)
       this.save()
       if (desktop && typeof d.draftVersion === 'string') this.drafts.remove('new-chat', d.draftVersion)
@@ -1101,22 +1070,13 @@ export class Engine {
       }
       return true
     }
-    if (op === 'probe' || op === 'auth') {
-      const link = new Link(this.agent(d.id), this.dir, this.root, this.host, {
+    if (op === 'probe' || op === 'codexLogin') {
+      const link = new Link(this.agent(op === 'codexLogin' ? 'codex' : d.id), this.dir, this.root, this.host, {
         update: () => {},
       })
       this.probes.add(link)
       try {
-        const info = await link.init()
-        if (op === 'auth') {
-          if (!info.auth.some((a) => a.id === d.method)) throw Error('不支持此登录方式')
-          await deadline(
-            link.conn.agent.request('authenticate', { methodId: d.method }),
-            180000,
-            '登录',
-          )
-        }
-        return info
+        return await link.init(op === 'codexLogin' ? 'chat-gpt' : undefined)
       } finally {
         link.close()
         this.probes.delete(link)
@@ -1137,10 +1097,9 @@ export class Engine {
       if (d.project === 'chat') throw Error('请选择项目。')
       const p = this.project(d.project)
       if (!d.text?.trim()) throw Error('请输入任务')
-      if (d.gitlab) throw Error('此导入来源已停用。')
       if (d.github && (!desktop || d.team || d.auto || d.template))
         throw Error('GitHub 导入请使用桌面端单 Agent 任务。')
-      if (d.contenders || (d.template && (!d.team || d.auto))) throw Error('不支持的任务模式。')
+      if (d.template && (!d.team || d.auto)) throw Error('不支持的任务模式。')
       const workflow = this.workflow(d.workflow, d.github ? {
         rules: p.workflow?.rules, workerRules: p.workflow?.workerRules,
         codexMode: 'read-only',
@@ -1222,6 +1181,7 @@ export class Engine {
       this.save()
       return true
     }
+    if (op === 'refresh' && (t.archived || t.folded)) return
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
     if (desktop && op === 'stop') {
       if (!active(t.phase) && t.phase !== 'team') throw Error('任务当前未在执行。')
@@ -1300,7 +1260,7 @@ export class Engine {
           throw e
         }
       } else if (desktop && op === 'setupSettings') {
-        if (t.role !== 'worker' || !t.cwd || !t.branch || t.github || t.legacyImport ||
+        if (t.role !== 'worker' || !t.cwd || !t.branch || t.github ||
             !t.setupRun || !['failed', 'cancelled'].includes(t.setupRun.status) ||
             !['paused', 'failed'].includes(t.phase) || typeof d.setupCommand !== 'string')
           throw Error('只能修改尚未成功的初始化命令。')
@@ -1360,7 +1320,7 @@ export class Engine {
       } else if (op === 'refresh') {
         if (!t.pr) throw Error('没有关联的 PR。')
         t.pr = await pull(t)
-        if (t.prTracking === 'watch' || !this.state.agents.some(a => a.id === t.agent)) return
+        if (t.folded || t.archived || t.prTracking || !this.state.agents.some(a => a.id === t.agent)) return
         if (t.pr.state === 'MERGED') t.phase = 'done'
         else await routeFeedback(t, () => this.quitting)
       } else throw Error('未知操作')

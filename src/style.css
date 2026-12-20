@@ -602,8 +602,7 @@ h3 {
   max-height: 95vh;
   overflow: auto;
 }
-.form,
-.stack {
+.form {
   display: flex;
   flex-direction: column;
   gap: 18px;

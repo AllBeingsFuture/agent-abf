@@ -100,57 +100,13 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
     throw Error('前置任务仍有未提交改动。提交后请重试。')
   t.base = previous?.branch || t.workflow?.baseBranch || p.base
-  t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.teamBase ||
+  t.start = t.github?.sha || t.forkOf?.head || t.teamBase ||
     await localHead(p, t.base)
   const branch = taskBranch(t)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })
   await addTree(p.path, '-b', branch, target, t.start)
   t.cwd = target
   t.branch = branch
-}
-export async function diff(t: Task) {
-  const { patch, truncated } = await diffSnapshot(t)
-  return patch + (truncated ? '\n… 差异过长，已截断。' : '')
-}
-async function diffSnapshot(t: Task) {
-  if (!t.branch) return { patch: '', truncated: false }
-  const output = [await git(t.cwd, 'diff', '--no-ext-diff', '--no-textconv', t.start, '--')]
-  const paths = (await git(t.cwd, 'ls-files', '--others', '--exclude-standard', '-z'))
-    .split('\0')
-    .filter(Boolean)
-  const fileLimit = 50
-  const charLimit = 350000
-  let truncated = paths.length > fileLimit
-  let length = output[0].length
-  for (const path of paths.slice(0, fileLimit)) {
-    const { stdout } = await exec(
-      'git',
-      [
-        '-c',
-        'core.quotePath=false',
-        'diff',
-        '--no-index',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--',
-        '/dev/null',
-        path,
-      ],
-      { cwd: t.cwd, maxBuffer: 256000, timeout: 5000 },
-    ).catch((e: any) => {
-      // git diff --no-index exits with 1 for a normal difference.
-      if (e.code !== 1 || !e.stdout) truncated = true
-      return { stdout: e.stdout || '未跟踪文件 ' + path }
-    })
-    output.push(stdout)
-    length += stdout.length + 1
-    if (length > charLimit) {
-      truncated = true
-      break
-    }
-  }
-  const patch = output.join('\n').trim()
-  return { patch: patch.slice(0, charLimit), truncated: truncated || patch.length > charLimit }
 }
 export async function pull(t: Task): Promise<Pull> {
   // An imported PR lives on a detached copy of its head, with an unrelated local branch name.
@@ -171,7 +127,7 @@ export async function pull(t: Task): Promise<Pull> {
   if (!match || t.pr?.url !== data.url)
     throw Error('不支持的 PR 地址')
   let threads = []
-  if (data.state === 'OPEN' && t.workflow?.autoFeedback) {
+  if (data.state === 'OPEN' && !t.archived && !t.folded && t.workflow?.autoFeedback) {
     const query = `query ($owner:String!, $repo:String!, $number:Int!) {
       repository(owner:$owner, name:$repo) { pullRequest(number:$number) {
         headRefOid reviewThreads(last:50) { nodes {

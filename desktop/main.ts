@@ -20,7 +20,7 @@ const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
 const ops = new Set(
-  ('state forkOptions fork draft messageImage discover probe auth claudeLogin create answer send stop launch model ' +
+  ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config teamAdd chat session manageProject fileList fileArtifacts fileRead fileSave ' +
    'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications').split(' '),
 )
@@ -299,7 +299,7 @@ app.whenReady().then(() => {
   setInterval(() => {
     if (!engine.state.gh || quitting) return
     for (const t of engine.state.tasks)
-      if (!t.archived && t.cwd && t.pr?.state === 'OPEN' && ['review', 'done'].includes(t.phase) &&
+      if (!t.archived && !t.folded && t.cwd && t.pr?.state === 'OPEN' && ['review', 'done'].includes(t.phase) &&
           engine.state.projects.some(p => p.id === t.project && !p.removed))
         void engine.command('refresh', { id: t.id }).catch(() => {})
   }, 120000).unref()

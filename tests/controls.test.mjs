@@ -1,10 +1,24 @@
 import { offline } from './offline.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Engine } from '../build/engine.js'
+
+test('Codex login only requests ChatGPT when advertised and probing never logs in', async ctx => {
+  const dir = mkdtempSync(join(tmpdir(), 'abf-login-'))
+  const log = join(dir, 'login.json')
+  const e = new Engine(dir, offline(dir), process.execPath, () => {})
+  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  await assert.rejects(e.command('codexLogin'), /不支持 ChatGPT 登录/)
+  e.root = offline(dir, ['--login', log])
+  await e.command('probe', { id: 'codex' })
+  assert.equal(existsSync(log), false)
+  await e.command('codexLogin', { method: 'api-key' })
+  assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), { methodId: 'chat-gpt' })
+  assert.equal(e.probes.size, 0)
+})
 
 test('advertised ACP controls preserve the workspace and attribution', async (ctx) => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-controls-'))
@@ -28,11 +42,12 @@ test('advertised ACP controls preserve the workspace and attribution', async (ct
   assert.equal(t.controls.find(c => c.kind === 'mode').value, 'agent-full-access')
   const cwd = t.cwd
   e.release(id)
-  t.controls = undefined
+  t.controls = t.models = undefined
   const updated = t.updated
   const count = t.messages.length
   await e.command('loadControls', { id })
   assert.equal(t.updated, updated)
+  assert.deepEqual(t.models.map(m => m.id), ['a', 'b'])
   assert.equal(t.messages.length, count)
   assert.deepEqual(t.controls.map((c) => c.kind), ['reasoning', 'mode'])
   await assert.rejects(e.command('config', { id, key: 'effort', value: 'unknown' }))
@@ -161,8 +176,7 @@ test('DeepSeek-style JSON model ids and reasoning levels pass through the ACP co
 test('Codex project permissions respect restricted roles and previous sessions', async () => {
   const { initialCodexMode, isCodexMode } = await import('../build/permissions.js')
   const workflow = { codexMode: 'agent-full-access' }
-  for (const role of ['lead', 'reviewer'])
-    assert.equal(initialCodexMode({ role, workflow }), 'read-only')
+  assert.equal(initialCodexMode({ role: 'lead', workflow }), 'read-only')
   const worker = { role: 'worker', workflow }
   assert.equal(initialCodexMode({ ...worker, session: 'legacy' }), 'workspace-write')
   assert.equal(initialCodexMode({ role: 'worker' }), 'workspace-write')

@@ -67,7 +67,7 @@ test('fork rechecks the source branch, starts from its exact commit, and preserv
   assert.equal(readFileSync(join(source.cwd, 'a.txt'), 'utf8'), 'uncommitted')
   assert.equal(source.messages.length, 2)
   assert.match(prompts[1], /first.*reply.*alternative/s)
-  assert.ok(!fork.workflow.testCommand && !fork.workflow.autoReview)
+  assert.ok(!fork.workflow.testCommand && !fork.workflow.autoCI)
   source.github = { sha: next.head }
   await assert.rejects(e.command('fork', { ...command, head: next.head }, true))
   const chat = e.task(await e.command('fork', { ...command, chat: true }, true))

@@ -75,7 +75,7 @@ export function TrackedPulls({ tasks, projects, open }: {
         </div>
         {list.map(t => <button key={t.id} title={t.title} className="trackedTask" onClick={() => open(t)}>
           <span>{names.get(t.project)} · AG-{t.seq} · {t.title}</span>
-          <small>{t.prTracking === 'watch' ? '仅跟踪状态' : phases[t.phase]}</small>
+          <small>{t.prTracking ? '仅跟踪状态' : phases[t.phase]}</small>
         </button>)}
       </div>
     })}

@@ -120,6 +120,14 @@ test('PR feedback is opt-in, tied to the clean PR head, coalesced and deduplicat
   await handle()
   assert.equal(t.phase, 'review')
   rmSync(path)
+  const pending = handle()
+  await e.command('session', { id: t.id, action: 'fold' })
+  await pending
+  await handle()
+  assert.equal(t.phase, 'review')
+  assert.equal(t.fixCount, undefined)
+  assert.equal(t.handledFeedback, undefined)
+  await e.command('session', { id: t.id, action: 'restore' })
   await handle()
   assert.equal(t.phase, 'queued')
   assert.equal(t.fixCount, 1)
@@ -157,6 +165,12 @@ test('refresh sends a single prompt for a matching PR and never runs remote text
   const old = process.env.PATH
   process.env.PATH = path + ':' + old
   ctx.after(() => { process.env.PATH = old })
+  await e.command('session', { id: t.id, action: 'fold' })
+  await e.command('refresh', { id: t.id })
+  assert.equal(prompts.length, 1)
+  assert.equal(t.phase, 'review')
+  assert.equal(t.handledFeedback, undefined)
+  await e.command('session', { id: t.id, action: 'restore' })
   await e.command('refresh', { id: t.id })
   await wait(() => !e.jobs.size)
   assert.match(prompts[1], /main.ts:42 · touch should-not-be-run/)

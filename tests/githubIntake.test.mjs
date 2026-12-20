@@ -27,7 +27,7 @@ function fixture(ctx) {
   process.env.PATH = dir + ':' + previous
   const engine = new Engine(dir, process.cwd(), process.execPath, () => {})
   const project = { id: 'p', path, base: 'main', name: 'sample',
-    workflow: { executor: 'claude', codexMode: 'agent-full-access', testCommand: 'echo test', autoReview: true } }
+    workflow: { executor: 'claude', codexMode: 'agent-full-access', testCommand: 'echo test', autoCI: true } }
   engine.state.projects.push(project)
   engine.connect = async () => assert.fail('intake must never call the Agent')
   const file = name => join(path, name)

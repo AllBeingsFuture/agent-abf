@@ -192,7 +192,7 @@ function Setup({ a, cli }: { a: Agent; cli?: LocalCli }) {
   const hideLogin = cli?.auth === 'in' || cli?.auth === 'external'
   const status = cli ? { in: '已登录', out: '未登录', external: '无需登录', unknown: '登录状态未知' }[cli.auth]
     : scanning ? '检测中…' : items ? '未检测到本机 CLI' : '检测失败'
-  async function run(action: 'login' | 'probe', method = 'chat-gpt') {
+  async function run(action: 'login' | 'probe') {
     setBusy(action)
     setError('')
     try {
@@ -204,7 +204,7 @@ function Setup({ a, cli }: { a: Agent; cli?: LocalCli }) {
       if (a.id === 'claude') {
         if (!await bridge.call('claudeLogin')) return
       } else {
-        setInfo(await bridge.call('auth', { id: a.id, method }))
+        setInfo(await bridge.call('codexLogin'))
       }
       await scan()
     } catch (e: any) {
@@ -997,7 +997,7 @@ function Detail({
                 {t.testRun?.status === 'failed' && t.testRun.output && <details className="automationStatus">
                   <summary>查看测试输出</summary><pre>{t.testRun.output}</pre>
                 </details>}
-                <AgentHints task={t} insert={!busy && t.phase !== 'plan' && t.role !== 'reviewer' ? append : undefined}/>
+                <AgentHints task={t} insert={!busy && t.phase !== 'plan' ? append : undefined}/>
                 {t.phase === 'plan' && !unavailable && <Plan t={t} />}
                 {t.questions.map((q) => (
                   <React.Suspense key={q.id} fallback={<p>正在载入问题…</p>}>
@@ -1076,7 +1076,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const agents = store(s => s.state.agents)
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
   const { text: draft, set: setDraft, attachments, saved } = useDraft('new-chat', initial, toast)
-  const [team, setTeam] = useState(false)
+  const [auto, setAuto] = useState(false)
   const [sending, setSending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const voice = useDictation(input, setDraft, toast, sending)
@@ -1084,7 +1084,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   async function send() {
     if (!ready || sending) return
     setSending(true)
-    const id = await call('chat', { agent, auto: team, text: draft, images: attachments.images, draftVersion: saved.current.version })
+    const id = await call('chat', { agent, auto, text: draft, images: attachments.images, draftVersion: saved.current.version })
     setSending(false)
     if (id) {
       localStorage.chatAgent = agent
@@ -1108,7 +1108,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={value => setDraft(text => (text ? text + '\n' : '') + value + '\n')} />
           <AgentSelect value={agent} set={setAgent} />
-          <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={team} onChange={e => setTeam(e.target.checked)} />自动编排</label>
+          <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排</label>
           <div className="spacer" />
           {voice.button}
           <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>

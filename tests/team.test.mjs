@@ -12,7 +12,7 @@ async function wait(check) {
   }
   assert.fail(String(check))
 }
-for (const chat of [false,true]) test('team routing and active leader ' + (chat?'chat':'folder'), async ctx=>{
+test('team routing and active leader in a project folder', async ctx=>{
   const dir=mkdtempSync(join(tmpdir(),'abf-team-'))
   const path=join(dir,'folder')
   mkdirSync(path)
@@ -37,8 +37,8 @@ for (const chat of [false,true]) test('team routing and active leader ' + (chat?
     }
     t.messages.push({role:'agent',text:reply})
   }})
-  const project=chat?'chat':await e.command('add',{path})
-  const id=await e.command(chat?'chat':'create',{project,agent:'codex',text:'root',team:true,manual:true})
+  const project=await e.command('add',{path})
+  const id=await e.command('create',{project,agent:'codex',text:'root',team:true,manual:true})
   const lead=e.task(id)
   await wait(()=>lead.phase==='plan')
   await e.command('launch',{id})

@@ -74,7 +74,7 @@ The UI suite uses temporary profiles, mock adapter packages, a local web server 
 
 New installations use `~/Library/Application Support/abf/`. If abf finds an existing database in `~/Library/Application Support/Relay/`, it continues to use that directory. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
 
-When upgrading, quit the older version first. The database permits a single writer. Conversations from unavailable agents remain readable. Schedules assigned to those agents are disabled until edited. Unsent messages from older versions appear as local history and are never sent automatically.
+When upgrading, quit the older version first. The database permits a single writer. Conversations from unavailable agents remain readable. Schedules assigned to those agents are disabled until edited. On startup, abf removes the discontinued daily usage report table and discards saved output from successful setup and test commands. Failed commands retain their diagnostic output.
 
 ## GitHub
 
@@ -107,11 +107,11 @@ Under **More Actions**, you can comment, close, or reopen an issue or PR. For PR
 
 Choose a task mode in **新建任务**.
 
-- **Auto** is the default. The primary assistant uses the planning model with execution permissions and follows both planning and execution rules. It can answer directly, edit files, continue working in parallel with workers, and request corrections after checking their reports, test status and available diffs. Set a preferred worker or let the assistant choose. Each new delegation waits for approval if you select **Confirm plan before dispatch**.
+- **Auto** is the default. The primary assistant uses the planning model with execution permissions and follows both planning and execution rules. It can answer directly, edit files, continue working in parallel with workers, and request corrections after checking their reports and test status. Set a preferred worker or let the assistant choose. Each new delegation waits for approval if you select **Confirm plan before dispatch**.
 - **Single Agent** keeps execution with one assistant.
 - **Custom Team** lets you specify roles and assignments in a template or have a read-only planner split the request before execution.
 
-In Git projects, Auto workers start from the primary assistant’s original commit in separate worktrees. The primary assistant receives up to 14,000 characters of each worker’s diff. Review and deliver each branch separately. abf does not merge them automatically.
+In Git projects, Auto workers start from the primary assistant’s original commit in separate worktrees. The primary assistant receives branch names without automatic Git diffs. Review and deliver each branch separately. abf does not merge them automatically.
 
 Expand **Project Rules and Defaults** to set model IDs and instructions for planning and execution. Each role also receives the shared rules. Project rules start empty.
 
@@ -138,7 +138,7 @@ Long conversations open at the latest messages. Click **Show Earlier Messages** 
 - **Answer questions.** Agents can ask for text, choices, numbers, or yes/no answers. Only **Submit Answers** sends your response. Never enter passwords, keys, or verification codes. Adapters can update plans, summarize compressed context, and suggest next steps. Clicking a suggestion adds it to your draft.
 - **Quote a reply.** Select text in an assistant reply and choose **添加到对话** or **在侧边聊天中提问**. Use **引用回复** in the reply menu for the entire answer. Review the excerpts above your draft and remove any you don't want to share. Sending includes the full excerpts with your question, even when side chat task context is off. Expand the annotation count above a sent message to read them again.
 - **Rewind or fork.** If the adapter provides a checkpoint, select **Rewind Before This Turn** on a user message while the executor is idle. The original messages remain in the local record. Rewinding leaves workspace files, Git state, and external actions unchanged. If rewind is unavailable, you can still fork from a reply.
-- **Model settings.** Use the selector by the send button to choose a model and reasoning level when supported by the adapter.
+- **Model settings.** Use the selector by the send button to choose a model and reasoning level when supported by the adapter. In older Codex sessions, opening the selector loads missing settings.
 
 Standalone chats use dedicated local directories. The agent still has the permissions granted to it on your Mac.
 
@@ -188,7 +188,7 @@ Open **Side Chat** from the title bar to keep questions and answers separate fro
 
 You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your macOS account, with a five-minute timeout. A local failure is reported in the conversation. Expand **查看测试输出** in the conversation to inspect the output. The app does not send it back for automatic repair.
 
-You can enable responses to CI failures, PR review feedback, and merge conflicts independently. abf checks open PRs about every two minutes. Automatic follow-up requires a clean workspace and matching branch and commit. Duplicate feedback is skipped. Conflict handling is limited to editing ordinary files or suggesting changes.
+You can enable responses to CI failures, PR review feedback, and merge conflicts independently. abf checks open PRs about every two minutes. Archiving a session stops PR polling and new automatic repairs. Workspace cleanup checks the linked PR again and skips the workspace if the PR is open or its status cannot be verified. Automatic follow-up requires a clean workspace and matching branch and commit. Duplicate feedback is skipped. Conflict handling is limited to editing ordinary files or suggesting changes.
 
 The selected PR feedback sources share a limit of zero to three repair attempts. Zero means report only. Automatic repairs do not commit, push or merge changes.
 

@@ -62,8 +62,8 @@ function repair(t: Task, kinds: RepairKind[], details: string) {
 export async function routeFeedback(t: Task, quitting: () => boolean) {
   const pr = t.pr
   const w = t.workflow
-  if (!pr || !w || t.prTracking === 'watch' || !pr.headRefOid || pr.state !== 'OPEN' || !t.branch || !t.cwd ||
-      t.archived || t.phase !== 'review' || t.role !== 'worker' || t.teamInbox?.length) return
+  if (!pr || !w || t.prTracking || !pr.headRefOid || pr.state !== 'OPEN' || !t.branch || !t.cwd ||
+      t.archived || t.folded || t.phase !== 'review' || t.role !== 'worker' || t.teamInbox?.length) return
   const events: [RepairKind, string][] = []
   if (w.autoCI && pr.ci === 'failed') events.push(['ci', pr.failures || pr.checks])
   if (w.autoFeedback && pr.feedback) events.push(['feedback', pr.feedback])
@@ -92,7 +92,7 @@ export async function routeFeedback(t: Task, quitting: () => boolean) {
   const [branch, head, dirty] = await Promise.all([
     git(t.cwd, 'branch', '--show-current'), git(t.cwd, 'rev-parse', 'HEAD'), git(t.cwd, 'status', '--porcelain'),
   ])
-  if (quitting() || t.pr !== pr || t.phase !== 'review' || t.archived ||
+  if (quitting() || t.pr !== pr || t.phase !== 'review' || t.archived || t.folded ||
       branch !== t.branch || head !== pr.headRefOid || dirty) return
   t.handledFeedback = [...(t.handledFeedback ?? []), ...fresh.map(x => x.key)].slice(-32)
   repair(t, fresh.map(x => x.kind), fresh.map(x => x.text).join('\n'))
@@ -106,7 +106,6 @@ export class WorkspaceCommands {
     for (const run of [t.setupRun, t.testRun]) {
       if (run?.status !== 'running') continue
       run.status = 'cancelled'
-      run.finished = Date.now()
     }
   }
 
@@ -119,7 +118,7 @@ export class WorkspaceCommands {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: macPath(), CI: '1', GIT_TERMINAL_PROMPT: '0' }
     for (const key of Object.keys(env))
       if (key.startsWith('RELAY_') || key.startsWith('ELECTRON_') || key === 'NODE_OPTIONS') delete env[key]
-    const run: NonNullable<Task['testRun']> = { status: 'running', started: Date.now(), output: '' }
+    const run: NonNullable<Task['testRun']> = { status: 'running' }
     if (setup) t.setupRun = run
     else t.testRun = run
     t.messages.push({ role: 'system', text: (setup ? '正在初始化工作区' : '正在运行本地测试') + ' · ' + command })
@@ -149,15 +148,15 @@ export class WorkspaceCommands {
     clearTimeout(timer)
     this.stops.delete(t.id)
     if (run.status === 'cancelled' || t.phase !== 'running') return false
-    run.finished = Date.now()
-    run.output = stripVTControlCharacters(output).trimEnd()
-      .replace(/https?:\/\/[^\s/@]+@/gi, 'https://***@')
-      .replace(/((?:authorization|cookie|password|secret|api[_-]?key|token)\b["']?\s*[:=]\s*|bearer\s+).*/gi, '$1[已省略]')
-    run.status = code === 0 && !error ? 'passed' : 'failed'
-    if (run.status === 'passed') {
+    if (code === 0 && !error) {
+      run.status = 'passed'
       t.messages.push({ role: 'system', text: setup ? '工作区初始化完成。' : '本地测试通过。' })
       return true
     }
+    run.status = 'failed'
+    run.output = stripVTControlCharacters(output).trimEnd()
+      .replace(/https?:\/\/[^\s/@]+@/gi, 'https://***@')
+      .replace(/((?:authorization|cookie|password|secret|api[_-]?key|token)\b["']?\s*[:=]\s*|bearer\s+).*/gi, '$1[已省略]')
     if (setup) {
       run.output = (error || '退出码 ' + code) + '\n' + run.output
       throw Error('工作区初始化失败，尚未启动 Agent。请在对话中检查输出、修改命令后重试。')

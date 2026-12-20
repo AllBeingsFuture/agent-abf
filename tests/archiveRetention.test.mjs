@@ -88,6 +88,28 @@ test('expiry survives restart, removes local records and keeps project files and
   assert.deepEqual(restart().state.tasks.map(t => t.id), [live.id])
 })
 
+test('startup drops unused daily usage and keeps only failed command output and pending plans', ctx => {
+  const { engine, session, restart } = fixture(ctx)
+  const task = session(), pending = session()
+  task.steps = [{ brief: 'already dispatched' }]
+  task.setupRun = { status: 'passed', started: 1, finished: 2, output: 'unneeded log' }
+  task.testRun = { status: 'failed', started: 3, finished: 4, output: 'reason' }
+  pending.phase = 'plan'
+  pending.steps = [{ brief: 'awaiting confirmation' }]
+  engine.db.exec("CREATE TABLE usage_daily(task TEXT); CREATE INDEX usage_task ON usage_daily(task); INSERT INTO usage_daily VALUES ('removed')")
+  engine.save()
+  const db = restart().db
+  assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name IN ('usage_daily','usage_task')").get(), undefined)
+  const saved = JSON.parse(db.prepare('SELECT data FROM state WHERE id=1').get().data)
+  const restored = saved.tasks.find(t => t.id === task.id)
+  assert.deepEqual(restored.setupRun, { status: 'passed' })
+  assert.deepEqual(restored.testRun, { status: 'failed', output: 'reason' })
+  assert.equal(restored.steps, undefined)
+  assert.deepEqual(restored.messages, task.messages)
+  assert.deepEqual(saved.tasks.find(t => t.id === pending.id).steps, pending.steps)
+  assert.equal(restart().state.tasks.length, 2)
+})
+
 test('expiry retries busy and dependent sessions and leaves restored sessions alone', async ctx => {
   const { engine, set, session, change } = fixture(ctx)
   await set(1)

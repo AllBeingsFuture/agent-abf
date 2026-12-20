@@ -41,11 +41,18 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'initialize')
     result(id, {
       protocolVersion: 1,
+      authMethods: process.argv.includes('--login') ? [
+        { id: 'api-key', name: 'API Key' }, { id: 'chat-gpt', name: 'ChatGPT' },
+      ] : [],
       _meta: steering ? { steering: { supported: true } } : undefined,
       agentCapabilities: { loadSession: !resumeOnly, sessionCapabilities: resumeOnly ? { resume: {} } :
         process.argv[4] === 'modern' ? { systemPrompt: {} } : {}, promptCapabilities: { image: true } },
       agentInfo: { name: 'Local fixture', version: '1' },
     })
+  else if (method === 'authenticate' && process.argv.includes('--login')) {
+    appendFileSync(process.argv[3], JSON.stringify(params) + '\n')
+    result(id, {})
+  }
   else if (method === 'session/new' || method === 'session/load' || method === 'session/resume') {
     if (method === 'session/load' && resumeOnly) throw Error('agent only supports resume')
     loaded = method !== 'session/new' && params.sessionId === 'test'

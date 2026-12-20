@@ -192,7 +192,7 @@ export async function checkTree(t: Task, p: Project, tasks: Task[], dir: string)
   if (!entry?.includes('branch refs/heads/' + t.branch)) throw Error('Git 工作区登记不匹配。')
   if (entry.some(field => /^locked(?: |$)/.test(field))) throw Error('工作区已被 Git 锁定。')
   // A clean, untouched imported snapshot has no local work to merge.
-  const snapshot = t.github?.sha || t.legacyImport?.sha
+  const snapshot = t.github?.sha
   if (!snapshot || await git(target, 'rev-parse', 'HEAD') !== snapshot)
     await git(p.path, 'merge-base', '--is-ancestor', 'refs/heads/' + t.branch, 'refs/heads/' + (t.base || p.base))
       .catch(() => { throw Error('分支尚未合并至目标分支 ' + (t.base || p.base)) })

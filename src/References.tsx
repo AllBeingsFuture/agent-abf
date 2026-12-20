@@ -17,7 +17,7 @@ export function quotedText(file: string, visible: string, selection?: TextSelect
 }
 
 export function useReferenceMenu(task: Pick<Task, 'id' | 'cwd' | 'archived'>, text: string, insert: (value: string) => void,
-  input: RefObject<HTMLTextAreaElement | null>, load?: () => Promise<ReferenceList>) {
+  input: RefObject<HTMLTextAreaElement | null>) {
   const [selection, select] = useState<{ text: string; cursor: number }>()
   const [selected, choose] = useState(0)
   const [dismissed, dismiss] = useState(false)
@@ -37,8 +37,7 @@ export function useReferenceMenu(task: Pick<Task, 'id' | 'cwd' | 'archived'>, te
     if (!active) { set(undefined); fail(false); return }
     let current = true
     const timer = setTimeout(() => {
-      const result = load ? load() : window.relay.call<ReferenceList>('fileReferences', { id: task.id })
-      void result
+      void window.relay.call<ReferenceList>('fileReferences', { id: task.id })
         .then(data => { if (current) set(data) }, () => { if (current) fail(true) })
     }, 80)
     return () => { current = false; clearTimeout(timer) }

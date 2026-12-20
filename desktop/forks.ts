@@ -27,7 +27,7 @@ export function forkHistory(t: Task, index: number) {
 
 export async function forkOptions({ task: t, project }: Source, index: number) {
   const history = forkHistory(t, index)
-  if (t.project === 'chat' || project.removed || t.github?.sha || t.legacyImport?.sha || !project.base || !t.branch)
+  if (t.project === 'chat' || project.removed || t.github?.sha || !project.base || !t.branch)
     return { history, head: '', dirty: false }
   const ref = 'refs/heads/' + t.branch
   const head = await git(project.path, 'rev-parse', '--verify', ref)

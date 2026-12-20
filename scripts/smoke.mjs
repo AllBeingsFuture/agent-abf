@@ -385,7 +385,6 @@ try {
   const prefs = saved.projects.find(p=>p.name==='workflow').workflow
   assert.equal(prefs.planner, active.agents.find(a=>a.name==='Claude Code').id)
   assert.equal(prefs.executor, 'codex')
-  assert.equal(prefs.reviewer, undefined)
   assert.equal(await page.getByLabel('分派前确认计划').isChecked(), true)
   await page.locator('.modal .primary').click()
   await page.getByText('确认分工').waitFor()

@@ -121,7 +121,7 @@ export class Link {
     )
     this.child.once('exit', (code) => this.conn.close(new Error('ACP 适配器已退出 ' + code)))
   }
-  async init(): Promise<Probe> {
+  async init(login?: 'chat-gpt'): Promise<Probe> {
     const info = await deadline(
       this.conn.agent.request('initialize', {
         protocolVersion: PROTOCOL_VERSION,
@@ -135,6 +135,10 @@ export class Link {
       'ACP 握手',
     )
     if (info.protocolVersion !== PROTOCOL_VERSION) throw Error('ACP 协议版本不兼容')
+    if (login) {
+      if (!info.authMethods?.some(method => method.id === login)) throw Error('当前适配器不支持 ChatGPT 登录。')
+      await deadline(this.conn.agent.request('authenticate', { methodId: login }), 180000, '登录')
+    }
     this.supportsSystemPrompt = !!info.agentCapabilities?.sessionCapabilities?.systemPrompt
     this.restoreMethod = info.agentCapabilities?.loadSession ? 'session/load' :
       info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : undefined
@@ -144,12 +148,10 @@ export class Link {
     this.supportsSteering = !!steering && typeof steering === 'object' &&
       'supported' in steering && steering.supported === true
     return {
-      name: info.agentInfo?.name || 'ACP',
       version: info.agentInfo?.version || '',
       load: this.load,
       images: this.supportsImages,
       systemPrompt: this.supportsSystemPrompt,
-      auth: (info.authMethods || []).map((x) => ({ id: x.id, name: x.name })),
     }
   }
   async start(cwd: string, previous?: string, instructions = '') {

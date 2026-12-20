@@ -12,7 +12,7 @@ test('built-in prompt catalogs contain no Chinese text', () => {
 })
 
 test('agents identify abf independently of legacy workspace names', () => {
-  for (const role of ['worker', 'lead', 'reviewer']) {
+  for (const role of ['worker', 'lead']) {
     const policy = Engine.prototype.sessionInstructions({ role, branch: 'relay/task', base: 'main' })
     assert.match(policy, /host application as abf \(lowercase\)/)
     if (role === 'worker') assert.match(policy, /"branch":"relay\/task"/)
@@ -34,8 +34,8 @@ test('worktree delivery instructions are scoped to branch workers and preserve c
   assert.match(policy, /"branch":"abf\/task","base":"main"/)
   assert.match(policy, /commit on the task branch if needed, merge into the local target branch, then push from that local branch/)
   assert.match(policy, /uncommitted changes or conflicts, stop delivery/)
-  for (const other of [{ role: 'reviewer' }, { role: 'lead' }, { branch: '' }, { base: '' },
-    { scheduleId: 'daily' }, { github: { sha: 'pin' } }, { legacyImport: {} }, { workflow: { codexMode: 'read-only' } },
+  for (const other of [{ role: 'lead' }, { branch: '' }, { base: '' },
+    { scheduleId: 'daily' }, { github: { sha: 'pin' } }, { workflow: { codexMode: 'read-only' } },
     { session: 'restored', controls: [{ kind: 'mode', value: 'read-only' }] }])
     assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree|also authorizes committing|You may push the assigned task branch/)
 })

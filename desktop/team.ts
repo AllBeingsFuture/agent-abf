@@ -1,5 +1,4 @@
-import { diff } from './git.js'
-import { teamInstructions, verificationPrompt, prompts } from './prompts.js'
+import { teamInstructions, verificationPrompt } from './prompts.js'
 import type { Task, State, Agent, PlanStep } from './shared.js'
 
 export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
@@ -40,8 +39,8 @@ export function teamPrompt(state: State, task: Task, token: string) {
   const members = roster(state, task)
   const list = members.map(t => ({
     id: t.seq, title: t.title, role: t.auto ? 'lead' : t.role, phase: t.phase,
-    progress: (task.role === 'lead' || task.auto) && t.parent
-      ? t.messages.filter(m => m.role === 'agent').at(-1)?.text.slice(-600) : undefined,
+    progress: (task.role === 'lead' || task.auto) && !task.auto?.verifying && t.parent
+      ? t.messages.findLast(m => m.role === 'agent')?.text.slice(-600) : undefined,
   }))
   return teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token)
 }
@@ -77,16 +76,11 @@ export function assignment(reply: string, token: string, agents: Agent[]) {
   return { steps, work: work?.trim(), body: lines.slice(0, -1).join('\n').trimEnd() }
 }
 
-export async function teamVerification(state: State, task: Task) {
-  const group = roster(state, task).filter(t => t.parent)
-  const results = await Promise.all(group.map(async c => {
-    const patch = c.branch && c.cwd ? await diff(c).catch(() => prompts.unavailable) : undefined
-    return {
-      id: c.seq, title: c.title, branch: c.branch, phase: c.phase, error: c.error,
-      report: c.messages.findLast(m => m.role === 'agent')?.text.slice(-5000),
-      tests: c.testRun?.status,
-      patch: patch && patch.length > 14000 ? patch.slice(0, 14000) + prompts.truncated : patch,
-    }
+export function teamVerification(state: State, task: Task) {
+  const results = roster(state, task).filter(t => t.parent).map(c => ({
+    id: c.seq, title: c.title, branch: c.branch, phase: c.phase, error: c.error,
+    report: c.messages.findLast(m => m.role === 'agent')?.text.slice(-5000),
+    tests: c.testRun?.status,
   }))
   return verificationPrompt(results)
 }

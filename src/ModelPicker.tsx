@@ -38,7 +38,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
     active?.scrollIntoView({ block: 'nearest' })
   }
   useLayoutEffect(focusPanel, [showModels, pending])
-  if (!models.length && !efforts.length) return null
+  if (!models.length && !efforts.length && !missing) return null
   const model = models.find(m => m.id === task.model)?.name ?? task.model
   const effort = efforts.map(c =>
     levelName(c.options.find(o => o.id === c.value) ?? { id: c.value, name: c.value })
@@ -67,7 +67,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
       title={disabled ? '当前任务处理中，结束后可切换' : label}
       aria-label={'模型设置 · ' + label} disabled={disabled || pending} aria-busy={pending}>
       {pending && <LoaderCircle size={14} className="modelSpinner" />}
-      <span>{model || (models.length ? '选择模型' : '思考强度')}</span>
+      <span>{model || (models.length || missing ? '选择模型' : '思考强度')}</span>
       {effort && <small>{effort}</small>}
     </button>
     <div id="modelSettings" ref={panel} popover="auto" aria-label="模型设置" role="group"
@@ -101,13 +101,15 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
         {list && efforts.length > 0
           ? <button className="modelBack" onClick={() => showList(false)}>‹ 返回</button>
           : <strong>{pending && missing ? '正在读取模型设置…' : '模型'}</strong>}
-        <div className="modelList">
+        {missing && !models.length && !pending &&
+          <button disabled={disabled} onClick={() => void change('loadControls', {})}>重新读取模型设置</button>}
+        {!!models.length && <div className="modelList">
           {models.map(m => <button key={m.id} aria-pressed={m.id === task.model}
             disabled={disabled || pending} onClick={() => chooseModel(m.id)}>
             <span>{m.name}{m.description && <small title={m.description}>{m.description}</small>}</span>
             {m.id === task.model && <Check size={16} />}
           </button>)}
-        </div>
+        </div>}
       </> : <div className="effortPanel">
         <output>{preview ?? effort}</output>
         {!!models.length && <button className="modelName" disabled={disabled || pending}

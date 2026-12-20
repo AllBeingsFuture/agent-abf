@@ -42,8 +42,7 @@ async function setup(ctx) {
     const marker = join(t.cwd, 'marker')
     turns.push({ id: t.id, role: t.role, text, model: t.model, instructions: e.sessionInstructions(t),
       ready: existsSync(marker) && readFileSync(marker, 'utf8') })
-    const reply = t.role === 'reviewer' ? JSON.stringify({ issues: ['Missing regression test'] }) : 'ok'
-    t.messages.push({ role: 'agent', text: reply })
+    t.messages.push({ role: 'agent', text: 'ok' })
   } })
   const call = (op, d) => e.command(op, { project, ...d }, true)
   const create = async (workflow, opts = {}) => e.task(await call('create', {
@@ -94,12 +93,12 @@ test('starting branches follow session archive and restore within each project',
   }
 })
 
-test('initialize once before work, isolate role instructions and models, ignore outdated review settings for siblings', async ctx => {
-  const { e, call, create, settle, turns, head, project } = await setup(ctx)
+test('initialize each team workspace once and isolate role instructions and models', async ctx => {
+  const { e, call, create, settle, turns, head } = await setup(ctx)
   const workflow = {
     baseBranch: 'feature/一', setupCommand: 'node setup.cjs', rules: 'Common',
-    plannerRules: 'Lead only', workerRules: 'Worker only', reviewerRules: 'Reviewer only',
-    plannerModel: 'Planner', reviewerModel: 'Review', autoReview: true, maxFixes: 0,
+    plannerRules: 'Lead only', workerRules: 'Worker only',
+    plannerModel: 'Planner', maxFixes: 0,
   }
   await call('workflow', { workflow })
   const lead = await create({}, { team: true, template: [
@@ -110,26 +109,26 @@ test('initialize once before work, isolate role instructions and models, ignore 
   assert.deepEqual(turns.filter(v => v.role === 'worker').map(v => v.ready), ['ready', 'ready'])
   for (const turn of turns) {
     assert.match(turn.instructions, /Common/)
-    const expected = { worker: 'Worker', lead: 'Lead', reviewer: 'Reviewer' }[turn.role]
-    assert.deepEqual(turn.instructions.match(/(?:Worker|Reviewer|Lead) only/g), [expected + ' only'])
+    const expected = { worker: 'Worker', lead: 'Lead' }[turn.role]
+    assert.deepEqual(turn.instructions.match(/(?:Worker|Lead) only/g), [expected + ' only'])
     if (turn.role !== 'worker') {
       assert.equal(turn.ready, false)
-      assert.equal(turn.model, turn.role === 'lead' ? 'Planner' : 'Review')
+      assert.equal(turn.model, 'Planner')
     }
   }
-  const [a, b] = e.state.tasks.filter(t => t.parent === lead.id)
-  assert.equal(a.start, head)
-  assert.equal(a.setupRun.status, 'passed')
-  assert.equal(e.state.tasks.some(t => t.role === 'reviewer'), false)
-  for (const item of [a, b, e.project(project)]) {
-    assert.equal(item.workflow.autoReview, undefined)
-    assert.equal(item.workflow.reviewerModel, undefined)
+  const children = e.state.tasks.filter(t => t.parent === lead.id)
+  assert.equal(lead.steps, undefined)
+  assert.equal(children.length, 2)
+  for (const child of children) {
+    assert.equal(child.start, head)
+    assert.deepEqual(child.setupRun, { status: 'passed' })
   }
+  const [a] = children
   await call('send', { id: a.id, text: 'next' })
   await settle()
   assert.equal(turns.at(-1).id, a.id)
   assert.equal(turns.at(-1).ready, 'ready')
-  assert.equal(e.state.tasks.filter(t => t.origin === a.id).length, 0)
+  assert.equal(e.state.tasks.length, 3)
 })
 
 test('invalid setup rejected, errors block ACP, editing or skipping allows a new instruction', async ctx => {
@@ -194,6 +193,43 @@ test('archived workspace scan preserves locked, dirty, dependent and unmerged wo
   assert.equal(e.cleaning.size, 0)
   await assert.rejects(clean('release', [ready.id, ready.id]))
   await assert.rejects(e.command('archiveWorkspaces', { action: 'release', ids }))
+})
+
+test('archived cleanup refreshes stale PRs without launching work and rechecks reopened PRs', async ctx => {
+  const { e, call, create, settle, turns } = await setup(ctx)
+  const task = await create({ autoCI: true, autoFeedback: true })
+  await settle()
+  const { id, cwd } = task
+  const pr = { url: 'https://github.com/team/app/pull/9', number: 9, state: 'OPEN',
+    headRefOid: task.start, statusCheckRollup: [{ name: 'test', conclusion: 'FAILURE' }] }
+  task.pr = { ...pr }
+  const path = process.env.PATH
+  process.env.PATH = e.dir + ':' + path
+  ctx.after(() => { process.env.PATH = path })
+  const mock = state => writeFileSync(join(e.dir, 'gh'), '#!/bin/sh\n[ "$1" = pr ] || exit 1\n' +
+    (state ? "echo '" + JSON.stringify({ ...pr, state }) + "'\n" : 'exit 1\n'), { mode: 0o755 })
+  const check = async action => (await call('archiveWorkspaces', { action, ids: [id] }))[0]
+  await call('session', { id, action: 'fold' })
+  mock('OPEN')
+  assert.match((await check('preview')).reason, /仍然开放/)
+  await call('session', { id, action: 'archive' })
+  mock('CLOSED')
+  assert.equal((await check('preview')).status, 'ready')
+  assert.equal(task.pr.state, 'CLOSED')
+  for (const state of ['OPEN', 'UNKNOWN', null]) {
+    mock(state)
+    assert.equal((await check('release')).status, 'skipped')
+    assert.ok(existsSync(cwd))
+    assert.equal(task.pr.state, 'OPEN')
+  }
+  mock('MERGED')
+  assert.equal((await check('release')).status, 'released')
+  assert.equal(task.pr.state, 'MERGED')
+  assert.equal(existsSync(cwd), false)
+  assert.equal(turns.length, 1)
+  assert.equal(task.handledFeedback, undefined)
+  assert.equal(task.phase, 'review')
+  assert.equal(e.cleaning.size + e.busy.size, 0)
 })
 
 test('cleanup excludes ignored and index-hidden files and a running side chat', async ctx => {

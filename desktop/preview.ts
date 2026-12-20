@@ -132,7 +132,7 @@ class Preview {
     c.on('did-navigate-in-page', (_, url, main) => {
       if (this.view === view && main) this.changePage(url)
     })
-    c.on('did-fail-load', (_, code, desc, url, main) => {
+    c.on('did-fail-load', (_, code, desc, _url, main) => {
       if (this.view === view && main && code !== -3) {
         this.revoke()
         this.error = '页面加载失败，请检查地址和开发服务器。' + desc

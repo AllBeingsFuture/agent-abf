@@ -56,7 +56,7 @@ export type SessionControl = {
 }
 export type QuestionRequest = { id: string } & import('./questions.js').QuestionForm
 export type PlanStep = { title: string; brief: string; agent: string; after?: number }
-export type CommandRun = { status: 'running' | 'failed' | 'passed' | 'cancelled'; output: string; started: number; finished?: number }
+export type CommandRun = { status: 'running' | 'failed' | 'passed' | 'cancelled'; output?: string }
 export type CleanupRow = { id: string; status: 'ready' | 'skipped' | 'released'; reason?: string }
 export type Pull = {
   url: string; number: number; state: string; checks: string; review: string
@@ -83,7 +83,6 @@ export type Task = {
   commands?: { name: string; description: string; hint?: string }[]
   forkOf?: { id: string; seq: number; index: number; head?: string }
   github?: import('./githubTypes.js').GitHubSource
-  legacyImport?: { sha?: string }
   teamTemplate?: boolean
   auto?: { work?: string; verifying?: boolean }
   teamBase?: string
@@ -99,7 +98,7 @@ export type Task = {
   project: string
   title: string
   agent: string
-  role: 'lead' | 'worker' | 'reviewer'
+  role: 'lead' | 'worker'
   phase: Phase
   messages: Message[]
   updated: number
@@ -132,7 +131,6 @@ export type Task = {
   folded?: boolean
   archivedAt?: number
   pinned?: boolean
-  origin?: string
 }
 export const archiveDays = [1, 7, 15, 30] as const
 export type State = {
@@ -162,7 +160,7 @@ export function archivedBranches(project: Project, tasks: Task[]) {
 }
 
 export type Probe = {
-  name: string; version: string; auth: Choice[]
+  version: string
   load: boolean; images: boolean; systemPrompt: boolean
 }
 export type Bridge = {

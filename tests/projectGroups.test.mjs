@@ -28,7 +28,7 @@ async function setup(t) {
     const id = await e.command('add', { path: root })
     await e.command('workflow', { project: id, workflow: {
       executor: 'codex', model: 'local', workerRules: name, codexMode: 'agent-full-access',
-      testCommand: 'npm test', setupCommand: 'npm ci', autoReview: true, autoCI: true,
+      testCommand: 'npm test', setupCommand: 'npm ci', autoCI: true,
     } })
     ids.push(id)
   }

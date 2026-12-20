@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Engine } from '../build/engine.js'
@@ -39,11 +39,11 @@ async function settle(e) {
   assert.equal(e.jobs.size, 0)
 }
 
-test('independent planner, executor and summary ignore retired review defaults', async (ctx) => {
+test('planner and executor keep their own defaults through dispatch and summary', async (ctx) => {
   const { e, project, prompts } = await setup(ctx)
   const workflow = {
-    planner: 'codex', executor: 'codex', reviewer: 'claude',
-    rules: 'Prefer ESM', autoReview: true, maxFixes: 1,
+    planner: 'codex', executor: 'codex',
+    rules: 'Prefer ESM', maxFixes: 1,
   }
   await e.command('workflow', { project, workflow })
   const id = await e.command('create', {
@@ -64,7 +64,7 @@ test('independent planner, executor and summary ignore retired review defaults',
   const worker = e.state.tasks.find((t) => t.parent === id)
   assert.ok(!worker.fixCount)
   assert.equal(worker.phase, 'review')
-  assert.equal(worker.workflow.autoReview, undefined)
+  assert.equal(e.task(id).steps, undefined)
 })
 
 test('invalid workflow values rejected before any tasks or changes', async (ctx) => {
@@ -93,8 +93,8 @@ test('Auto directly executes simple requests with normal worker settings, even w
   assert.equal(t.model, 'main-model')
   assert.equal(t.agent, 'codex')
   assert.equal(t.workflow.codexMode, 'workspace-write')
-  assert.equal(t.setupRun.status, 'passed')
-  assert.equal(t.testRun.status, 'passed')
+  assert.deepEqual(t.setupRun, { status: 'passed' })
+  assert.deepEqual(t.testRun, { status: 'passed' })
   assert.ok(existsSync(join(t.cwd, 'output.txt')))
   assert.equal(prompts.length, 1)
   assert.match(prompts[0].instructions, /规划要求[\s\S]+执行要求[\s\S]+isolated Git worktree/)
@@ -108,7 +108,7 @@ test('Auto directly executes simple requests with normal worker settings, even w
   assert.equal(t.phase, 'review')
 })
 
-test('Auto waits for approval only at dispatch, pins the original commit and verifies worker diffs after rework', async ctx => {
+test('Auto waits for approval at dispatch, pins the original commit and verifies reports without diffs before and after rework', async ctx => {
   const { e, project } = await setup(ctx)
   const calls = []
   let checks = 0
@@ -116,8 +116,9 @@ test('Auto waits for approval only at dispatch, pins the original commit and ver
     calls.push({ task: t, text, images })
     let reply
     if (t.parent) {
-      writeFileSync(join(t.cwd, 'worker.txt'), t.pending.includes('correct') ? 'fixed' : 'initial')
-      reply = 'Worker report'
+      const corrected = t.pending.includes('correct')
+      writeFileSync(join(t.cwd, 'worker.txt'), corrected ? 'fixed contents' : 'initial contents')
+      reply = corrected ? 'Updated report' : 'Worker report'
     } else if (t.auto.verifying) {
       checks++
       const token = text.match(/ABF-[0-9a-f-]+/)?.[0]
@@ -145,12 +146,18 @@ test('Auto waits for approval only at dispatch, pins the original commit and ver
   assert.equal(child.messages[0].text, 'Adjusted UI')
   assert.equal(lead.phase, 'review')
   assert.equal(lead.summary, true)
+  assert.equal(lead.steps, undefined)
   assert.equal(checks, 2)
   assert.equal(calls.length, 5)
   assert.deepEqual(calls[1].images, [images[0].data])
   assert.deepEqual(calls[2].images, [])
-  assert.match(calls[2].text, /worker.txt/)
-  assert.match(calls[4].text, /fixed/)
+  assert.equal(readFileSync(join(child.cwd, 'worker.txt'), 'utf8'), 'fixed contents')
+  for (const [index, report] of [[2, 'Worker report'], [4, 'Updated report']]) {
+    const { text } = calls[index]
+    assert.equal(text.split(report).length - 1, 1)
+    assert.ok(text.includes(child.branch))
+    assert.doesNotMatch(text, /"patch"|diff --git|worker\.txt|initial contents|fixed contents/)
+  }
   assert.equal(lead.teamLog[0].status, 'sent')
   assert.equal(lead.messages.at(-1).text, 'Verified')
 })
@@ -185,40 +192,4 @@ test('Auto can work alongside children, delegate again and verify failed assignm
   assert.match(calls.at(-1), /Verify the team results/)
   assert.match(calls.at(-1), /A finished/)
   assert.match(calls.at(-1), /B failed/)
-})
-
-test('legacy auto review flags cannot launch another agent after a direct answer', async ctx => {
-  const { e, project, prompts } = await setup(ctx)
-  const id = await e.command('create', { project, agent: 'codex', auto: true, text: 'fix it',
-    workflow: { autoReview: true, maxFixes: 1 } })
-  await settle(e)
-  assert.equal(e.task(id).phase, 'review')
-  assert.deepEqual(prompts.map(p => p.role), ['worker'])
-  await assert.rejects(e.command('review', { id, agent: 'claude' }, true), /未知操作/)
-  await assert.rejects(e.command('reviewSettings', { id, enabled: true, reviewer: '', maxFixes: 1 }, true), /未知操作/)
-  assert.equal(e.state.tasks.length, 1)
-})
-
-test('restart releases a worker waiting for a retired reviewer and preserves history', async ctx => {
-  const { e, project } = await setup(ctx)
-  const worker = e.create(project, 'codex', 'task', 'start', 'worker', { autoReview: true })
-  const review = e.create(project, 'claude', 'old review', 'history', 'reviewer')
-  review.origin = worker.id
-  worker.autoReviewId = review.id
-  worker.phase = 'team'
-  e.project(project).workflow = { autoReview: true, workerRules: 'keep this' }
-  e.save()
-  const restored = new Engine(e.dir, process.cwd(), process.execPath, () => {})
-  try {
-    assert.equal(restored.task(worker.id).phase, 'review')
-    assert.equal(restored.task(worker.id).autoReviewId, undefined)
-    assert.equal(restored.task(worker.id).workflow.autoReview, undefined)
-    assert.equal(restored.task(review.id).messages[0].text, 'history')
-    assert.equal(restored.task(review.id).phase, 'done')
-    assert.deepEqual(restored.project(project).workflow, { workerRules: 'keep this' })
-    assert.equal(restored.jobs.size, 0)
-  } finally {
-    restored.shutdown()
-    restored.db.close()
-  }
 })

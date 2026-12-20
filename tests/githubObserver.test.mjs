@@ -68,7 +68,7 @@ test('one read-only query per project discovers only matching worker branches an
   task.github = { kind: 'issue', repo: 'team/app' }
   const running = add({ statusCheckRollup: { contexts: { nodes: [{ state: 'SUCCESS' }], pageInfo: { hasNextPage: true } } } })
   running.phase = 'running'
-  const skipped = [{ role: 'reviewer' }, { phase: 'done' }, { archived: true }, { phase: 'paused' },
+  const skipped = [{ role: 'lead' }, { folded: true }, { phase: 'done' }, { archived: true }, { phase: 'paused' },
     { github: { kind: 'pull' } }, { github: { kind: 'run' } }, { github: { kind: 'issue', repo: 'team/other' } },
     { pr: { number: 999 } }, { branch: 'wrong-branch' }, { cwd: '' }]
   for (const patch of skipped) engine.state.tasks.push({ ...task, ...patch })
