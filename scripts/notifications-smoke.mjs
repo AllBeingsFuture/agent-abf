@@ -32,9 +32,13 @@ try {
   })
   const alerts = () => app.evaluate(() => globalThis.alerts)
   const button = name => page.getByRole('button', { name, exact: true })
+  const waitForCompletion = async () => {
+    await waitForPhase(page)
+    assert.equal(await page.getByText(/^任务已完成 · /).count(), 0)
+  }
   const chat = async text => {
     await page.evaluate(text => window.relay.call('chat', { agent: 'codex', text }), text)
-    await waitForPhase(page)
+    await waitForCompletion()
   }
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
@@ -43,8 +47,7 @@ try {
     const project = await window.relay.call('add')
     await window.relay.call('create', { agent: 'codex', project, text: '你好', auto: true })
   })
-  await waitForPhase(page)
-  await page.getByText('任务已完成 · 你好', { exact: true }).waitFor()
+  await waitForCompletion()
   assert.deepEqual((await alerts()).banners, [['任务已完成', '你好', true]])
   assert.deepEqual((await alerts()).sounds, [['/System/Library/Sounds/Glass.aiff']])
   await button('设置').click()
@@ -59,7 +62,6 @@ try {
   await button('测试通知').click()
   await page.getByText('macOS 已接收测试通知', { exact: false }).waitFor()
   await chat('静音')
-  await page.getByText('任务已完成 · 静音', { exact: true }).waitFor()
   const silent = await alerts()
   assert.equal(silent.banners.length, 4)
   assert.deepEqual(silent.banners.at(-1), ['任务已完成', '静音', true])
@@ -71,7 +73,6 @@ try {
   await assert.rejects(page.evaluate(() => window.relay.call('testNotification')), /请先开启/)
   await chat('关闭')
   assert.deepEqual(await alerts(), silent)
-  assert.equal(await page.getByText('任务已完成 · 关闭', { exact: true }).count(), 0)
   await page.getByLabel('任务完成通知').check()
   await page.getByLabel('通知提示音').check()
   await app.evaluate(({ app, BrowserWindow }) => {
@@ -81,7 +82,6 @@ try {
     app.dock.bounce = type => { alerts.bounce = type }
   })
   await chat('后备提示')
-  await page.getByText('任务已完成 · 后备提示', { exact: true }).waitFor()
   assert.equal((await alerts()).beeps, 1)
   assert.equal((await alerts()).banners.length, 4)
   assert.equal((await alerts()).bounce, 'informational')

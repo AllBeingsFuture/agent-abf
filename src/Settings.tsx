@@ -80,7 +80,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
           <div className="settingRow">
             <div>
               <h3>任务完成通知</h3>
-              <p>回复完成时，在应用内和 macOS 通知中显示会话标题。</p>
+              <p>回复完成时，在 macOS 通知中显示会话标题。</p>
               <div className="notificationActions">
                 <button disabled={!enabled || testing} onClick={testNotification}>{testing ? '正在测试…' : '测试通知'}</button>
                 <button onClick={() => call('openNotificationSettings')}>打开系统通知设置</button>

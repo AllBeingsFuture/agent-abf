@@ -93,10 +93,8 @@ function activateNotification() {
 async function notifyCompletion(task: Task, sound: boolean) {
   const title = task.testRun?.status === 'failed' ? '任务结束，测试未通过' : '任务已完成'
   const body = task.title.replace(/\s+/g, ' ').trim() || 'AG-' + task.seq
-  const delivery = sendNotification(title, body, sound, activateNotification)
-  if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
-    win.webContents.send('relay:completion', title + ' · ' + body)
-  if (!await delivery && !quitting && win && !win.isDestroyed() && !win.isFocused() &&
+  const delivered = await sendNotification(title, body, sound, activateNotification)
+  if (!delivered && !quitting && win && !win.isDestroyed() && !win.isFocused() &&
       engine.state.notifications?.enabled !== false) app.dock?.bounce('informational')
 }
 function send(op: string, d?: any) {

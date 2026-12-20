@@ -97,19 +97,6 @@ function toast(text: string) {
   clearTimeout(timer)
   timer = window.setTimeout(() => store.setState({ toast: '' }), 5400)
 }
-function CompletionNotice() {
-  const [message, setMessage] = useState('')
-  useEffect(() => {
-    let timer: number
-    const unsubscribe = bridge.onCompletion(text => {
-      setMessage(text)
-      clearTimeout(timer)
-      timer = window.setTimeout(() => setMessage(''), 4000)
-    })
-    return () => { unsubscribe(); clearTimeout(timer) }
-  }, [])
-  return message && <div className="completionNotice" role="status">{message}</div>
-}
 async function call(op: string, d?: any) {
   try {
     return await bridge.call(op, d)
@@ -1526,4 +1513,4 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<><App /><CompletionNotice /></>)
+createRoot(document.getElementById('root')!).render(<App />)

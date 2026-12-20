@@ -2,11 +2,6 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { State } from './shared.js'
 contextBridge.exposeInMainWorld('relay', {
   call: (op: string, d?: any) => ipcRenderer.invoke('relay:call', op, d),
-  onCompletion: (fn: (message: string) => void) => {
-    const handle = (_: unknown, message: string) => fn(message)
-    ipcRenderer.on('relay:completion', handle)
-    return () => ipcRenderer.removeListener('relay:completion', handle)
-  },
   onSpeech: (fn: (id: string, pcm: Uint8Array) => void) => {
     const handle = (_: unknown, id: string, pcm: Uint8Array) => fn(id, pcm)
     ipcRenderer.on('relay:speech', handle)
