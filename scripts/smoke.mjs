@@ -249,17 +249,18 @@ try {
   const copies = page.getByTitle('复制回复')
   const previousCopies = await copies.count()
   await page.locator('.composer textarea').fill('stream-ui-test')
-  await page.locator('.send').click()
-  await page.waitForSelector('.thinking')
+  await Promise.all([page.waitForSelector('.thinking'), page.locator('.send').click()])
   await page.waitForSelector('.streaming')
   const log = page.locator('.messages')
   const work = log.locator('.turnWork').last()
   const summary = work.locator(':scope > summary')
   const progress = work.getByText('Checking the workspace.', { exact: true })
   const checkSpacing = async () => {
-    const text = await progress.boundingBox()
-    const commands = await work.locator('.toolGroup > summary').boundingBox()
-    const gap = commands.y - text.y - text.height
+    // Streaming output can move the viewport between two Playwright calls.
+    const gap = await progress.evaluate(text => {
+      const commands = text.closest('.turnWork').querySelector('.toolGroup > summary')
+      return commands.getBoundingClientRect().top - text.getBoundingClientRect().bottom
+    })
     assert.ok(gap >= 0 && gap <= 10, 'Unexpected gap before commands: ' + gap)
     assert.equal(await work.locator('.replyActions').count(), 0)
   }
