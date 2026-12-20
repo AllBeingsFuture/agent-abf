@@ -19,7 +19,8 @@ Codex also supports Auto Review, Workspace Access and Read Only. The app decline
 
 A request can produce up to six subtasks. Independent tasks can run in parallel, including within a team. There’s no global concurrency limit. Tasks with dependencies run in the specified order. The lead assistant may use two providers at once.
 
-- **Git projects.** Each regular task gets a worktree based on a local commit of the selected branch. Uncommitted changes stay in the original directory. A dependent worker needs its prerequisite changes committed first.
+- **Git projects.** Each new task gets an `abf/` branch in a worktree based on a local commit of the selected branch. Existing tasks keep their branch names. Uncommitted changes stay in the original directory. A dependent worker needs its prerequisite changes committed first.
+- **Local merges.** In a writable Git task, asking to merge the task into the local target branch also authorizes the agent to commit that task’s pending changes first. To exclude pending changes, ask to merge only existing commits. The target checkout must be clean. Pushing requires an explicit request.
 - **Ordinary folders.** Parallel sessions share the same directory. Avoid editing the same file in two sessions at once.
 - **Project groups.** Use the group control beside the sidebar project heading to group two to six Git repositories. Select a group to see its projects and sessions together. Each task belongs to one project.
 
@@ -65,7 +66,7 @@ The UI suite uses temporary profiles, mock adapter packages, a local web server 
 
 ## Local data
 
-New installations use `~/Library/Application Support/abf/`. Existing installations with a Relay database continue to use `~/Library/Application Support/Relay/`. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
+New installations use `~/Library/Application Support/abf/`. If abf finds an existing database in `~/Library/Application Support/Relay/`, it continues to use that directory. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
 
 When upgrading, quit the older version first. The database permits a single writer. Conversations from unavailable agents remain readable. Schedules assigned to those agents are disabled until edited. Unsent messages from older versions appear as local history and are never sent automatically.
 

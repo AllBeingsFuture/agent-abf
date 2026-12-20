@@ -4,7 +4,7 @@ import { lstat, open, opendir, realpath, rename, unlink } from 'node:fs/promises
 import { dirname, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Task, Project, ReferenceList } from './shared.js'
-import { git } from './git.js'
+import { git, taskBranch } from './git.js'
 
 const limit = 1024 * 1024
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
@@ -178,7 +178,7 @@ export async function checkTree(t: Task, p: Project, tasks: Task[], dir: string)
   const target = join(dir, 'trees', p.id, t.id)
   if (!(t.archived || t.folded) || !['done', 'review'].includes(t.phase))
     throw Error('请先完成任务。')
-  if (t.cwd !== target || !p.base || !t.branch || t.branch !== 'relay/' + t.seq + '-' + t.id.slice(0, 6))
+  if (t.cwd !== target || !p.base || ![taskBranch(t), taskBranch(t, 'relay')].includes(t.branch))
     throw Error('仅可清理已完成任务的独立工作区')
   const full = await realpath(target).catch(() => '')
   if (!full || full !== join(await realpath(dir), 'trees', p.id, t.id))

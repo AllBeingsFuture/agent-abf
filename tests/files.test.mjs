@@ -76,6 +76,7 @@ test('archive cleanup requires a merged, completely clean worktree and allows re
   const p = await project(cwd)
   const t = { id: 'abcdef', seq: 1, role: 'worker', phase: 'done', archived: true }
   await workspace(t, p, dir)
+  assert.equal(t.branch, 'abf/1-abcdef')
   const original = t.cwd
   await git(t.cwd, 'commit', '--allow-empty', '-m', 'changes')
   await assert.rejects(cleanupTree(t, p, [t], dir), /尚未合并/)
@@ -90,4 +91,18 @@ test('archive cleanup requires a merged, completely clean worktree and allows re
   await workspace(t, p, dir)
   assert.equal(t.cwd, original)
   assert.equal(await git(t.cwd, 'branch', '--show-current'), t.branch)
+})
+
+test('legacy task branches still reopen and clean up only for their original task', async ctx => {
+  const { dir, cwd } = await fixture(ctx)
+  await git(cwd, 'init', '-b', 'main')
+  await git(cwd, '-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-m', 'initial')
+  const p = await project(cwd)
+  const t = { id: 'abcdef12', seq: 1, branch: 'relay/1-abcdef', phase: 'done', archived: true }
+  await git(cwd, 'branch', t.branch)
+  await workspace(t, p, dir)
+  assert.equal(await git(t.cwd, 'branch', '--show-current'), 'relay/1-abcdef')
+  await assert.rejects(cleanupTree({ ...t, seq: 2 }, p, [t], dir), /独立工作区/)
+  await cleanupTree(t, p, [t], dir)
+  assert.equal(t.cwd, '')
 })

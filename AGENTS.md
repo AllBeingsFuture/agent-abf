@@ -1,3 +1,7 @@
+# Project
+
+The macOS app is named `abf` (lowercase). Older installations and task branches may still use legacy names in their paths and Git references.
+
 # Agent prompts
 
 - Write all built-in agent instructions, prompt templates, and generated draft text in English, including new prompts.

@@ -83,7 +83,7 @@ test('starting branches follow session archive and restore within each project',
   const other = await e.command('add', { path: active.cwd })
   const names = async (id = project) => (await call('localBranches', { project: id })).map(b => b.name)
   const before = await names()
-  assert.deepEqual(before, ['feature/一', 'main', task.branch, active.branch, 'relay/manual'])
+  assert.deepEqual(before, [task.branch, active.branch, 'feature/一', 'main', 'relay/manual'])
   for (const action of ['fold', 'archive']) {
     await call('session', { action, id: task.id })
     assert.deepEqual(await names(), before.filter(name => name !== task.branch))

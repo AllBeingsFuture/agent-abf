@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Engine } from '../build/engine.js'
-import { planPrompt, repairPrompt, teamMessage } from '../build/prompts.js'
+import { planPrompt, prompts, repairPrompt, teamMessage } from '../build/prompts.js'
 
 test('built-in prompt catalogs contain no Chinese text', () => {
   for (const dir of ['desktop', 'src']) {
@@ -11,9 +11,18 @@ test('built-in prompt catalogs contain no Chinese text', () => {
   }
 })
 
+test('agents identify abf independently of legacy workspace names', () => {
+  for (const role of ['worker', 'lead', 'reviewer']) {
+    const policy = Engine.prototype.sessionInstructions({ role, branch: 'relay/task', base: 'main' })
+    assert.match(policy, /host application as abf \(lowercase\)/)
+    if (role === 'worker') assert.match(policy, /"branch":"relay\/task"/)
+  }
+  assert.match(prompts.sidechat, /host application as abf/)
+})
+
 test('worktree delivery instructions are scoped to branch workers and preserve custom rules', () => {
   const instructions = task => Engine.prototype.sessionInstructions(task)
-  const task = { role: 'worker', branch: 'relay/task', base: 'main', workflow: { rules: '保留我的规则' } }
+  const task = { role: 'worker', branch: 'abf/task', base: 'main', workflow: { rules: '保留我的规则' } }
   const policy = instructions(task)
   assert.match(policy, /limit tests to new or changed functionality and directly affected behavior/)
   assert.match(policy, /Run the full suite only when explicitly requested by the user/)
@@ -22,13 +31,24 @@ test('worktree delivery instructions are scoped to branch workers and preserve c
   assert.match(policy, /Never push directly from this worktree/)
   assert.match(policy, /only when the user explicitly requests that operation/)
   assert.match(policy, /A merge request alone does not authorize a push/)
-  assert.match(policy, /"branch":"relay\/task","base":"main"/)
-  assert.match(policy, /commit on the task branch, merge into the local target branch, then push from that local branch/)
+  assert.match(policy, /"branch":"abf\/task","base":"main"/)
+  assert.match(policy, /commit on the task branch if needed, merge into the local target branch, then push from that local branch/)
   assert.match(policy, /uncommitted changes or conflicts, stop delivery/)
   for (const other of [{ role: 'reviewer' }, { role: 'lead' }, { branch: '' }, { base: '' },
     { scheduleId: 'daily' }, { github: { sha: 'pin' } }, { legacyImport: {} }, { workflow: { codexMode: 'read-only' } },
     { session: 'restored', controls: [{ kind: 'mode', value: 'read-only' }] }])
-    assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree|You may push the assigned task branch/)
+    assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree|also authorizes committing|You may push the assigned task branch/)
+})
+
+test('a local task merge includes the necessary commit without a second approval or push', () => {
+  const policy = Engine.prototype.sessionInstructions({ role: 'worker', branch: 'abf/task', base: 'main' })
+  assert.doesNotMatch(policy, /Commit only when the user explicitly requests it\./)
+  assert.match(policy, /explicit request to merge this task.*also authorizes committing pending changes for this task/)
+  assert.match(policy, /commit those changes on the assigned task branch if needed and merge without asking for separate confirmation/)
+  assert.match(policy, /Respect requests to merge only existing commits/)
+  assert.match(policy, /Commit only the requested task changes/)
+  assert.match(policy, /A commit request does not authorize a push/)
+  assert.match(policy, /A merge request alone does not authorize a push/)
 })
 
 test('explicit PR requests allow the required task branch push while keeping target delivery separate', () => {

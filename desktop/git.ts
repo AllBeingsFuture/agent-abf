@@ -74,6 +74,9 @@ async function addTree(path: string, ...args: string[]) {
   try { await current }
   finally { if (registering.get(path) === current) registering.delete(path) }
 }
+export function taskBranch(t: Task, prefix: 'abf' | 'relay' = 'abf') {
+  return prefix + '/' + t.seq + '-' + t.id.slice(0, 6)
+}
 export async function workspace(t: Task, p: Project, dir: string, previous?: Task) {
   if (t.cwd) {
     if (!existsSync(t.cwd)) throw Error('工作目录不存在，请恢复目录后重试。')
@@ -99,7 +102,7 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   t.base = previous?.branch || t.workflow?.baseBranch || p.base
   t.start = t.github?.sha || t.legacyImport?.sha || t.forkOf?.head || t.teamBase ||
     await localHead(p, t.base)
-  const branch = 'relay/' + t.seq + '-' + t.id.slice(0, 6)
+  const branch = taskBranch(t)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })
   await addTree(p.path, '-b', branch, target, t.start)
   t.cwd = target
