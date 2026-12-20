@@ -1468,7 +1468,7 @@ function App() {
               ))}
             </details>
           )}
-          {(chats.length > 0 || counts.has('chat')) && (
+          {chats.some(t => !t.folded) && (
             <div>
               <div className="row"><span className="chatLabel spacer">独立聊天</span>
                 {counts.has('chat') && <button className="projectMore" title="独立聊天的已归档会话"
