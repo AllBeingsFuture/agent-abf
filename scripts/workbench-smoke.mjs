@@ -165,6 +165,8 @@ try {
   await page.getByTitle('更多选项').click()
   await page.getByTitle('用量统计').click()
   await page.locator('.usageMetrics strong', { hasText: '16,300' }).waitFor()
+  assert.equal(await page.locator('main > header').count(), 0)
+  assert.equal((await page.locator('.usagePage').boundingBox()).y, 0)
   await page.locator('.usagePage .tabs').getByText('项目', { exact: true }).click()
   await page.locator('.usagePage tr', { hasText: '数据服务' }).getByText('16,300').waitFor()
   await snap('usage')

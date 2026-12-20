@@ -814,9 +814,9 @@ function Detail({
   initial,
   t,
   open,
-  renderHeader,
+  menuActions,
 }: {
-  renderHeader: (controls: React.ReactNode, actions: React.ReactNode) => React.ReactNode
+  menuActions: React.ReactNode
   t: Task
   open: (t: Task) => void
   initial: LocalDraft
@@ -899,7 +899,26 @@ function Detail({
   ]
   return (
     <>
-      {renderHeader(<>
+      <header className="drag detailhead">
+        <div className="sessionTitle">
+          <ActionMenu label="更多选项" name={t.title + '，更多选项'} trigger={<>
+            <span title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</span>
+            <ChevronDown size={13} />
+          </>}>
+            <div className="row sessionInfo">
+              <span>{t.project === 'chat' ? '独立聊天' : state.projects.find(p => p.id === t.project)?.name}</span>
+              <Tag t={t} />
+            </div>
+            <hr />
+            <button title="查找对话 ⌘F" onClick={() => { change('chat'); find(true) }}>
+              <Search />查找对话<kbd>⌘F</kbd>
+            </button>
+            <button onClick={() => settings.current?.showModal()}><Settings2 />Agent 设置</button>
+            <hr />
+            {menuActions}
+          </ActionMenu>
+        </div>
+        <div className="spacer" />
         {tab !== 'chat' && <button onClick={() => change('chat')}><MessageSquare size={16} />对话</button>}
         {views.length > 0 && <ActionMenu label="切换工作区视图" trigger={<>
           {views.find(([key]) => key === tab)?.[1]}
@@ -916,18 +935,7 @@ function Detail({
         </ActionMenu>}
         <button title={sideChat ? '收起侧聊' : '打开侧聊'} aria-expanded={!!sideChat}
           onClick={() => showSideChat(!sideChat)}><PanelRight size={16} /></button>
-      </>, <>
-        <div className="row sessionInfo">
-          <span>{t.project === 'chat' ? '独立聊天' : state.projects.find(p => p.id === t.project)?.name}</span>
-          <Tag t={t} />
-        </div>
-        <hr />
-        <button title="查找对话 ⌘F" onClick={() => { change('chat'); find(true) }}>
-          <Search />查找对话<kbd>⌘F</kbd>
-        </button>
-        <button onClick={() => settings.current?.showModal()}><Settings2 />Agent 设置</button>
-        <hr />
-      </>)}
+      </header>
       <dialog ref={settings} className="agentSettingsDialog" aria-label="Agent 设置">
         <div className="row">
           <AgentName id={t.agent} />
@@ -1372,49 +1380,6 @@ function App() {
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   const hiddenProjects = projects.filter(p => p.hidden)
-  function renderHeader(controls?: React.ReactNode, taskActions?: React.ReactNode) {
-    const actions = <>
-      <button className="theme" title="用量统计" onClick={() => nav('usage')}><ChartColumn size={18} />{selectedTask && '用量统计'}</button>
-      <button
-        className="theme"
-        title="切换外观"
-        onClick={() => mode(theme === 'light' ? 'dark' : 'light')}
-      >
-        {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}{selectedTask && '切换外观'}
-      </button>
-    </>
-    return <header className={selectedTask ? 'drag detailhead' : 'drag'}>
-      {selectedTask ? <>
-        <div className="sessionTitle">
-          <ActionMenu label="更多选项" name={selectedTask.title + '，更多选项'} trigger={<>
-            <span title={'AG-' + selectedTask.seq + ' · ' + selectedTask.title}>{selectedTask.title}</span>
-            <ChevronDown size={13} />
-          </>}>
-            {taskActions}
-            <button onClick={() => show(true)}><SquarePen />新建任务</button>
-            {actions}
-          </ActionMenu>
-        </div>
-        <div className="spacer" />
-        {controls}
-      </> : <>
-        {independent ? <MessageSquare size={15} /> : <Folder size={15} />}
-        <strong>{independent ? '独立聊天' : page === 'usage' || !project ? 'abf' : project.name}</strong>
-        <ChevronRight size={14} />
-        <span>
-          {page === 'settings'
-              ? '设置'
-              : page === 'usage' ? '用量统计' : side.find((x) => x[0] === page)?.[1]}
-        </span>
-        <div className="spacer" />
-        {actions}
-        <button className="primary" onClick={() => show(true)}>
-          <Plus />
-          新建任务
-        </button>
-      </>}
-    </header>
-  }
   return (
     <div className="shell">
       <div className="sidebar">
@@ -1501,12 +1466,17 @@ function App() {
         </nav>
       </div>
       <main>
-        {!selectedTask && renderHeader()}
         {!ready ? (
           <div className="empty">正在加载…</div>
         ) : selectedTask ? (
           <DraftGate key={selectedTask.id} id={selectedTask.id}>
-            {initial => <Detail renderHeader={renderHeader} t={selectedTask} initial={initial} open={open} />}
+            {initial => <Detail t={selectedTask} initial={initial} open={open} menuActions={<>
+              <button onClick={() => show(true)}><SquarePen />新建任务</button>
+              <button title="用量统计" onClick={() => nav('usage')}><ChartColumn />用量统计</button>
+              <button title="切换外观" onClick={() => mode(theme === 'light' ? 'dark' : 'light')}>
+                {theme === 'light' ? <Moon /> : <Sun />}切换外观
+              </button>
+            </>} />}
           </DraftGate>
         ) : page === 'chat' ? (
           <DraftGate key="new-chat" id="new-chat">
