@@ -78,7 +78,7 @@ button,
 .mono,
 .search,
 .brand,
-header,
+.detailhead,
 .aselect,
 .inline {
   display: flex;
@@ -190,7 +190,6 @@ nav button > svg {
   height: 18px;
 }
 nav button:hover,
-.theme:hover,
 .selected {
   background: var(--hover);
   color: var(--text);
@@ -314,12 +313,9 @@ em {
   gap: 5px;
   font-size: 13px;
 }
-.projectGroup .recent .startProject,
 .hiddenProjects summary {
   color: var(--sub);
   font-size: 12px;
-}
-.hiddenProjects summary {
   cursor: pointer;
   padding: 8px;
 }
@@ -373,25 +369,6 @@ main {
   min-width: 0;
   flex-direction: column;
 }
-header {
-  background: var(--white);
-  border-bottom: 1px solid var(--line);
-  padding: 0 27px 0 20px;
-  height: 60px;
-  flex: none;
-  color: var(--grey);
-  gap: 11px;
-  font-weight: 500;
-}
-header strong {
-  color: var(--text);
-  font-size: 13px;
-}
-.theme {
-  height: 30px;
-  width: 30px;
-  border-radius: 7px;
-}
 .primary,
 .secondary,
 .modes button,
@@ -437,11 +414,9 @@ header strong {
   width: 15px;
   height: 15px;
 }
-header .primary,
 .empty .primary {
   font-size: 13px;
 }
-header .primary svg,
 .empty .primary svg {
   width: 18px;
   height: 18px;
@@ -704,11 +679,13 @@ h3 {
   accent-color: var(--primary);
 }
 .detailhead {
+  flex: none;
   height: 50px;
   padding: 0 10px 0 8px;
   gap: 5px;
+  background: var(--white);
   color: var(--text);
-  border-bottom: 0;
+  font-weight: 500;
 }
 .sessionTitle {
   min-width: 0;
@@ -725,7 +702,7 @@ h3 {
 .sessionTitle > button {
   max-width: 100%;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
 }
 .sessionTitle > button span, .sessionInfo > span:first-child {
   overflow: hidden;
@@ -920,6 +897,12 @@ summary.turnTime:hover { color: var(--text); }
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
+.messages .user,
+.messages article,
+.composer textarea {
+  font-size: 15px;
+  font-weight: 500;
+}
 .user {
   background: var(--side);
   white-space: pre-wrap;
@@ -987,6 +970,14 @@ summary.turnTime:hover { color: var(--text); }
   margin: 5px 0 9px;
 }
 .messages article > :last-child { margin-bottom: 0; }
+.replyLink {
+  color: var(--blue);
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.replyLink:hover { text-decoration-color: currentColor; }
+.replyLink.mediaLink { text-decoration: none; border-radius: 4px; }
+.replyLink.mediaLink:hover { background: var(--note); }
 .messages pre,
 pre,
 .messages code {
@@ -1087,7 +1078,6 @@ pre,
 .composer textarea {
   width: 100%;
   height: 60px;
-  font-size: 14px;
 }
 .send {
   width: 31px;
@@ -1157,12 +1147,6 @@ pre,
 }
 .auth-in { color: var(--green); }
 .auth-out { color: var(--red); }
-.tabs.preferences {
-  padding: 0;
-  margin: 12px 0 22px;
-  border-color: var(--line);
-}
-.preferences button { font-size: 13px; }
 .setup.agentList { padding: 0; overflow: hidden; }
 .agentEntry { padding: 14px 16px 14px 20px; }
 .agentEntry + .agentEntry { border-top: 1px solid var(--thin); }
@@ -1242,8 +1226,6 @@ pre,
   border-top: 1px solid var(--thin);
 }
 .taskForm .taskFooter .hint { margin-top: 0; }
-.messages .rewindButton { display: block; margin: 4px 0 0 auto; font-size: 11px; color: var(--grey); }
-.messages .rewindButton:hover { color: var(--blue); }
 .taskTools { font-size: 12px; color: var(--grey); gap: 18px; }
 .roleGrid { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 12px; }
 .roleGrid label, .roleGrid select, .roleGrid .aselect { min-width: 0; width: 100%; }

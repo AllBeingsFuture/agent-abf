@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Message } from '../desktop/shared'
+import { SentImages } from './images'
 import './rewind.css'
 
 type Page = { messages: Message[]; total: number; at: number }
@@ -32,7 +33,7 @@ export default function RewindHistory({ id, record, append }: {
               <div className="row"><b>{names[m.role]}</b><span className="spacer"/>
                 {m.role === 'user' && <button onClick={() => append(m.text)}>追加到草稿</button>}</div>
               <div>{m.text}</div>
-              {m.images?.map(img => <img key={img.id} alt="原消息附图" src={img.preview}/>)}
+              {!!m.images?.length && <SentImages id={id} images={m.images} />}
               {(m.output || m.compact) && <pre>{m.output || m.compact?.error || m.compact?.summary}</pre>}
             </section>)}
         </div>

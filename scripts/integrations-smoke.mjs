@@ -1,8 +1,9 @@
 import { launch, waitForPhase } from './desktop-fixture.mjs'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const dir = mkdtempSync(join(tmpdir(), 'abf-roundtrip-'))
@@ -81,12 +82,26 @@ try {
     await page.locator('.messages article', { hasText: 'answered-' + n }).waitFor()
   }
   await composer.fill('保留原草稿')
+  const turn = page.locator('.userTurn', { hasText: 'rewind-test 2' })
+  const copied = await turn.getByTitle('复制消息').evaluate(button => {
+    let value
+    const clipboard = navigator.clipboard
+    clipboard.writeText = async text => { value = text }
+    try { button.click(); return value } finally { delete clipboard.writeText }
+  })
+  assert.equal(copied, 'rewind-test 2')
+  const more = turn.getByRole('button', { name: '更多消息操作' })
+  const rewind = turn.getByRole('button', { name: '回退到此轮之前' })
+  await more.waitFor()
+  assert.equal(await rewind.isVisible(), false)
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
-  await button('回退到此轮之前').click()
-  await button('回退到此轮之前').waitFor()
+  await more.click()
+  await rewind.click()
+  await more.waitFor()
   assert.equal((await activeTask()).messages.at(-1).text, 'answered-2')
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }) })
-  await button('回退到此轮之前').click()
+  await more.click()
+  await rewind.click()
   await page.locator('.rewindRecord summary').click()
   await page.locator('.rewindPage', { hasText: 'answered-2' }).waitFor()
   assert.equal(await composer.inputValue(), '保留原草稿')
@@ -114,10 +129,59 @@ try {
   assert.equal(await page.locator('.draftThumb').count(), 0)
   assert.equal(await page.locator('.messages .user').last().locator('img').count(), 2)
   assert.equal((await activeTask()).phase, 'review')
+  const sent = (await activeTask()).messages.findLast(m => m.images?.length).images
+  const viewer = () => page.getByRole('dialog', { name: '查看图片' })
+  await button('查看图片 1').click()
+  await page.waitForFunction(() => document.querySelector('.imageViewer img')?.naturalWidth === 300)
+  await page.keyboard.press('ArrowRight')
+  await viewer().getByText('2 / 2').waitFor()
+  await viewer().getByText('100%').click()
+  await viewer().getByText('适应窗口').waitFor()
+  await page.keyboard.press('Escape')
+  await viewer().waitFor({ state: 'hidden' })
   console.log('Running task accepts Return and Send with two images on the same prompt')
-  // Exercise a dev server that ignores a graceful stop. Bound its life even if the test fails.
+
   const { cwd } = await activeTask()
   assert.ok(cwd.startsWith(dir + '/'))
+  const file = join(cwd, 'build/ui-check/typography.png')
+  const clip = join(cwd, 'build/ui-check/demo clip.mp4')
+  mkdirSync(join(cwd, 'build/ui-check'), { recursive: true })
+  writeFileSync(file, Buffer.from(png, 'base64'))
+  writeFileSync(clip, 'unsupported video')
+  await app.evaluate(({ BrowserWindow, shell }) => {
+    globalThis.opened = []
+    shell.showItemInFolder = path => globalThis.opened.push(['reveal', path])
+    BrowserWindow.getAllWindows()[0].previewFile = path => globalThis.opened.push(path)
+    shell.openExternal = async url => { globalThis.opened.push(url) }
+  })
+  await composer.fill('reply-links-test')
+  await composer.press('Enter')
+  await page.getByRole('link', { name: 'View screenshot' }).waitFor()
+  assert.equal(await page.locator('.replyTurn img').count(), 0)
+  assert.equal(await page.getByRole('link', { name: 'Unsupported' }).count(), 0)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [])
+  const screenshot = page.getByRole('link', { name: 'View screenshot' })
+  const movie = page.getByRole('link', { name: 'Watch video' })
+  for (const link of [screenshot, movie])
+    assert.equal(await link.evaluate(el => getComputedStyle(el).textDecorationLine), 'none')
+  await screenshot.click()
+  await page.waitForFunction(() => document.querySelector('.mediaViewer img')?.naturalWidth === 300)
+  await page.getByText('typography.png', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await movie.click()
+  const media = page.locator('.mediaViewer')
+  await media.getByText('demo clip.mp4').waitFor()
+  await media.getByText('在访达中显示').click()
+  await media.getByText('用系统快速查看打开').click()
+  await media.getByTitle('关闭预览').click()
+  await page.getByRole('link', { name: 'https://example.invalid/docs' }).press('Enter')
+  for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length < 3); i++) await delay(20)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [['reveal', realpathSync(clip)], realpathSync(clip), 'https://example.invalid/docs'])
+  for (const href of ['../outside', join(dir, 'relay.db'), 'javascript:alert(1)', 'file://remote/file'])
+    await assert.rejects(call('openReplyLink', { id: task, href }))
+  console.log('Reply links preview local media inline and open Finder, Quick Look and web links on request')
+
+  // Exercise a dev server that ignores a graceful stop. Bound its life even if the test fails.
   mkdirSync(join(cwd, 'node_modules/.bin'), { recursive: true })
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }))
   writeFileSync(join(cwd, 'node_modules/.bin/vite'), `#!/usr/bin/env node
@@ -139,6 +203,10 @@ require('node:http').createServer((req, res) => res.end('alive')).listen(Number(
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
   await closed
   await assert.rejects(fetch(server.url))
+  // Simulate a thumbnail-only message from a previous release.
+  const db = new DatabaseSync(join(dir, 'relay.db'))
+  db.prepare('DELETE FROM attachments WHERE task=? AND id=?').run(task, sent[1].id)
+  db.close()
   app = await launch(dir)
   page = await app.firstWindow()
   await monitor()
@@ -148,6 +216,14 @@ require('node:http').createServer((req, res) => res.end('alive')).listen(Number(
   assert.deepEqual(paused.questions, [])
   await page.locator('.sidebarSession').getByText('question-test').click()
   await page.locator('.messages').getByText('hold-test').waitFor()
+  await button('查看图片 2').click()
+  await viewer().getByText('仅有缩略图').waitFor()
+  assert.equal(await viewer().locator('img').getAttribute('src'), sent[1].preview)
+  await viewer().getByTitle('上一张').click()
+  await page.waitForFunction(() => document.querySelector('.imageViewer img')?.naturalWidth === 300)
+  await viewer().getByTitle('关闭').click()
+  await viewer().waitFor({ state: 'hidden' })
+  await page.getByRole('link', { name: 'View screenshot' }).waitFor()
   assert.deepEqual(errors, [])
   console.log('Closing the window stops the server, quits the app and preserves history without replaying instructions')
 } finally {

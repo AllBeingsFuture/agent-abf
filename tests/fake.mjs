@@ -154,6 +154,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       } })
       continue
     }
+    if (p.endsWith('reply-links-test')) {
+      finish(id, '[View screenshot](./build/ui-check/typography.png) · [Watch video](./build/ui-check/demo%20clip.mp4) · https://example.invalid/docs · ' +
+        '![Diagram](https://example.invalid/image.png) · [Unsupported](data:text/plain,test)')
+      continue
+    }
     if (p.includes('paging-test')) {
       const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
       for (let n = 0; n < 105; n++) {

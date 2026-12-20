@@ -8,7 +8,7 @@ abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Cl
 
 1. Open `abf.app`. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
 2. Open **设置 → Agent 管理** to sign in or check a connection. Expand the agent to see the local CLI path and adapter capabilities. Other detected CLIs are listed for reference.
-3. Select **新建任务** from the header or project menu. Check the project, branch, agent, permissions and optional commands before starting.
+3. Select **新建任务** from the project's **…** menu in the sidebar. Check the project, branch, agent, permissions and optional commands before starting.
 4. Use the sidebar to open a session. Its title menu contains conversation search, agent settings, usage and appearance. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
 
 Codex also supports Auto Review, Workspace Access and Read Only. The app declines requests for additional tool permissions. The chosen mode still governs what an agent can do without asking. A structured question is a separate form. Never enter credentials or verification codes into it.
@@ -61,6 +61,7 @@ If you opened a folder before initializing Git, abf detects the repository after
 
 ### Pull requests, Actions, and issues
 
+- **Create a PR from chat.** In a writable Git task, explicitly ask the agent to open a PR. It can push the task branch as needed and return the link to a new or existing PR. Ask for a commit as well to include uncommitted changes. Merging and pushing the target branch each require a separate instruction.
 - **Pull requests.** Filter by state or search by title or `#number`. A direct number lookup ignores the state filter. If no PRs are open, click **View All PRs** to browse closed and merged requests. Results appear 20 per page. Open a PR to see commits, checks, reviews, comments, and file statistics. Details include up to 100 checks, 100 files, the latest 12 comments, and unresolved items from the latest 40 review threads. Choose **Open on GitHub** for the complete record.
 - **CI / Actions.** Filter runs by status and inspect jobs and failed steps. **View Logs** shows up to the last 12,000 characters of a failed job. Basic redaction may miss sensitive data. Select the checkbox to include up to the last 4,000 characters in a manual draft. Automatic fixes have a separate log setting, limited to 3,000 characters from one failed job in the same repository at the same commit.
 - **Issues.** Search issues, read comments, and create task drafts. Optional **Automatic Issue Intake** matches labels or assignees. Every five minutes it checks the latest 30 open issues, adds up to five tasks, and skips duplicates by repository and issue number. Tasks start paused. Open the issue in the project sidebar and click **只读分析** to start Codex in read-only mode. Removing the project or changing `origin` stops intake.
@@ -107,7 +108,8 @@ Each turn shows elapsed time as it runs. When the answer is ready, click the ela
 
 Long conversations open at the latest messages. Click **Show Earlier Messages** at the top to load older pages or use the down arrow to return to the latest message.
 
-- **Manage sessions.** The session menu lets you pin, rename and archive. Use the project menu or the standalone chat archive to restore a session. Reopen a removed project folder to access its archive. You can preview and clean selected worktrees while keeping branches and transcripts. Finish archiving a session before deleting its record and attachments. Deletion leaves the working directory on disk.
+- **Manage sessions.** The session menu lets you pin, rename and archive. Archiving hides the session’s branch from **新建任务** until you restore the session. If that branch was the saved default, the picker temporarily selects the project’s initial branch. Restore a session from its project menu, the standalone chat archive or **设置 → 已归档的会话**. You can clean selected worktrees separately. Finish archiving a session before manually deleting its record and attachments.
+- **Archive retention.** Archives are kept indefinitely by default. In **设置 → 已归档的会话**, choose automatic deletion after 1, 7, 15 or 30 days. Existing archives get the full period when you enable it. New archives count from the time of archiving. Restoring a session cancels its countdown. The app checks on startup and every minute while open, deferring sessions still in use or required by other tasks. Deletion removes local records and attachments while preserving working files and Git branches.
 - **Answer questions.** Agents can ask for text, choices, numbers, or yes/no answers. Only **Submit Answers** sends your response. Never enter passwords, keys, or verification codes. Adapters can update plans, summarize compressed context, and suggest next steps. Clicking a suggestion adds it to your draft.
 - **Rewind or fork.** If the adapter provides a checkpoint, select **Rewind Before This Turn** on a user message while the executor is idle. The original messages remain in the local record. Rewinding leaves workspace files, Git state, and external actions unchanged. If rewind is unavailable, you can still fork from a reply.
 - **Model settings.** Available models, reasoning levels and modes depend on the adapter. Use the model selector by the send button or the agent settings in the title menu.
@@ -117,6 +119,10 @@ Standalone chats use dedicated local directories. The agent still has the permis
 ### Images and files
 
 Paste, drop, or select up to four images per message, each up to 20 MB. abf limits the longest edge to 2,048 pixels, uses PNG for transparency and JPEG otherwise, and takes the first frame of animations. Click a draft thumbnail to draw, add arrows or text, erase, remove connected areas of similar background color, or resize proportionally. Saving replaces the draft image and leaves the original file intact.
+
+Click a sent thumbnail to view the image. Use the arrow keys to move between images in the same message and **Esc** to close. abf keeps the sent copy locally until you delete the session. Older messages may have only a thumbnail.
+
+Click a link in an assistant reply to open a web page in your default browser or preview a file in the current workspace. Local images and videos open in a compact viewer with a Show in Finder button. Other files and unsupported media use macOS Quick Look. Remote images load only when you click their links.
 
 Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
 

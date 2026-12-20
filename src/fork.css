@@ -21,7 +21,7 @@
   overflow: auto;
 }
 .replyTurn { margin-bottom: 14px; }
-.replyActions {
+.replyActions, .userActions {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -29,24 +29,26 @@
   width: fit-content;
   user-select: none;
 }
+.userTurn { margin-bottom: 16px; }
+.userTurn .user { margin-bottom: 0; }
+.userActions { margin-left: auto; margin-right: -5px; }
 @media (hover: hover) {
   .replyTurn:not(:last-child, :hover, :focus-within, :has(:popover-open)) .replyActions { opacity: 0; }
 }
-.replyActions > button {
+:is(.replyActions, .userActions) > button {
   color: var(--sub);
   padding: 6px;
   border-radius: 7px;
 }
-.replyActions > button:is(:hover, :focus-visible) { color: var(--text); background: var(--hover); }
+:is(.replyActions, .userActions) > button:is(:hover, :focus-visible) { color: var(--text); background: var(--hover); }
 .replyActions time { margin-left: 6px; font-size: 12px; color: var(--sub); }
-.replyActions .actionMenu {
-  left: anchor(left);
-  right: auto;
+:is(.replyActions, .userActions) .actionMenu {
   position-try-fallbacks: flip-block;
   position-visibility: anchors-visible;
   width: 162px;
   font-size: 13px;
 }
+.replyActions .actionMenu { left: anchor(left); right: auto; }
 .forkDialog summary { cursor: pointer; font-size: 12px; color: var(--blue); }
 .forkDialog label { min-width: 0; }
 .forkDialog .form label select { max-width: 100%; min-width: 0; }

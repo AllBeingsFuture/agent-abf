@@ -4,7 +4,7 @@ import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
 import { AgentActivity } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
-import { devserver, closeDevServer, closeDevServers } from './devserver.js'
+import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
 import { defaultTaskMode, initialCodexMode, isCodexMode, readMode } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
 import { Attachments } from './attachments.js'
@@ -30,6 +30,7 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { Link, macPath, deadline } from './acp.js'
 import { cliPath, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
+import { archiveDays, archiveExpiry, archivedBranches } from './shared.js'
 import type { Workflow, State, Task, Phase, Project, UserMessage } from './shared.js'
 
 export { parsePlan } from './team.js'
@@ -137,10 +138,13 @@ export class Engine {
     }
     this.save()
   }
+  private writeState(state: State) {
+    this.db.prepare('INSERT OR REPLACE INTO state VALUES (1,?)').run(JSON.stringify(state))
+  }
   save() {
     clearTimeout(this.timer)
     this.timer = undefined
-    this.db.prepare('INSERT OR REPLACE INTO state VALUES (1,?)').run(JSON.stringify(this.state))
+    this.writeState(this.state)
     this.emit(this.state)
   }
   notify() {
@@ -229,6 +233,7 @@ export class Engine {
     const t: Task = {
       id: randomUUID(),
       folded: owner.removed || undefined,
+      archivedAt: owner.removed ? Date.now() : undefined,
       seq: (this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1,
       project,
       agent,
@@ -260,8 +265,8 @@ export class Engine {
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
       t.role === 'worker' && workerPolicy,
-      t.role === 'worker' && t.branch && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
-        t.workflow?.codexMode !== 'read-only' && worktreePolicy(t.branch, t.base),
+      t.role === 'worker' && t.branch && t.base && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
+        t.workflow?.codexMode !== 'read-only' && initialCodexMode(t) !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
   }
   recordUsage(t: Task, agent: string, model: string | undefined, tokens?: import('./usageTypes.js').ReportedTokens) {
@@ -523,7 +528,6 @@ export class Engine {
     t.teamLog ??= []
     if (t.auto) {
       delete t.rewindPoints
-      this.attachments.remove(t.id, t.pendingImages)
       t.pendingImages = undefined
       t.summary = false
       t.auto.verifying = false
@@ -666,7 +670,6 @@ export class Engine {
           return
         }
       }
-      this.attachments.remove(t.id, t.pendingImages)
       t.pendingImages = undefined
       const reply = t.messages
         .slice(from)
@@ -766,7 +769,7 @@ export class Engine {
         if (item !== submitted)
           t.messages.push({ ...item, role: 'system', text: failure.message + '\n' + item.text })
       }
-      this.attachments.remove(t.id, item.images)
+      if (failure) this.attachments.remove(t.id, item.images)
       t.outbox.shift()
       if (!t.outbox.length) delete t.outbox
       this.save()
@@ -795,7 +798,6 @@ export class Engine {
     this.deliverUserMessage(t, item)
   }
   private deliverUserMessage(t: Task, item: UserMessage) {
-    this.attachments.remove(t.id, t.pendingImages)
     t.pendingImages = item.images
     t.messages.push(item)
     this.startTurn(t, item.text)
@@ -897,6 +899,62 @@ export class Engine {
       void this.run(t)
     }
   }
+  private archiveBlocker(t: Task, deleting: boolean) {
+    if (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id) || this.cleaning.has(t.id))
+      return '请等待当前任务结束。'
+    if (t.parent && !this.state.tasks.find(p => p.id === t.parent)?.summary)
+      return '请等协作任务结束。'
+    if (deleting && this.state.tasks.some(c => c.after === t.id || c.parent === t.id || c.origin === t.id))
+      return '仍有关联会话，请先处理关联会话。'
+  }
+  private deleteSessions(tasks: Task[]) {
+    const removing = new Set(tasks)
+    const branches = new Map<Project, Set<string>>()
+    // Keep deleted sessions' branches out of the picker without touching Git or worktrees.
+    for (const t of tasks) {
+      if (!t.branch) continue
+      const project = this.state.projects.find(p => p.id === t.project)
+      if (!project) continue
+      const names = branches.get(project) ?? new Set(project.hiddenBranches)
+      branches.set(project, names.add(t.branch))
+    }
+    const remaining = this.state.tasks.filter(t => !removing.has(t))
+    const lastSeq = this.state.lastSeq ?? this.state.tasks[0].seq
+    this.db.exec('BEGIN')
+    try {
+      for (const t of tasks) {
+        this.db.prepare('DELETE FROM attachments WHERE task=?').run(t.id)
+        this.db.prepare('DELETE FROM rewind_history WHERE task=?').run(t.id)
+        this.drafts.remove(t.id)
+        this.usage.remove(t.id)
+        closeSidechat(this, t.id, true)
+      }
+      this.writeState({ ...this.state, tasks: remaining, lastSeq, projects: this.state.projects.map(p =>
+        branches.has(p) ? { ...p, hiddenBranches: [...branches.get(p)!] } : p) })
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+    this.state.tasks = remaining
+    this.state.lastSeq = lastSeq
+    for (const [project, names] of branches) project.hiddenBranches = [...names]
+    for (const t of tasks) {
+      closeDevServer(t.id)
+      this.release(t.id)
+    }
+    this.emit(this.state)
+  }
+  expireArchives(now = Date.now()) {
+    if (this.quitting || !this.state.archiveRetention) return
+    const expired = this.state.tasks.filter(t => {
+      const expiry = archiveExpiry(t, this.state.archiveRetention)
+      return expiry !== undefined && now >= expiry && !t.pinned && !t.questions.length &&
+        !t.teamInbox?.length && !t.outbox?.length && !activeDevServer(t.id) && !activeSidechat(this, t.id) &&
+        !this.archiveBlocker(t, true)
+    })
+    if (expired.length) this.deleteSessions(expired)
+  }
   async command(op: string, d: any = {}, desktop = false): Promise<any> {
     if (this.quitting) throw Error('程序正在退出')
     if (op === 'discover') {
@@ -905,9 +963,24 @@ export class Engine {
     }
     if (op === 'state') return this.state
     if (desktop && op === 'projectGroup') return projectGroup(this, d)
+    if (desktop && op === 'archiveRetention') {
+      if (d.days !== 0 && !archiveDays.includes(d.days)) throw Error('请选择有效的归档保留时间。')
+      const archiveRetention = d.days ? {
+        days: d.days, enabledAt: this.state.archiveRetention?.enabledAt ?? Date.now(),
+      } : undefined
+      this.writeState({ ...this.state, archiveRetention })
+      this.state.archiveRetention = archiveRetention
+      this.emit(this.state)
+      return true
+    }
     if (desktop && op === 'archiveWorkspaces')
       return archivedWorkspaces(this, d, id => this.release(id))
-    if (desktop && op === 'localBranches') return localBranches(this.project(d.project))
+    if (desktop && op === 'localBranches') {
+      const p = this.project(d.project)
+      const branches = await localBranches(p)
+      const hidden = archivedBranches(p, this.state.tasks)
+      return branches.filter(b => !hidden.has(b.name))
+    }
     if (op === 'usage') return this.usage.report(d.days)
     if (desktop && op === 'draft') {
       if (d.id !== 'new-chat' && this.task(d.id).archived) throw Error('请先恢复已归档的会话。')
@@ -960,6 +1033,7 @@ export class Engine {
         for (const task of this.state.tasks) {
           if (task.project !== p.id || task.archived) continue
           task.folded = true
+          task.archivedAt ??= Date.now()
           task.pinned = false
         }
       } else throw Error('未知项目操作。')
@@ -1103,6 +1177,7 @@ export class Engine {
     const t = this.task(d.id)
     if (this.cleaning.has(t.id)) throw Error('工作区正在清理，请稍后重试。')
     if (op === 'session') {
+      const wasArchived = t.archived || t.folded
       if (d.action === 'rename') {
         const title = typeof d.title === 'string' ? d.title.trim() : ''
         if (!title || title.length > 100) throw Error('会话名称应为 1 到 100 个字符。')
@@ -1118,29 +1193,25 @@ export class Engine {
         t.folded = false
         if (t.project !== 'chat') this.project(t.project).removed = false
       } else if (d.action === 'archive' || d.action === 'delete') {
-        if (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id))
-          throw Error('请等待当前任务结束。')
-        if (t.parent && !this.task(t.parent).summary)
-          throw Error('请等协作任务结束。')
+        const blocker = this.archiveBlocker(t, d.action === 'delete')
+        if (blocker) throw Error(blocker)
         if (d.action === 'delete') {
           if (!t.archived || d.confirm !== t.id) throw Error('请先归档，再确认删除会话。')
-          if (this.state.tasks.some(c => [c.after, c.parent, c.origin].includes(t.id)))
-            throw Error('仍有关联会话，请先处理关联会话。')
-          this.state.lastSeq ??= this.state.tasks[0].seq
-          this.db.prepare('DELETE FROM attachments WHERE task=?').run(t.id)
-          this.db.prepare('DELETE FROM rewind_history WHERE task=?').run(t.id)
-          this.drafts.remove(t.id)
-          this.usage.remove(t.id)
-          this.state.tasks = this.state.tasks.filter(c => c.id !== t.id)
-        } else t.archived = true
+          this.deleteSessions([t])
+          return true
+        }
+        t.archived = true
         closeDevServer(t.id)
-        closeSidechat(this, t.id, d.action === 'delete')
+        closeSidechat(this, t.id)
         this.release(t.id)
       } else throw Error('未知会话操作。')
+      if (!t.folded && !t.archived) delete t.archivedAt
+      else if (!wasArchived) t.archivedAt = Date.now()
       this.save()
       return true
     }
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
+    if (desktop && op === 'messageImage') return this.attachments.get(t.id, d.imageId)
     if (desktop && op === 'rewindHistory') return readRewind(this.db, t.id, d.key, d.offset)
     if (desktop && op === 'forkOptions')
       return forkOptions({ task: t, project: this.project(t.project) }, d.index)

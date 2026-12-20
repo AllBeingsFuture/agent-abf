@@ -7,17 +7,18 @@ import { pollIntake } from './githubIntake.js'
 import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
+import { mediaKind, replyTarget, type ReplyMedia } from './replyLinks.js'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { basename, isAbsolute, join, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
 process.umask(0o077)
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const ops = new Set(
-  ('state usage forkOptions fork draft discover probe auth claudeLogin create answer send launch model ' +
+  ('state usage forkOptions fork draft messageImage discover probe auth claudeLogin create answer send launch model ' +
    'loadControls workflow config teamAdd chat session manageProject fileList fileArtifacts fileRead fileSave ' +
-   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup').split(' '),
+   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention').split(' '),
 )
 let win: BrowserWindow | null = null
 let engine: Engine
@@ -58,7 +59,10 @@ function show() {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
-  win.webContents.session.setPermissionRequestHandler((_a, _b, cb) => cb(false))
+  win.webContents.session.setPermissionRequestHandler((contents, permission, cb, details) => {
+    cb(permission === 'fullscreen' && contents === win?.webContents && details.isMainFrame &&
+      details.requestingUrl === pathToFileURL(index).href)
+  })
   win.on('closed', () => { if (!quitting) app.quit() })
   win.once('ready-to-show', () => win?.show())
   win.webContents.on('did-start-navigation', e => {
@@ -79,6 +83,21 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
   )
     throw Error('无效窗口')
   if (op === 'preview') return previews.command(win, d)
+  if (op === 'openReplyLink') {
+    const task = engine.task(d.id)
+    const target = replyTarget(d.href)
+    if (!target) throw Error('不支持此链接。')
+    if (target.url !== undefined) return shell.openExternal(target.url)
+    if (!task.cwd) throw Error('当前会话的工作区不可用。')
+    const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
+    const file = await send('filePath', { id: task.id, path }).catch(() => {
+      throw Error('无法预览文件，请确认文件仍在当前会话的工作区内。')
+    })
+    const kind = mediaKind(path)
+    if (kind && !d.quickLook) return { kind, path, src: pathToFileURL(file).href } satisfies ReplyMedia
+    if (!win.isDestroyed()) win.previewFile(file, basename(file))
+    return
+  }
   if (op === 'fileReferences') return send(op, { id: d.id })
   if (op === 'previewAccess') return previews.access(d.id)
   if (op === 'rewindHistory') return send(op, d)
@@ -221,6 +240,12 @@ app.whenReady().then(() => {
     previews.sync()
     win.webContents.send('relay:state', state)
   }, browser)
+  const expireArchives = () => {
+    try { engine.expireArchives() }
+    catch (error) { console.warn('清理到期归档失败，将自动重试。', error) }
+  }
+  expireArchives()
+  setInterval(expireArchives, 60000)
   show()
   void engine.detectRepositories().catch(() => {})
   const schedules = () => void tickSchedules(engine).catch(() => {})

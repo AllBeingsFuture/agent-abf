@@ -9,10 +9,12 @@ import { Team } from './Team'
 import { codexModes, defaultTaskMode, type CodexMode } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
-import { useImages } from './images'
+import { SentImages, useImages } from './images'
+import { MediaViewer } from './MediaViewer'
+import type { ReplyMedia } from '../desktop/replyLinks'
 import { DraftGate, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
-import { Extensions } from './Extensions'
+import { Settings } from './Settings'
 import { Issues } from './Issues'
 import type { GitHubDraft } from '../desktop/githubTypes'
 import { Files } from './Files'
@@ -67,11 +69,13 @@ import {
   Package,
   SquareTerminal,
   Sun,
+  Undo2,
   Users,
   X,
   RefreshCw,
 } from 'lucide-react'
 import {
+  archivedBranches,
   phases,
   type Agent,
   type State,
@@ -323,9 +327,13 @@ function NewTask({
     p(value)
   }
   const media = useImages(toast)
-  const workflow = options[id] ?? (draft ? {
+  const configured = options[id] ?? (draft ? {
     rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
   } as WorkflowOptions : repo?.workflow) ?? {}
+  const archivedBase = store(s => repo && configured.baseBranch &&
+    archivedBranches(repo, s.state.tasks).has(configured.baseBranch))
+  // Override the saved default for this task only, so restoring the session brings it back.
+  const workflow = archivedBase ? { ...configured, baseBranch: '' } : configured
   function update(values: WorkflowOptions) {
     configure({ ...options, [id]: { ...workflow, ...values } })
   }
@@ -486,8 +494,8 @@ function Plan({ t }: { t: Task }) {
 }
 const ReplyContent = React.lazy(() => import('./ReplyContent'))
 const Reply = React.memo(function Reply({
-  text, live,
-}: { text: string; live: boolean }) {
+  text, live, openLink,
+}: { text: string; live: boolean; openLink: (href: string) => void }) {
   // Only pace new output. Never replay a completed reply or delay its final text.
   const [shown, setShown] = useState(live ? '' : text)
   useEffect(() => {
@@ -508,7 +516,7 @@ const Reply = React.memo(function Reply({
   return (
     <article className={live ? 'streaming' : ''}>
       <React.Suspense fallback={<span>{live ? shown : text}</span>}>
-        <ReplyContent text={live ? shown : text} />
+        <ReplyContent text={live ? shown : text} openLink={openLink} />
       </React.Suspense>
     </article>
   )
@@ -587,9 +595,15 @@ function ToolGroup({ tools }: { tools: Task['messages'] }) {
   )
 }
 
+function CopyMessage({ text, label }: { text: string; label: '回复' | '消息' }) {
+  return <button title={'复制' + label} onClick={() => void navigator.clipboard.writeText(text)
+    .then(() => toast('已复制' + label), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
+}
+
 const historyPageSize = 80
 
-function Conversation({ t, children, append, fork, finding, closeFind, rewind }: {
+function Conversation({ t, children, append, fork, finding, closeFind, rewind, openLink }: {
+  openLink: (href: string) => void
   finding: boolean
   closeFind: () => void
   t: Task
@@ -676,10 +690,9 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
         const streaming = live && m === last
         const reply = streaming && t.auto ? m.text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : m.text
         rows.push(<div key={i} className="replyTurn">
-          <Reply text={reply} live={streaming} />
+          <Reply text={reply} live={streaming} openLink={openLink} />
           {i === final && <div className="replyActions">
-            <button title="复制回复" onClick={() => void navigator.clipboard.writeText(m.text)
-              .then(() => toast('已复制回复'), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
+            <CopyMessage text={m.text} label="回复" />
             <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
               <button onClick={() => append(m.text.split('\n').map(s => '> ' + s).join('\n'))}>
                 <Quote />引用回复
@@ -690,17 +703,26 @@ function Conversation({ t, children, append, fork, finding, closeFind, rewind }:
           </div>}
         </div>)
       } else {
-        const point = rewind && m.role === 'user' && t.rewindPoints?.find(p => p.index === i)
+        const bubble = <div key={i} className={m.role}>
+          {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
+          {m.text}
+        </div>
+        if (m.role !== 'user') {
+          rows.push(bubble)
+          continue
+        }
+        const point = rewind && t.rewindPoints?.find(p => p.index === i)
         rows.push(
-          <div key={i} className={m.role}>
-            {!!m.images?.length && (
-              <div className="sentImages">
-                {m.images.map((image) => <img key={image.id} src={image.preview} alt="附图" />)}
-              </div>
-            )}
-            {m.text}
-            {rewind && point && <button className="rewindButton" title="回到此轮之前，工作区文件保持原样"
-              onClick={() => rewind(point)}>回退到此轮之前</button>}
+          <div key={i} className="userTurn">
+            {bubble}
+            {(m.text || point) && <div className="userActions">
+              {m.text && <CopyMessage text={m.text} label="消息" />}
+              {rewind && point && <ActionMenu label="更多消息操作" trigger={<Ellipsis size={16} />}>
+                <button title="回到此轮之前，工作区文件保持原样" onClick={() => rewind(point)}>
+                  <Undo2 />回退到此轮之前
+                </button>
+              </ActionMenu>}
+            </div>}
           </div>,
         )
       }
@@ -814,15 +836,21 @@ function Detail({
   initial,
   t,
   open,
-  renderHeader,
+  menuActions,
 }: {
-  renderHeader: (controls: React.ReactNode, actions: React.ReactNode) => React.ReactNode
+  menuActions: React.ReactNode
   t: Task
   open: (t: Task) => void
   initial: LocalDraft
 }) {
   const { text, set, attachments, saved } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
+  const [media, setMedia] = useState<ReplyMedia & { href: string }>()
+  const openLink = React.useCallback((href: string) => {
+    void call('openReplyLink', { id: t.id, href }).then((file: ReplyMedia | undefined) => {
+      if (file) setMedia({ ...file, href })
+    })
+  }, [t.id])
   const [forkIndex, setForkIndex] = useState<number>()
   const [finding, find] = useState(false)
   const [tab, change] = useState('chat')
@@ -836,6 +864,10 @@ function Detail({
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (tab !== 'chat' || document.querySelector('dialog[open], .veil, :popover-open')) return
+      if (media) {
+        if (e.key === 'Escape' && !document.fullscreenElement) setMedia(undefined)
+        return
+      }
       if (e.metaKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         find(true)
@@ -847,7 +879,7 @@ function Detail({
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
-  }, [tab, finding])
+  }, [tab, finding, media])
   function append(value: string) {
     set((draft) => (draft ? draft + '\n' : '') + value + '\n')
     input.current?.focus()
@@ -899,7 +931,29 @@ function Detail({
   ]
   return (
     <>
-      {renderHeader(<>
+      {media && <MediaViewer key={media.src} media={media} close={() => setMedia(undefined)}
+        reveal={() => action('revealFile', { path: media.path })}
+        quickLook={() => action('openReplyLink', { href: media.href, quickLook: true })} />}
+      <header className="drag detailhead" inert={!!media}>
+        <div className="sessionTitle">
+          <ActionMenu label="更多选项" name={t.title + '，更多选项'} trigger={<>
+            <span title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</span>
+            <ChevronDown size={13} />
+          </>}>
+            <div className="row sessionInfo">
+              <span>{t.project === 'chat' ? '独立聊天' : state.projects.find(p => p.id === t.project)?.name}</span>
+              <Tag t={t} />
+            </div>
+            <hr />
+            <button title="查找对话 ⌘F" onClick={() => { change('chat'); find(true) }}>
+              <Search />查找对话<kbd>⌘F</kbd>
+            </button>
+            <button onClick={() => settings.current?.showModal()}><Settings2 />Agent 设置</button>
+            <hr />
+            {menuActions}
+          </ActionMenu>
+        </div>
+        <div className="spacer" />
         {tab !== 'chat' && <button onClick={() => change('chat')}><MessageSquare size={16} />对话</button>}
         {views.length > 0 && <ActionMenu label="切换工作区视图" trigger={<>
           {views.find(([key]) => key === tab)?.[1]}
@@ -916,18 +970,7 @@ function Detail({
         </ActionMenu>}
         <button title={sideChat ? '收起侧聊' : '打开侧聊'} aria-expanded={!!sideChat}
           onClick={() => showSideChat(!sideChat)}><PanelRight size={16} /></button>
-      </>, <>
-        <div className="row sessionInfo">
-          <span>{t.project === 'chat' ? '独立聊天' : state.projects.find(p => p.id === t.project)?.name}</span>
-          <Tag t={t} />
-        </div>
-        <hr />
-        <button title="查找对话 ⌘F" onClick={() => { change('chat'); find(true) }}>
-          <Search />查找对话<kbd>⌘F</kbd>
-        </button>
-        <button onClick={() => settings.current?.showModal()}><Settings2 />Agent 设置</button>
-        <hr />
-      </>)}
+      </header>
       <dialog ref={settings} className="agentSettingsDialog" aria-label="Agent 设置">
         <div className="row">
           <AgentName id={t.agent} />
@@ -938,7 +981,7 @@ function Detail({
         <AutomationStatus t={t} />
         <AgentControls t={t} action={configure} busy={controlsLocked || configuring} />
       </dialog>
-      <div className="detail">
+      <div className="detail" inert={!!media}>
         <div className="thread">
           {tab === 'github' && githubProject ? (
             <React.Suspense><TaskGitHub t={t} project={githubProject} append={value => { append(value); change('chat') }}/></React.Suspense>
@@ -955,7 +998,7 @@ function Detail({
           ) : (
             <>
               <Team t={t} state={state} call={call} />
-              <Conversation t={t} append={append} finding={finding} closeFind={() => find(false)}
+              <Conversation t={t} openLink={openLink} append={append} finding={finding} closeFind={() => find(false)}
                 rewind={t.phase !== 'review' || t.teamInbox?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
                   const version = saved.current.version
                   if (await configure('rewind', { ...point, updated: t.updated })) {
@@ -1103,11 +1146,10 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
   popup.addEventListener('beforetoggle', () => events.abort(), { once: true })
 }
 
-function SidebarSessions({ tasks, current, open, create, chat }: {
+function SidebarSessions({ tasks, current, open, chat }: {
   tasks: Task[]
   current?: string
   open: (task: Task) => void
-  create?: () => void
   chat?: boolean
 }) {
   const [renaming, rename] = useState('')
@@ -1142,12 +1184,7 @@ function SidebarSessions({ tasks, current, open, create, chat }: {
       </div>
     )
   }
-  return (
-    <div className="recent">
-      {!visible.length && create && <button className="startProject" onClick={create}><Plus />新建任务</button>}
-      {visible.map(row)}
-    </div>
-  )
+  return visible.length ? <div className="recent">{visible.map(row)}</div> : null
 }
 
 function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
@@ -1264,7 +1301,7 @@ function SidebarProject({
         </>}
       </div>
       {expanded && (
-        <SidebarSessions tasks={tasks} current={current} open={open} create={create} />
+        <SidebarSessions tasks={tasks} current={current} open={open} />
       )}
     </div>
   )
@@ -1277,7 +1314,7 @@ function App() {
   const [groupId, selectGroup] = useState('')
   const [groupDialog, editGroup] = useState<'new' | 'edit'>()
   useEffect(() => { localStorage.project = selected }, [selected])
-  const [agentSettings, showAgents] = useState(false)
+  const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
   const [modal, show] = useState<boolean | GitHubDraft>(false),
     [theme, mode] = useState(localStorage.theme || 'light')
@@ -1369,52 +1406,17 @@ function App() {
       setTask(t.id)
     } else choose(t.project, t.id)
   }
+  const notification = notice && <button className="toast" onClick={() => store.setState({ toast: '' })}>
+    {notice}<X size={16} />
+  </button>
+  if (settings) return <>
+    <Settings state={state} project={project} theme={theme} setTheme={mode} agents={<Agents />} call={call}
+      close={() => showSettings(false)} open={t => { showSettings(false); open(t) }} />
+    {notification}
+  </>
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   const hiddenProjects = projects.filter(p => p.hidden)
-  function renderHeader(controls?: React.ReactNode, taskActions?: React.ReactNode) {
-    const actions = <>
-      <button className="theme" title="用量统计" onClick={() => nav('usage')}><ChartColumn size={18} />{selectedTask && '用量统计'}</button>
-      <button
-        className="theme"
-        title="切换外观"
-        onClick={() => mode(theme === 'light' ? 'dark' : 'light')}
-      >
-        {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}{selectedTask && '切换外观'}
-      </button>
-    </>
-    return <header className={selectedTask ? 'drag detailhead' : 'drag'}>
-      {selectedTask ? <>
-        <div className="sessionTitle">
-          <ActionMenu label="更多选项" name={selectedTask.title + '，更多选项'} trigger={<>
-            <span title={'AG-' + selectedTask.seq + ' · ' + selectedTask.title}>{selectedTask.title}</span>
-            <ChevronDown size={13} />
-          </>}>
-            {taskActions}
-            <button onClick={() => show(true)}><SquarePen />新建任务</button>
-            {actions}
-          </ActionMenu>
-        </div>
-        <div className="spacer" />
-        {controls}
-      </> : <>
-        {independent ? <MessageSquare size={15} /> : <Folder size={15} />}
-        <strong>{independent ? '独立聊天' : page === 'usage' || !project ? 'abf' : project.name}</strong>
-        <ChevronRight size={14} />
-        <span>
-          {page === 'settings'
-              ? '设置'
-              : page === 'usage' ? '用量统计' : side.find((x) => x[0] === page)?.[1]}
-        </span>
-        <div className="spacer" />
-        {actions}
-        <button className="primary" onClick={() => show(true)}>
-          <Plus />
-          新建任务
-        </button>
-      </>}
-    </header>
-  }
   return (
     <div className="shell">
       <div className="sidebar">
@@ -1490,23 +1492,24 @@ function App() {
             close={() => archiveDialog.current?.close()} />}
         </dialog>
         <nav className="foot">
-          <button onClick={add}>
-            <FolderPlus />
-            打开项目
-          </button>
-          <button onClick={() => nav('settings')} className={page === 'settings' ? 'active' : ''}>
+          <button onClick={() => showSettings(true)}>
             <Settings2 />
             设置
           </button>
         </nav>
       </div>
       <main>
-        {!selectedTask && renderHeader()}
         {!ready ? (
           <div className="empty">正在加载…</div>
         ) : selectedTask ? (
           <DraftGate key={selectedTask.id} id={selectedTask.id}>
-            {initial => <Detail renderHeader={renderHeader} t={selectedTask} initial={initial} open={open} />}
+            {initial => <Detail t={selectedTask} initial={initial} open={open} menuActions={<>
+              <button onClick={() => show(true)}><SquarePen />新建任务</button>
+              <button title="用量统计" onClick={() => nav('usage')}><ChartColumn />用量统计</button>
+              <button title="切换外观" onClick={() => mode(theme === 'light' ? 'dark' : 'light')}>
+                {theme === 'light' ? <Moon /> : <Sun />}切换外观
+              </button>
+            </>} />}
           </DraftGate>
         ) : page === 'chat' ? (
           <DraftGate key="new-chat" id="new-chat">
@@ -1517,42 +1520,8 @@ function App() {
             onOpen={select} onDraft={show} /></React.Suspense>
         ) : page === 'schedules' ? (
           <Schedules state={state} call={call} open={open} />
-        ) : page === 'usage' ? (
-          <Usage state={state} open={open} />
         ) : (
-          <div className="page">
-            <h1>设置</h1>
-            <div className="tabs preferences">
-              <button aria-pressed={!agentSettings} className={!agentSettings ? 'active' : ''} onClick={() => showAgents(false)}>
-                <Settings2 />通用
-              </button>
-              <button aria-pressed={agentSettings} className={agentSettings ? 'active' : ''} onClick={() => showAgents(true)}>
-                <Boxes />Agent 管理
-              </button>
-            </div>
-            {agentSettings ? <Agents /> : <>
-            <div className="setup">
-              <div className="row">
-                <Sun size={17} />
-                外观
-                <span className="spacer" />
-                <select value={theme} onChange={(e) => mode(e.target.value)}>
-                  <option value="light">浅色</option>
-                  <option value="dark">深色</option>
-                </select>
-              </div>
-            </div>
-            {project && <Extensions key={project.id} project={project} call={call} />}
-            <div className="setup">
-              <h3>GitHub CLI</h3>
-              <p>
-                {state.gh
-                  ? '已检测到 gh，请确保已登录。'
-                  : '未检测到 gh。安装并运行 gh auth login 后重启应用即可启用 PR。'}
-              </p>
-            </div>
-            </>}
-          </div>
+          <Usage state={state} open={open} />
         )}
       </main>
       {groupDialog && <GroupDialog projects={projects} group={groupDialog === 'edit' ? group : undefined}
@@ -1569,12 +1538,7 @@ function App() {
           }}
         />
       )}
-      {notice && (
-        <button className="toast" onClick={() => store.setState({ toast: '' })}>
-          {notice}
-          <X size={16} />
-        </button>
-      )}
+      {notification}
     </div>
   )
 }
