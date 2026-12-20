@@ -1,4 +1,5 @@
 import type { Agent, Message, Project, Task, Workflow } from './shared.js'
+import { browserReply } from './browserCompletion.js'
 import { git } from './git.js'
 import { isCodexMode, type CodexMode } from './permissions.js'
 
@@ -17,7 +18,7 @@ export function forkHistory(t: Task, index: number) {
   for (let i = index; i >= 0 && history.length < 12 && left > 0; i--) {
     const m = t.messages[i]
     if (m.role !== 'user' && m.role !== 'agent') continue
-    const text = m.text.slice(-left)
+    const text = browserReply(m).text.slice(-left)
     if (text) history.unshift({ role: m.role, text, agent: m.role === 'agent' ? m.agent ?? t.agent : undefined })
     left -= text.length
   }

@@ -1,5 +1,6 @@
 import { validateQuotes } from './shared.js'
 import { prompts, withQuotes } from './prompts.js'
+import { browserReply } from './browserCompletion.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,6 +25,7 @@ type Turn = {
   quotes?: string[]
   question: string
   reply: string
+  completions?: string[]
   error?: string
 }
 export type SideState = { turns: Turn[]; running: boolean; models?: Choice[] }
@@ -74,7 +76,11 @@ function read(e: Engine, id: string): SideState {
   const turns: Turn[] = e.db.prepare('SELECT data FROM sidechat WHERE task=? ORDER BY id DESC LIMIT 50')
     .all(id).reverse().map(row => JSON.parse(String(row.data)))
   if (job?.row !== undefined) turns[turns.length - 1] = job.turn
-  return { turns, running: !!job }
+  const replies = turns.map(turn => {
+    const { text, titles } = browserReply({ role: 'agent', agent: turn.agent, text: turn.reply }, turn === job?.turn)
+    return text === turn.reply ? turn : { ...turn, reply: text, completions: titles }
+  })
+  return { turns: replies, running: !!job }
 }
 
 // Create a fresh ACP session per question. Sharing only text keeps the task's
@@ -120,7 +126,7 @@ async function ask(e: Engine, t: Task, agent: Agent, job: Job, d: Request, turns
       history,
       task: d.context === true ? {
         title: t.title, phase: t.phase, goal: recent[0]?.text.slice(0, 2000),
-        recent: recent.slice(-6).map(x => [x.role, x.text.slice(-1600)]),
+        recent: recent.slice(-6).map(x => [x.role, browserReply(x).text.slice(-1600)]),
       } : undefined,
     }
     if (active.get(e)?.get(t.id) !== job) return

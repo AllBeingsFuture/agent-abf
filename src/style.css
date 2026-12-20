@@ -792,6 +792,17 @@ summary.turnTime:hover { color: var(--text); }
 .turnWork[open] { margin-bottom: 14px; }
 .turnWork > .replyTurn { margin-bottom: 8px; }
 .turnWork > .toolGroup > summary { margin-block: 8px; }
+.browserCompletion {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.browserCompletion svg { flex: none; margin-top: 2px; color: var(--green); }
 .loadHistory {
   margin: 2px auto 18px;
   padding: 5px 12px;

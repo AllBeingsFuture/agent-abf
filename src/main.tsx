@@ -24,7 +24,8 @@ import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
 import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
-import { CompletionTime, conversationTurns, TurnWork } from './TurnWork'
+import { BrowserCompletions, CompletionTime, conversationTurns, TurnWork } from './TurnWork'
+import { browserReply } from '../desktop/browserCompletion'
 import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -652,7 +653,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
     return () => observer.disconnect()
   }, [])
 
-  function renderMessages(from: number, end: number, final = -1, finished?: number) {
+  function renderMessages(from: number, end: number, final = -1, finished?: number, work?: React.ReactNode[]) {
     const rows: React.ReactNode[] = []
     for (let i = from; i < end; i++) {
       const m = t.messages[i]
@@ -672,14 +673,20 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
       } else if (m.role === 'agent') {
         const index = i
         const streaming = live && m === last
-        const reply = streaming && t.auto ? m.text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : m.text
+        const { text, titles } = browserReply(m, streaming)
+        if (titles.length) {
+          const activity = work ?? rows
+          activity.push(<BrowserCompletions key={'completion-' + i} titles={titles} />)
+        }
+        const reply = streaming && t.auto ? text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : text
+        if (!reply.trim()) continue
         rows.push(<div key={i} className="replyTurn">
           <Reply text={reply} live={streaming} openLink={openLink} />
           {i === final && <div className="replyActions">
-            <CopyMessage text={m.text} label="回复" />
-            <ReadAloud text={m.text} toast={toast} />
+            <CopyMessage text={reply} label="回复" />
+            <ReadAloud text={reply} toast={toast} />
             <ActionMenu label="更多回复操作" trigger={<Ellipsis size={16} />}>
-              <button onClick={() => quote(m.text)}>
+              <button onClick={() => quote(reply)}>
                 <Quote />引用回复
               </button>
               {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
@@ -720,10 +727,12 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
   for (const { origin, from, workEnd, end, timing, final, latest, expanded } of conversationTurns(t, start)) {
     rows.push(...renderMessages(Math.max(origin, start), from))
     const work = renderMessages(from, workEnd)
+    // A final reply and a completion may share one ACP message.
+    const answers = renderMessages(workEnd, end, final, timing?.finished, work)
     if (latest && (t.progress?.length || t.plans?.length))
       work.push(<AgentProgress key="progress" task={t} />)
     rows.push(<TurnWork key={'work-' + origin} timing={timing} expanded={expanded}>{work}</TurnWork>)
-    rows.push(...renderMessages(workEnd, end, final, timing?.finished))
+    rows.push(...answers)
   }
   return (
     <div className="conversation">

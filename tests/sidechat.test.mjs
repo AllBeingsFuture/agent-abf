@@ -54,6 +54,23 @@ test('side chat supports optional context, explicit model and persists separatel
   assert.equal((await call('clear')).turns.length, 0)
 })
 
+test('side chat separates saved Codex completions and keeps them out of follow-up context', async ctx => {
+  const { e, t, call, wait } = setup(ctx)
+  const marker = '::browser-complete{title="Checked playback"}'
+  t.messages.push({ role: 'agent', agent: 'codex', text: marker + 'Main answer' })
+  await call('state')
+  const saved = { agent: 'codex', name: 'Codex', model: 'a', question: 'Status?', reply: marker + 'Side answer' }
+  e.db.prepare('INSERT INTO sidechat(task,data) VALUES (?,?)').run(t.id, JSON.stringify(saved))
+  const first = (await call('state')).turns[0]
+  assert.equal(first.reply, 'Side answer')
+  assert.deepEqual(first.completions, ['Checked playback'])
+  await call('send', { text: 'Continue', context: true })
+  const { reply } = await wait()
+  assert.match(reply, /Main answer/)
+  assert.match(reply, /Side answer/)
+  assert.doesNotMatch(reply, /browser-complete|Checked playback/)
+})
+
 test('independent worker, isolated cwd, denied approvals, stop and duplicate side requests', async ctx => {
   const { e, dir, t, call, wait } = setup(ctx)
   t.agent = 'claude'

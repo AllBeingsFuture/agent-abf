@@ -1,4 +1,5 @@
 import { drafts } from './prompts'
+import { BrowserCompletions } from './TurnWork'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftToLine, ArrowUp, MessagesSquare, RefreshCw, Square, Trash2 } from 'lucide-react'
 import type { Choice, State, Task } from '../desktop/shared'
@@ -6,7 +7,7 @@ import { QuoteDraft, SentQuotes } from './Quotes'
 import './sidechat.css'
 
 type SideState = {
-  turns: { quotes?: string[]; agent: string; name: string; model: string; question: string; reply: string; error?: string }[]
+  turns: { quotes?: string[]; agent: string; name: string; model: string; question: string; reply: string; completions?: string[]; error?: string }[]
   running: boolean
   models?: Choice[]
 }
@@ -118,7 +119,8 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
             <SentQuotes quotes={turn.quotes} />
             <div className="sideQuestion">{turn.question}</div>
             <strong>{turn.name}{turn.model && ' · ' + turn.model}</strong>
-            <div className="sideReply">{turn.reply}{live && '…'}</div>
+            {turn.completions && <BrowserCompletions titles={turn.completions} />}
+            {(turn.reply || live) && <div className="sideReply">{turn.reply}{live && '…'}</div>}
             {turn.error && <div role="alert">{turn.error}</div>}
             {turn.reply && !turn.error && !live &&
               <button onClick={() => onInsert(drafts.advice + turn.reply)}>

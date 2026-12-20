@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, MonitorCheck } from 'lucide-react'
+import { browserReply } from '../desktop/browserCompletion'
 import type { Message, Task, TurnTiming } from '../desktop/shared'
 
 const boundary = (m: Message) => m.role === 'user' || m.turn || m.rewound
@@ -30,7 +31,7 @@ export function* conversationTurns({ messages, phase }: Task, start: number) {
     let final = -1
     if (complete && !continues) {
       for (let i = end - 1; i >= from; i--) {
-        if (messages[i].role === 'agent' && messages[i].text.trim()) { final = i; break }
+        if (messages[i].role === 'agent' && browserReply(messages[i]).text.trim()) { final = i; break }
       }
     }
     // A failure can arrive after the user has closed the running details.
@@ -40,6 +41,12 @@ export function* conversationTurns({ messages, phase }: Task, start: number) {
     yield { origin, from, workEnd, end, timing: continues ? undefined : timing, final, latest, expanded }
     origin = end
   }
+}
+
+export function BrowserCompletions({ titles }: { titles: string[] }) {
+  return titles.map((title, i) => <div key={i} className="browserCompletion">
+    <MonitorCheck size={15} aria-label="电脑操作完成" /><span>{title}</span>
+  </div>)
 }
 
 function Elapsed({ started, finished }: TurnTiming) {
