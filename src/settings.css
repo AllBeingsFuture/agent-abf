@@ -60,6 +60,9 @@
 }
 .settingsView .settingRow + .settingRow { border-top: 0; }
 .settingsView .settingRow h3 { font-size: 15px; }
+.notificationActions { display: flex; gap: 16px; margin-top: 8px; }
+.notificationActions button { color: var(--blue); }
+.notificationActions button:hover:not(:disabled) { text-decoration: underline; }
 .settingsView input[role="switch"] {
   appearance: none;
   flex: none;

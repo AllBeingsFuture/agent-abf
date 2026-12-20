@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, cpSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import electron from 'electron'
 import { _electron } from 'playwright-core'
 import { offline } from '../tests/offline.mjs'
 
-export async function launch(dir, env = {}, args = []) {
+export async function launch(dir, env = {}, args = [], { notifications = false } = {}) {
   const root = offline(dir, args)
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'abf-test', type: 'module', main: 'build/main.js' }))
   cpSync('dist', join(root, 'dist'), { recursive: true })
@@ -14,12 +15,19 @@ export async function launch(dir, env = {}, args = []) {
   }
   for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', '@agentclientprotocol/sdk'])
     if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), 'dir')
-  return _electron.launch({
-    executablePath: resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
+  const app = await _electron.launch({
+    executablePath: electron,
     args: [root],
     env: { ...process.env, ...env, RELAY_DATA: dir },
     timeout: 20000,
   })
+  // Offline workflows can complete dozens of turns. Keep them off the user's desktop.
+  if (!notifications) {
+    const page = await app.firstWindow()
+    await page.waitForFunction(() => !!window.relay)
+    await page.evaluate(() => window.relay.call('notifications', { key: 'enabled', value: false }))
+  }
+  return app
 }
 
 export async function waitForPhase(page, phase = 'review') {

@@ -1082,7 +1082,8 @@ pre,
 .wrap {
   flex-wrap: wrap;
 }
-.toast {
+.toast,
+.completionNotice {
   position: fixed;
   bottom: 40px;
   left: 50%;
@@ -1102,6 +1103,16 @@ pre,
 }
 .toast:hover {
   color: white;
+}
+.completionNotice {
+  top: 52px;
+  bottom: auto;
+  max-width: min(480px, 70vw);
+  padding: 9px 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 .spin {
   animation: spin 1.3s linear infinite;
