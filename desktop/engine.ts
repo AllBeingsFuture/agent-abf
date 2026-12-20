@@ -265,8 +265,8 @@ export class Engine {
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
       t.role === 'worker' && workerPolicy,
-      t.role === 'worker' && t.branch && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
-        t.workflow?.codexMode !== 'read-only' && worktreePolicy(t.branch, t.base),
+      t.role === 'worker' && t.branch && t.base && !t.scheduleId && !t.github?.sha && !t.legacyImport &&
+        t.workflow?.codexMode !== 'read-only' && initialCodexMode(t) !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
   }
   recordUsage(t: Task, agent: string, model: string | undefined, tokens?: import('./usageTypes.js').ReportedTokens) {
