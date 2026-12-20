@@ -32,6 +32,13 @@
 .sessionRow .deleteSession {
   color: var(--red);
 }
+main:has(.newChat) {
+  position: relative;
+}
+.newChat > .traffic {
+  position: absolute;
+  inset: 0 0 auto;
+}
 .newChat {
   display: grid;
   justify-items: center;

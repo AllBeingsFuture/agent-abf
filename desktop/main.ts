@@ -62,8 +62,8 @@ function show() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.session.setPermissionRequestHandler((contents, permission, cb, details) => {
-    cb(permission === 'fullscreen' && contents === win?.webContents && details.isMainFrame &&
-      details.requestingUrl === pathToFileURL(index).href)
+    cb((permission === 'fullscreen' || permission === 'clipboard-sanitized-write') &&
+      contents === win?.webContents && details.isMainFrame && details.requestingUrl === pathToFileURL(index).href)
   })
   win.on('closed', () => { if (!quitting) app.quit() })
   win.once('ready-to-show', () => win?.show())
