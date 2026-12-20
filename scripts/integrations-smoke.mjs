@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const dir = mkdtempSync(join(tmpdir(), 'abf-roundtrip-'))
-let app = await launch(dir)
+let app = await launch(dir, {}, ['--steering'])
 let page = await app.firstWindow()
 const errors = []
 const monitor = async () => {
@@ -78,6 +78,29 @@ try {
   assert.equal(await composer.inputValue(), '保留原草稿')
   assert.ok(!(await activeTask()).messages.some(m => m.text === 'answered-2'))
   await snap('rewind')
+  await composer.fill('steer-test')
+  await composer.press('Enter')
+  await page.locator('.messages article', { hasText: 'awaiting follow-up' }).waitFor()
+  await composer.fill('补充说明')
+  await composer.press('Shift+Enter')
+  assert.equal(await composer.inputValue(), '补充说明\n')
+  await composer.press('Enter')
+  await page.locator('.messages .user', { hasText: '补充说明' }).waitFor()
+  assert.equal((await activeTask()).phase, 'running')
+  assert.ok(await page.locator('.modelTrigger').isDisabled())
+  const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+  await page.locator('.composer input[type=file]').setInputFiles(['one.png', 'two.png'].map(name => ({
+    name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  })))
+  await page.getByLabel('编辑图片 2').waitFor()
+  await composer.fill('请看这两张截图')
+  await page.locator('.composer .send').click()
+  await page.locator('.messages article', { hasText: 'steered with image/png, image/png' }).waitFor()
+  assert.equal(await composer.inputValue(), '')
+  assert.equal(await page.locator('.draftThumb').count(), 0)
+  assert.equal(await page.locator('.messages .user').last().locator('img').count(), 2)
+  assert.equal((await activeTask()).phase, 'review')
+  console.log('Running task accepts Return and Send with two images on the same prompt')
   // Exercise a dev server that ignores a graceful stop. Bound its life even if the test fails.
   const { cwd } = await activeTask()
   assert.ok(cwd.startsWith(dir + '/'))

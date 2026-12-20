@@ -167,7 +167,7 @@ test('a question never blocks another task and a crashed connection invalidates 
   await wait(() => t.phase === 'review')
 })
 
-test('busy sends are rejected, images are accepted only on a new turn', async ctx => {
+test('messages cannot answer a structured question, images are accepted after the form closes', async ctx => {
   const { e, create } = await setup(ctx)
   const t = await create('question-test')
   await wait(() => t.phase === 'waiting')
@@ -181,5 +181,120 @@ test('busy sends are rejected, images are accepted only on a new turn', async ct
   await wait(() => t.phase === 'review')
   assert.deepEqual(t.messages.filter(m => m.role === 'user').map(m => m.text), ['question-test', 'second'])
   assert.equal(t.messages.at(-1).text, 'received image/jpeg /9j/AA==')
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+})
+
+const screenshot = { data: '/9j/AA==', preview: 'data:image/jpeg;base64,/9j/AA==' }
+const png = { ...screenshot, data: 'iVBORw0KGgoAAA==' }
+
+test('running turns receive text and images in order over the existing ACP prompt', async ctx => {
+  const { e, repo, create } = await setup(ctx)
+  const log = resolve(repo, '..', 'requests')
+  e.root = offline(e.dir, ['--record', log, '--steering'])
+  const t = await create('steer-test')
+  const id = t.id
+  // Send before the adapter has even connected.
+  await e.command('send', { id, text: '先看布局' }, true)
+  assert.equal(t.pending, 'steer-test')
+  await wait(() => t.messages.some(m => m.text === '先看布局'))
+  assert.equal(t.phase, 'running')
+  await assert.rejects(e.command('config', { id }), /正在执行/)
+  const images = [screenshot, png]
+  await e.command('draft', { id, action: 'save', version: 'v1', text: '再看截图', images }, true)
+  await e.command('send', { id, text: '再看截图', images, draftVersion: 'v1' }, true)
+  await wait(() => !e.jobs.size)
+  assert.equal(t.phase, 'review', t.error)
+  assert.equal(t.messages.at(-1).text, 'steered with image/jpeg, image/png')
+  assert.deepEqual(t.messages.filter(m => m.role === 'user').map(m => m.text), ['steer-test', '先看布局', '再看截图'])
+  assert.equal(t.messages.at(-2).images.length, 2)
+  assert.equal(t.outbox, undefined)
+  assert.equal((await e.command('draft', { id, action: 'load' }, true)).text, '')
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  assert.doesNotMatch(JSON.stringify(t), /iVBOR/)
+  const logEntries = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(logEntries.filter(r => r.method === 'session/prompt').length, 1)
+  const steers = logEntries.filter(r => r.method === '_session/steering')
+  assert.deepEqual(steers.map(r => r.params.prompt[0].text), ['先看布局', '再看截图'])
+  assert.deepEqual(steers[1].params.prompt.slice(1).map(i => i.data), images.map(i => i.data))
+})
+
+test('when a prompt ends before steering is acknowledged, exactly one normal turn follows', async ctx => {
+  const { e, create } = await setup(ctx)
+  e.root = offline(e.dir, ['--steering'])
+  const t = await create('steer-test')
+  await wait(() => t.messages.at(-1).text === 'awaiting follow-up')
+  await e.command('send', { id: t.id, text: 'end-before-steer', images: [screenshot] })
+  await wait(() => !e.jobs.size)
+  assert.equal(t.phase, 'review', t.error)
+  assert.deepEqual(t.messages.map(m => m.text), [
+    'steer-test', 'awaiting follow-uporiginal reply', 'end-before-steer', 'received image/jpeg /9j/AA==',
+  ])
+})
+
+test('a rejected live send leaves the original turn and its unsent draft intact', async ctx => {
+  const { e, create } = await setup(ctx)
+  e.root = offline(e.dir, ['--steering'])
+  const t = await create('steer-test')
+  await wait(() => t.messages.at(-1).text === 'awaiting follow-up')
+  const id = t.id
+  const draft = { text: 'reject-steer', images: [png], version: 'v1' }
+  await e.command('draft', { id, action: 'save', ...draft }, true)
+  await assert.rejects(e.command('send', { id, ...draft, draftVersion: draft.version }, true), /Invalid input/)
+  assert.deepEqual(await e.command('draft', { id, action: 'load' }, true), draft)
+  assert.equal(t.phase, 'running')
+  assert.equal(t.outbox, undefined)
+  assert.equal(t.messages.length, 2)
+  await e.command('send', { id, images: [png] }, true)
+  await wait(() => !e.jobs.size)
+  assert.equal(t.messages.at(-1).text, 'steered with image/png')
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+})
+
+test('shutdown keeps unsent follow-ups visible without replaying them on restart', async ctx => {
+  const { e, create, restart } = await setup(ctx)
+  const t = await create('hold-test')
+  await wait(() => !!t.session)
+  await e.command('send', { id: t.id, text: 'do not replay', images: [png] })
+  e.shutdown()
+  await wait(() => !e.jobs.size)
+  const next = restart()
+  try {
+    const resumed = next.task(t.id)
+    assert.equal(resumed.phase, 'paused')
+    assert.equal(resumed.outbox, undefined)
+    assert.equal(resumed.messages.at(-1).role, 'system')
+    assert.match(resumed.messages.at(-1).text, /未发送.*do not replay/)
+    assert.equal(next.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+    next.pump()
+    assert.equal(next.jobs.size, 0)
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
+})
+
+test('adapters without steering run follow-ups serially without replacing active attachments', async ctx => {
+  const { e } = await setup(ctx)
+  const gate = Promise.withResolvers()
+  const calls = []
+  e.connect = async t => ({ send: async (text, images) => {
+    calls.push([text, images])
+    if (text === 'first') await gate.promise
+    t.messages.push({ role: 'agent', text: 'done ' + text })
+  } })
+  const id = await e.command('chat', { agent: 'codex', text: 'first', images: [png] })
+  const t = e.task(id)
+  await wait(() => calls.length)
+  const original = t.pendingImages
+  await e.command('send', { id, text: 'second', images: [screenshot] })
+  await e.command('send', { id, text: 'third' })
+  assert.equal(t.pendingImages, original)
+  assert.equal(t.phase, 'running')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(t.outbox.map(m => m.text), ['second', 'third'])
+  gate.resolve()
+  await wait(() => !e.jobs.size)
+  assert.deepEqual(calls, [['first', [png.data]], ['second', [screenshot.data]], ['third', []]])
+  assert.deepEqual(t.messages.map(m => m.text), ['first', 'done first', 'second', 'done second', 'third', 'done third'])
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
 })

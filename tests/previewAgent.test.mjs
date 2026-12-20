@@ -73,7 +73,7 @@ test('browser actions use fresh markers, pass screenshots to ACP and omit privat
   assert.doesNotMatch(f.snapshots.join(''), /ABF_BROWSER|desktop-grant|private-/)
 })
 
-test('no opt-in, non-desktop delivery, rejected sends have no browser grant', async ctx => {
+test('queued messages cannot inherit a replacement browser grant or authorize other turns', async ctx => {
   const gate = Promise.withResolvers()
   const f = await setup(ctx, async (_, step) => {
     if (step === 1) await gate.promise
@@ -82,13 +82,14 @@ test('no opt-in, non-desktop delivery, rejected sends have no browser grant', as
   await f.send()
   await until(() => f.prompts.length === 1)
   f.grant()
-  await assert.rejects(f.send('busy'), /正在执行/)
+  await f.send('busy')
+  assert.equal(f.prompts.length, 1)
   f.grant('replacement')
   gate.resolve()
   await f.idle()
   await f.send('programmatic', false)
   await f.idle()
-  assert.equal(f.prompts.length, 2)
+  assert.deepEqual(f.prompts.map(p => p.text), ['check preview', 'busy', 'programmatic'])
   assert.ok(f.prompts.every(p => !p.token))
   assert.equal(f.requests.length, 0)
 })

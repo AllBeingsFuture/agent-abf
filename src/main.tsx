@@ -860,11 +860,13 @@ function Detail({
     return () => { current = false; off() }
   }, [t.id])
   const unavailable = !state.agents.some(a => a.id === t.agent)
-  const locked = busy || t.phase === 'plan' || unavailable
+  const sendLocked = unavailable || t.phase === 'plan' || (busy && t.phase !== 'running')
+  const controlsLocked = busy || sendLocked || submitting
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
   const hasDraft = !!text.trim() || !!attachments.images.length
+  const canSend = !sendLocked && hasDraft && !attachments.loading && !submitting && !configuring
   async function send() {
-    if (!hasDraft || locked || attachments.loading || submitting || configuring) return
+    if (!canSend) return
     setSubmitting(true)
     const draftVersion = saved.current.version
     try {
@@ -921,7 +923,7 @@ function Detail({
         </div>
         {t.setupRun?.status === 'passed' && <SetupStatus task={t} action={configure} />}
         <AutomationStatus t={t} />
-        <AgentControls t={t} action={configure} busy={locked || submitting || configuring} />
+        <AgentControls t={t} action={configure} busy={controlsLocked || configuring} />
       </dialog>
       <div className="detail">
         <div className="thread">
@@ -966,6 +968,12 @@ function Detail({
                     <Question request={q} submit={answer => action('answer', { key: q.id, ...answer })}/>
                   </React.Suspense>
                 ))}
+                {t.outbox?.map((item, index) => (
+                  <div className="user" key={index}>
+                    <div className="hint">待发送{item.images?.length ? ' · ' + item.images.length + ' 张图片' : ''}</div>
+                    {item.text}
+                  </div>
+                ))}
               </Conversation>
               {forkIndex !== undefined && <Fork task={t} index={forkIndex} agents={state.agents}
                 close={() => setForkIndex(undefined)} open={id => {
@@ -991,7 +999,7 @@ function Detail({
                   title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
-                  placeholder={busy ? '执行中，可先写草稿…' : locked ? '当前会话暂时无法发送' : '输入消息…'}
+                  placeholder={sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，可发送补充消息…' : '输入消息…'}
                   onKeyDown={(e) => {
                     if (references.key(e) || commands.key(e)) return
                     if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
@@ -1004,9 +1012,9 @@ function Detail({
                   <ComposerTools append={append} pick={attachments.pick} />
                   <div className="spacer" />
                   <UsageBar t={t} pending={configuring} />
-                  <ModelPicker task={t} disabled={locked || submitting || !!t.archived}
+                  <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
-                  <button className="primary send" title="发送" disabled={locked || !hasDraft || attachments.loading || submitting || configuring}
+                  <button className="primary send" title="发送" disabled={!canSend}
                     onClick={() => void send()}>
                     <ArrowUp />
                   </button>
