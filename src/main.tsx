@@ -516,23 +516,13 @@ const Reply = React.memo(function Reply({
 
 const tokenCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
-function UsageBar({ t, pending }: { t: Task; pending: boolean }) {
+function UsageBar({ t }: { t: Task }) {
   const ctx = t.contextUsage
   const { cacheHit, tokensPerSecond } = t.turnUsage ?? {}
   const fraction = ctx && ctx.size > 0 ? ctx.used / ctx.size : undefined
   const percent = (value?: number) => value == null ? '—' : Math.round(value * 100) + '%'
-  const usage = fraction == null ? 0 : Math.min(1, fraction)
-  return <>
-    <button className="modelUsage" popoverTarget="usageDetails" aria-label="会话用量"
-      title={fraction == null ? '会话用量' : '上下文已用 ' + percent(fraction)}>
-      {pending ? <LoaderCircle size={14} className="modelSpinner" /> :
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" strokeWidth="2.5" aria-hidden="true">
-          <circle cx="8" cy="8" r="6" stroke="currentColor" opacity=".3" />
-          <circle cx="8" cy="8" r="6" stroke="currentColor" pathLength="1"
-            strokeDasharray={`${usage} 1`} transform="rotate(-90 8 8)" />
-        </svg>}
-    </button>
-    <div id="usageDetails" popover="auto" className="usageBar" role="group" aria-label="会话用量">
+  return (
+    <div className="row wrap usageBar" role="group" aria-label="会话用量">
       <span title="本轮平均输出速度，含工具执行和等待时间">
         <Activity size={13} /> {tokensPerSecond?.toFixed(1) ?? '—'} tok/s
       </span>
@@ -542,10 +532,15 @@ function UsageBar({ t, pending }: { t: Task; pending: boolean }) {
       </span>
       <span title="本轮从缓存读取的输入 token 占全部输入的比例">缓存命中 {percent(cacheHit)}</span>
       <span title="上下文窗口使用率">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" opacity=".3" />
+          <circle cx="8" cy="8" r="6" pathLength="1"
+            strokeDasharray={`${Math.min(1, fraction ?? 0)} 1`} transform="rotate(-90 8 8)" />
+        </svg>
         上下文 {percent(fraction)}
       </span>
     </div>
-  </>
+  )
 }
 
 function ToolGroup({ tools }: { tools: Task['messages'] }) {
@@ -1028,7 +1023,6 @@ function Detail({
                 <div className="row">
                   <ComposerTools append={append} pick={attachments.pick} />
                   <div className="spacer" />
-                  <UsageBar t={t} pending={configuring} />
                   <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
                   <button className="primary send" title="发送" disabled={!canSend}
@@ -1037,6 +1031,7 @@ function Detail({
                   </button>
                 </div>
               </div>
+              <UsageBar t={t} />
             </>
           )}
         </div>

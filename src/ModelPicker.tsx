@@ -1,5 +1,5 @@
 import { useRef, useState, useLayoutEffect } from 'react'
-import { Check, ChevronRight, Infinity as InfinityIcon } from 'lucide-react'
+import { Check, ChevronRight, Infinity as InfinityIcon, LoaderCircle } from 'lucide-react'
 import type { Choice, Task, SessionControl } from '../desktop/shared'
 import './model-picker.css'
 
@@ -66,6 +66,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
     <button className="modelTrigger" popoverTarget="modelSettings"
       title={disabled ? '当前任务处理中，结束后可切换' : label}
       aria-label={'模型设置 · ' + label} disabled={disabled || pending} aria-busy={pending}>
+      {pending && <LoaderCircle size={14} className="modelSpinner" />}
       <span>{model || (models.length ? '选择模型' : '思考强度')}</span>
       {effort && <small>{effort}</small>}
     </button>
