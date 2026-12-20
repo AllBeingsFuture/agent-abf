@@ -1,4 +1,3 @@
-.modelUsage { display: flex; color: var(--sub); }
 .modelTrigger {
   anchor-name: --model-trigger;
   min-width: 0;

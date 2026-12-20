@@ -739,7 +739,7 @@ h3 {
   color: var(--text);
 }
 .menuTrigger:has(+ :popover-open) { anchor-name: --open-action-menu; }
-.actionMenu, .usageBar {
+.actionMenu {
   inset: auto;
   margin: 0;
   border-radius: 14px;
@@ -747,8 +747,6 @@ h3 {
   background: var(--white);
   color: var(--text);
   box-shadow: 0 5px 24px #0002, 0 1px 4px #0001;
-}
-.actionMenu {
   -webkit-app-region: no-drag;
   position-anchor: --open-action-menu;
   top: calc(anchor(bottom) + 5px);
@@ -1026,10 +1024,12 @@ pre,
   padding: 12px 16px;
   width: min(760px, calc(100% - 60px));
 }
-.thread > .composer {
+.thread > .composer, .usageBar {
   width: min(760px, calc(100% - 36px));
+}
+.thread > .composer {
   border-radius: 24px;
-  margin: 8px auto 18px;
+  margin: 8px auto 0;
   padding: 12px;
   background: var(--white);
   box-shadow: 0 3px 16px #0000000a;
@@ -1049,7 +1049,7 @@ pre,
   padding: 2px 6px;
   margin-bottom: 6px;
 }
-.thread .composer :is(.send, .addTool, .modelUsage) {
+.thread .composer :is(.send, .addTool) {
   flex: none;
   width: 32px;
   height: 32px;
@@ -1066,21 +1066,18 @@ pre,
 .thread .composer .send:enabled:hover { opacity: .82; }
 .thread .composer .send svg { width: 18px; height: 18px; }
 .thread .composer .addTool { background: transparent; }
-.thread .composer :is(.modelUsage, .addTool, .modelTrigger:enabled):hover,
-.thread .composer :is(.modelUsage, .addTool):has(+ :popover-open) { background: var(--hover); color: var(--text); }
-.modelUsage { margin-right: -8px; anchor-name: --usage-button; }
+.thread .composer :is(.addTool, .modelTrigger:enabled):hover,
+.thread .composer .addTool:has(+ :popover-open) { background: var(--hover); color: var(--text); }
 .usageBar {
-  position-anchor: --usage-button;
-  bottom: calc(anchor(top) + 8px);
-  right: anchor(right);
-  position-try-fallbacks: flip-inline;
-  padding: 14px 16px;
-  color: var(--grey);
+  flex: none;
+  justify-content: center;
+  gap: 3px 16px;
+  margin: 6px auto 8px;
+  color: var(--sub);
   font-size: 12px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
-.usageBar:popover-open { display: grid; gap: 8px; }
 .usageBar span {
   display: inline-flex;
   align-items: center;

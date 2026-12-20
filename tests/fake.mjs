@@ -141,9 +141,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (!forms) throw Error('Form capability not advertised')
       question = id
       send({ method: 'elicitation/create', id: 901, params: {
-        sessionId: p.includes('wrong-session') ? 'other' : 'test', mode: 'form', message: '请确认实现方式',
-        requestedSchema: { type: 'object', properties: {
-          approach: { type: 'string', title: '布局', oneOf: [
+        sessionId: p.includes('wrong-session') ? 'other' : 'test', mode: 'form', message: '请选择布局',
+        requestedSchema: { type: 'object', description: '请确认实现方式', properties: {
+          approach: { type: 'string', title: '请选择布局', oneOf: [
             { const: 'grid', title: '网格', description: '适合图片展示' }, { const: 'list', title: '列表' },
           ] },
           platforms: { type: 'array', title: '平台', items: { type: 'string', enum: ['iOS', 'Android'] }, minItems: 1 },
