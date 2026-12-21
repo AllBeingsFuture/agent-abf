@@ -1,6 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mediaKind, replyTarget } from '../build/replyLinks.js'
+import { mediaKind, replyFileAction, replyTarget } from '../build/replyLinks.js'
+
+test('reply file actions use the decoded target and keep executable links identifiable', () => {
+  const action = href => replyFileAction(replyTarget(href).path)
+  assert.equal(action('./启动%20工具.COMMAND?rev=3#run'), 'run')
+  assert.equal(action('file:///workspace/Build/Test.app/'), 'run')
+  assert.equal(action('cover.PNG'), 'image')
+  assert.equal(action('demo.mov'), 'video')
+  assert.equal(replyFileAction('output.png', true), 'open')
+  for (const name of ['report.pdf', 'notes.md', 'guide.docx', 'data.xlsx', 'slides.pptx', 'table.csv',
+    'page.HTML', 'audio.mp3', 'clip.m4a', 'sound.wav', 'archive.zip', 'install.dmg', 'install.pkg'])
+    assert.equal(action(name), 'open', name)
+  for (const name of ['src/app.ts:20', 'test.py', 'build.sh', 'main.swift', 'config.yml', 'config.json',
+    '.env', 'settings.toml', 'Makefile', 'test.command.bak', 'index.html.js', 'unknown.xyz'])
+    assert.equal(action(name), 'quickLook', name)
+})
 
 test('media previews use the decoded file extension, ignoring fragments and query strings', () => {
   assert.equal(mediaKind(replyTarget('media/cover%201.PNG?rev=3').path), 'image')
@@ -22,5 +37,5 @@ test('reply links preserve web queries and decode workspace filenames', () => {
 test('reply links ignore malformed targets, unsupported protocols and parent paths', () => {
   for (const href of [null, '', '#heading', '//example.org', 'https://', 'https://user:pass@example.org',
     'data:text/plain,abc', 'javascript:alert(1)', 'file://host/test', 'custom://app', '%zz',
-    '../file', 'doc/%2e%2e/file', 'photo%00.png']) assert.equal(replyTarget(href), undefined, href)
+    '../file', 'doc/%2e%2e/file', '/workspace/hidden.command/.', 'photo%00.png']) assert.equal(replyTarget(href), undefined, href)
 })

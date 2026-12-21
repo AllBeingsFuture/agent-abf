@@ -1211,6 +1211,7 @@ export class Engine {
     }
     if (op === 'devserver') return devserver(t, d)
     if (desktop && op === 'fileReferences') return files(op, t, {})
+    if (desktop && op === 'replyPath') return files(op, t, d)
     if (['fileList', 'fileArtifacts', 'fileRead', 'fileSave', 'filePath'].includes(op))
       return files(op, t, d)
     if (op === 'teamAdd') {

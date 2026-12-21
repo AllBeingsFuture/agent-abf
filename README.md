@@ -148,7 +148,9 @@ Paste, drop, or select up to four images per message, each up to 20 MB. abf limi
 
 Click a sent thumbnail to view the image. Use the arrow keys to move between images in the same message and **Esc** to close. abf keeps the sent copy locally until you delete the session. Older messages may have only a thumbnail.
 
-Click a link in an assistant reply to open a web page in your default browser or preview a file in the current workspace. Local images and videos open in a compact viewer with a Show in Finder button. Other files and unsupported media use macOS Quick Look. Remote images load only when you click their links.
+Web links in assistant replies open in your default browser. In the current workspace, documents, web pages, audio, archives, disk images, installers and folders open with their default macOS app. Links to `.command` scripts and `.app` bundles show the actual filename and can run the item with one click. Only run items you trust.
+
+Local images and videos open in a compact viewer with a Show in Finder button. Source code, configuration files, unrecognized files and unsupported media use macOS Quick Look. Remote images load only when you click their links.
 
 Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
 

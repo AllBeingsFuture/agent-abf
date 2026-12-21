@@ -7,7 +7,7 @@ import { pollIntake } from './githubIntake.js'
 import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
-import { mediaKind, replyTarget, type ReplyMedia } from './replyLinks.js'
+import { replyFileAction, replyTarget, type ReplyMedia } from './replyLinks.js'
 import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
@@ -124,12 +124,18 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     if (target.url !== undefined) return shell.openExternal(target.url)
     if (!task.cwd) throw Error('当前会话的工作区不可用。')
     const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
-    const file = await send('filePath', { id: task.id, path }).catch(() => {
-      throw Error('无法预览文件，请确认文件仍在当前会话的工作区内。')
+    const { full, directory } = await send('replyPath', { id: task.id, path }).catch(() => {
+      throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
-    const kind = mediaKind(path)
-    if (kind && !d.quickLook) return { kind, path, src: pathToFileURL(file).href } satisfies ReplyMedia
-    if (!win.isDestroyed()) win.previewFile(file, basename(file))
+    const action = d.quickLook ? 'quickLook' : replyFileAction(path, directory)
+    if (action === 'image' || action === 'video')
+      return { kind: action, path, src: pathToFileURL(full).href } satisfies ReplyMedia
+    if (action === 'open' || action === 'run') {
+      const error = await shell.openPath(full)
+      if (error) throw Error('无法打开 ' + basename(full) + '：' + error)
+      return
+    }
+    if (!win.isDestroyed()) win.previewFile(full, basename(full))
     return
   }
   if (op === 'fileReferences') return send(op, { id: d.id })

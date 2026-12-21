@@ -5,6 +5,19 @@ export function mediaKind(path: string): ReplyMedia['kind'] | undefined {
   if (/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi)$/i.test(path)) return 'video'
 }
 
+const documents = /\.(?:pdf|txt|md|markdown|rtfd?|epub|docx?|xlsx?|pptx?|pages|numbers|key|odt|ods|odp|csv|tsv)$/i
+const webPage = /\.(?:html?|xhtml|webarchive)$/i
+const audio = /\.(?:mp3|m4[ab]|aac|wav|aiff?|flac|ogg|opus|caf)$/i
+const archive = /\.(?:zip|7z|rar|tar|tgz|gz|bz2|xz)$/i
+
+// Open known deliverables like Finder. Keep source, configuration and unknown files in Quick Look.
+export function replyFileAction(path: string, directory = false) {
+  if (/\.(?:command|app)$/i.test(path)) return 'run'
+  if (directory || documents.test(path) || webPage.test(path) || audio.test(path) || archive.test(path) ||
+      /\.(?:dmg|pkg)$/i.test(path)) return 'open'
+  return mediaKind(path) ?? 'quickLook'
+}
+
 // Recheck the destination in the main process before opening it.
 export function replyTarget(href: unknown) {
   if (typeof href !== 'string' || href.length > 8192 || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return
@@ -17,8 +30,9 @@ export function replyTarget(href: unknown) {
     const local = href.replace(/^file:\/\/(?=\/)/i, '').split(/[?#]/, 1)[0]
     const decoded = decodeURIComponent(local).replace(/^(?:\.\/)+/, '')
     if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(decoded) || /[\\\p{Cc}]/u.test(decoded)) return
-    const path = decoded.replace(/:\d+(?::\d+)?$/, '')
-    if (!path || path.split('/').includes('..')) return
+    const path = decoded.replace(/:\d+(?::\d+)?$/, '').replace(/\/+$/, '')
+    // Keep the displayed filename consistent with the path resolved in the main process.
+    if (!path || path.split('/').some(part => part === '.' || part === '..')) return
     return { path }
   } catch {
     return

@@ -41,9 +41,21 @@ test('workspace paths reject traversal, symlinks, hard links and .git', async (c
   await link(outside, join(t.cwd, 'copy'))
   await mkdir(join(t.cwd, '.git'))
   await writeFile(join(t.cwd, '.git', 'config'), 'private')
-  for (const path of ['../outside', outside, 'link/outside', 'copy', '.git/config'])
+  for (const path of ['../outside', outside, 'link/outside', 'copy', '.git/config']) {
     await assert.rejects(files('fileRead', t, { path }))
+    await assert.rejects(files('replyPath', t, { path }))
+  }
   await assert.rejects(files('fileList', t, { path: 'link' }))
+})
+
+test('reply links accept workspace folders and bundles without changing file-only operations', async ctx => {
+  const t = await fixture(ctx)
+  await mkdir(join(t.cwd, 'Demo.app'))
+  await writeFile(join(t.cwd, 'Demo.command'), '')
+  assert.equal((await files('replyPath', t, { path: 'Demo.app' })).directory, true)
+  assert.equal((await files('replyPath', t, { path: 'Demo.command' })).directory, false)
+  await assert.rejects(files('filePath', t, { path: 'Demo.app' }))
+  await assert.rejects(files('fileRead', t, { path: 'Demo.app' }))
 })
 
 test('workspace mentions enumerate local names and skill entry points without reading hidden data or following links', async ctx => {

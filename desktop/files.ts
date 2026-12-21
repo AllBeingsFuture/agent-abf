@@ -13,17 +13,24 @@ const ignored = new Set(['node_modules', 'vendor', 'target', '__pycache__'])
 const valid = (name: string) => name && name !== '.' && name !== '..' &&
   name.toLowerCase() !== '.git' && !name.includes('\0')
 
-async function checked(root: string, path: string, directory = false) {
-  if (directory && path === '') return root
+async function checkedItem(root: string, path: string) {
+  if (path === '') return { full: root, directory: true }
   if (typeof path !== 'string' || !path.split('/').every(valid)) throw Error('文件路径无效')
   let full = root
+  let info
   for (const name of path.split('/')) {
     full = join(full, name)
-    if ((await lstat(full)).isSymbolicLink()) throw Error('不支持符号链接')
+    info = await lstat(full)
+    if (info.isSymbolicLink()) throw Error('不支持符号链接')
   }
-  const info = await lstat(full)
-  if (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1)
+  if (!info || (!info.isDirectory() && (!info.isFile() || info.nlink !== 1)))
     throw Error('仅支持普通文件和目录')
+  return { full, directory: info.isDirectory() }
+}
+
+async function checked(root: string, path: string, directory = false) {
+  const { full, directory: isDirectory } = await checkedItem(root, path)
+  if (isDirectory !== directory) throw Error('仅支持普通文件和目录')
   return full
 }
 
@@ -134,6 +141,7 @@ async function accessWorkspace(op: string, t: Task, d: any) {
   if (op === 'fileList') return list(root, path ?? '', 'folder')
   if (op === 'fileArtifacts') return list(root, '', 'artifacts')
   if (op === 'fileReferences') return references(root)
+  if (op === 'replyPath') return checkedItem(root, path)
   if (op === 'filePath') return checked(root, path)
   if (op === 'fileRead') return read(root, path)
   if (op !== 'fileSave') throw Error('未知操作')

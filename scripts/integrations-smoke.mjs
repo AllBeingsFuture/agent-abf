@@ -145,12 +145,15 @@ try {
   assert.ok(cwd.startsWith(dir + '/'))
   const file = join(cwd, 'build/ui-check/typography.png')
   const clip = join(cwd, 'build/ui-check/demo clip.mp4')
+  const command = join(cwd, 'build/ui-check/启动 工具.command')
   mkdirSync(join(cwd, 'build/ui-check'), { recursive: true })
   writeFileSync(file, Buffer.from(png, 'base64'))
   writeFileSync(clip, 'unsupported video')
+  writeFileSync(command, '')
   await app.evaluate(({ BrowserWindow, shell }) => {
     globalThis.opened = []
     shell.showItemInFolder = path => globalThis.opened.push(['reveal', path])
+    shell.openPath = async path => { globalThis.opened.push(['open', path]); return '' }
     BrowserWindow.getAllWindows()[0].previewFile = path => globalThis.opened.push(path)
     shell.openExternal = async url => { globalThis.opened.push(url) }
   })
@@ -175,8 +178,11 @@ try {
   await media.getByText('用系统快速查看打开').click()
   await media.getByTitle('关闭预览').click()
   await page.getByRole('link', { name: 'https://example.invalid/docs' }).press('Enter')
-  for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length < 3); i++) await delay(20)
-  assert.deepEqual(await app.evaluate(() => globalThis.opened), [['reveal', realpathSync(clip)], realpathSync(clip), 'https://example.invalid/docs'])
+  await page.getByRole('link', { name: '运行 启动 工具.command' }).click()
+  for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length < 4); i++) await delay(20)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [
+    ['reveal', realpathSync(clip)], realpathSync(clip), 'https://example.invalid/docs', ['open', realpathSync(command)],
+  ])
   for (const href of ['../outside', join(dir, 'relay.db'), 'javascript:alert(1)', 'file://remote/file'])
     await assert.rejects(call('openReplyLink', { id: task, href }))
   console.log('Reply links preview local media inline and open Finder, Quick Look and web links on request')

@@ -1,20 +1,23 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { mediaKind, replyTarget } from '../desktop/replyLinks'
+import { mediaKind, replyFileAction, replyTarget } from '../desktop/replyLinks'
 
 const OpenLink = createContext<((href: string) => void) | null>(null)
 
 function Link({ href, children, image }: { href?: string; children: ReactNode; image?: boolean }) {
   const open = useContext(OpenLink)
-  if (!href || !open) return <span>{children}</span>
   const target = replyTarget(href)
-  const media = image || (target && mediaKind(target.path ?? new URL(target.url).pathname))
-  return <a className={media ? 'replyLink mediaLink' : 'replyLink'} href={href} title={href} onClick={event => {
+  if (!href || !open || !target) return <span>{children}</span>
+  const action = target.path !== undefined ? replyFileAction(target.path) : mediaKind(new URL(target.url).pathname)
+  const media = action === 'image' || action === 'video' || (image && action !== 'run')
+  // Show the actual name even if a Markdown label disguises a script or application.
+  const executable = action === 'run' && target.path?.split('/').at(-1)
+  return <a className={media ? 'replyLink mediaLink' : 'replyLink'} href={href} title={executable ? target.path : href} onClick={event => {
     event.preventDefault()
     open(href)
   }}>
-    <OpenLink value={null}>{children}</OpenLink>
+    <OpenLink value={null}>{executable ? <>运行 <bdi>{executable}</bdi></> : children}</OpenLink>
   </a>
 }
 
