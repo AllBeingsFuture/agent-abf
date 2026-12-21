@@ -70,13 +70,15 @@ npm start
 | `npm run test:ui` | Opens isolated test windows and exercises the desktop workflows listed below. |
 | `npm run build` | Compiles the desktop process, checks the renderer types and builds the UI. |
 | `npm run package` | Builds the app and creates `release/abf.pkg` for Apple Silicon without opening Installer. |
-| `npm run install:mac` | Builds the same package and opens it in macOS Installer for a new installation or an upgrade. |
+| `npm run install:mac` | Builds the package and installs it in place with macOS administrator approval. |
 
 The UI suite uses temporary profiles, mock adapter packages, a local web server and a simulated GitHub CLI. It exercises the Electron window, IPC, agent settings, editor, teams, schedules, preview, archives, and shutdown. The packaging script includes compiled modules for the current desktop sources and excludes local test profiles.
 
 ### Installing and upgrading on macOS
 
-Finish active tasks and quit abf before installing. Run `npm run install:mac` or double-click an existing `release/abf.pkg`, then follow Installer’s prompts. No dragging is needed. Each install replaces `/Applications/abf.app`, including rebuilds of the same version. It does not remove copies elsewhere or change the data directory. Launch the copy in Applications afterward.
+Finish active tasks, quit abf and run `npm run install:mac` in Terminal. Authorize the system installer if prompted. Only the installer runs with administrator privileges. It upgrades `/Applications/abf.app` in place, even for the same version. The command checks the installed entry files and never force-quits abf. You can also double-click the latest `release/abf.pkg` to use the macOS Installer UI.
+
+Each build replaces the single current installer after packaging succeeds. Temporary app bundles are removed on completion, errors and normal cancellation. No versioned copies or archives are created. The installer does not search other directories for old copies or modify chat history, settings or either data directory below.
 
 Set `ABF_PACKAGE_OUT` to change the output directory, not the installation destination. The app is ad hoc signed; the local installer is unsigned and not notarized.
 

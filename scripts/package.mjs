@@ -1,5 +1,5 @@
 import { packager } from '@electron/packager'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve, join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -37,6 +37,8 @@ async function buildApp(stage) {
     appBundleId: bundleId,
     extendInfo: { NSMicrophoneUsageDescription: 'abf 使用麦克风录制语音，录音结束后交给所选语音服务转写为草稿。' },
     out: stage,
+    // Keep the Electron template and intermediate bundles inside our own cleanup boundary.
+    tmpdir: stage,
     platform: 'darwin',
     arch: 'arm64',
     asar: false,
@@ -109,15 +111,38 @@ const output = resolve(process.env.ABF_PACKAGE_OUT || 'release')
 const installer = join(output, 'abf.pkg')
 mkdirSync(output, { recursive: true })
 const stage = mkdtempSync(join(output, '.abf-'))
+const cleanup = () => rmSync(stage, { recursive: true, force: true, maxRetries: 3 })
+// finally covers exceptions, not the default action of these signals.
+for (const [signal, status] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.once(signal, () => {
+    cleanup()
+    process.exit(status)
+  })
+}
 try {
   const app = await buildApp(stage)
   // Publish only the finished installer, leaving the previous one intact on failure.
   renameSync(buildInstaller(app, stage), installer)
 } finally {
-  rmSync(stage, { recursive: true, force: true })
+  cleanup()
 }
 
 console.log(installer)
-if (process.argv.includes('--open')) {
+if (process.argv.includes('--install')) {
+  // The command-line installer has no interactive must-close dialog. Never force quit.
+  const running = spawnSync('/usr/bin/pgrep', ['-x', 'abf'])
+  if (running.status === 0) throw Error('Quit abf before installing the update.')
+  if (running.status !== 1) throw running.error ?? Error('Cannot check whether abf is running.')
+  // Elevate only the system installer, never npm, the build or the application.
+  execFileSync('/usr/bin/sudo', ['/usr/sbin/installer', '-pkg', installer, '-target', '/'], {
+    stdio: 'inherit',
+  })
+  const installed = '/Applications/abf.app'
+  for (const file of ['build/main.js', 'dist/index.html']) {
+    if (!readFileSync(join(installed, 'Contents/Resources/app', file)).equals(readFileSync(file)))
+      throw Error('Installed abf does not match this build: ' + file)
+  }
+  console.log('Installed ' + installed)
+} else if (process.argv.includes('--open')) {
   execFileSync('open', ['-b', 'com.apple.installer', installer], { stdio: 'inherit' })
 }
