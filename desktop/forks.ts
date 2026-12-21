@@ -1,7 +1,7 @@
 import type { Agent, Message, Project, Task, Workflow } from './shared.js'
 import { browserReply } from './browserCompletion.js'
 import { git } from './git.js'
-import { isCodexMode, type CodexMode } from './permissions.js'
+import { chatMode, isCodexMode, type CodexMode } from './permissions.js'
 
 type Source = { task: Task; project: Project }
 type Query = { index: number; head?: string; chat: boolean; agent: string; text: string; mode?: CodexMode }
@@ -60,7 +60,8 @@ export async function forkSession(engine: {
       engine.busy.has(t.id) || engine.jobs.has(t.id)) throw Error('会话状态已变化，请重试。')
   engine.agent(agent)
   const next = engine.create(chat ? 'chat' : t.project, agent, '分支 · ' + text, text, 'worker', {
-    executor: agent, codexMode: mode ?? 'workspace-write', rules: chat ? undefined : t.workflow?.rules,
+    executor: agent, codexMode: chat ? chatMode(mode) : mode ?? 'workspace-write',
+    rules: chat ? undefined : t.workflow?.rules,
     workerRules: chat ? undefined : t.workflow?.workerRules,
     baseBranch: chat ? undefined : t.base,
   })

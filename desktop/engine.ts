@@ -5,7 +5,7 @@ import { AgentActivity } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
-import { defaultTaskMode, initialCodexMode, isCodexMode, readMode } from './permissions.js'
+import { chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
@@ -25,6 +25,7 @@ import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync } from 'node:fs'
 import { Link, macPath, deadline, ToolInterruption } from './acp.js'
 import { cliPath, discover } from './discovery.js'
@@ -35,6 +36,8 @@ import type { Workflow, State, Task, Phase, Project, UserMessage } from './share
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
+// ACP requires an absolute launch directory. Never make the home folder or app data a writable chat root.
+const chatLaunchDir = process.platform === 'darwin' ? '/var/empty' : tmpdir()
 const emptyTaskTitle = (seq: number) => '新任务 ' + seq
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined> }
 export class Engine {
@@ -92,6 +95,8 @@ export class Engine {
       }
     }
     for (const t of this.state.tasks) {
+      // Detach legacy chat folders without moving or deleting any of their files.
+      if (t.project === 'chat') t.cwd = ''
       t.questions = []
       if (t.phase !== 'plan' && !(t.phase === 'ready' && t.teamTemplate)) delete t.steps
       for (const key of ['setupRun', 'testRun'] as const) {
@@ -130,7 +135,7 @@ export class Engine {
     return t
   }
   project(id: string): State['projects'][number] {
-    if (id === 'chat') return { id, name: '独立聊天', path: join(this.dir, 'chats'), base: '' }
+    if (id === 'chat') return { id, name: '独立聊天', path: '', base: '' }
     const p = this.state.projects.find((x) => x.id === id)
     if (!p) throw Error('请先选择项目')
     return p
@@ -227,6 +232,7 @@ export class Engine {
     return t
   }
   private sessionInstructions(t: Task) {
+    if (t.project === 'chat') return prompts.chat
     const roleRules = t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
     return [
       t.workflow?.rules && prompts.projectRules + t.workflow.rules,
@@ -251,9 +257,10 @@ export class Engine {
     delete t.rewindPoints
     const timeline = rewindable(t) ? new Timeline(t) : undefined
     let lastMessageId: string | undefined
+    const cwd = t.project === 'chat' ? chatLaunchDir : t.cwd
     const link = new Link(
       this.agent(t.agent),
-      t.cwd,
+      cwd,
       this.root,
       this.host,
       {
@@ -391,7 +398,7 @@ export class Engine {
     const newChat = !t.session && !t.controls && !t.parent && !t.scheduleId
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
-    const info = await link.start(t.cwd, t.session, this.sessionInstructions(t))
+    const info = await link.start(cwd, t.session, this.sessionInstructions(t))
     Object.assign(t, info)
     t.supportsResume = link.load
     if (wanted && wanted !== t.model && info.models.some((x) => x.id === wanted)) {
@@ -548,7 +555,7 @@ export class Engine {
     }
   }
   private separateCoordinator(t: Task) {
-    if (t.project === 'chat' || this.project(t.project).base || !t.coordinating) return
+    if (this.project(t.project).base || !t.coordinating) return
     const path = join(this.dir, 'coordinators', t.id)
     if (path === t.cwd) return
     mkdirSync(path, { recursive: true, mode: 0o700 })
@@ -577,18 +584,10 @@ export class Engine {
     t.updated = Date.now()
     this.save()
     try {
-      if (t.project === 'chat' && !t.cwd) {
-        const path = join(this.dir, 'chats', t.id)
-        mkdirSync(path, { recursive: true, mode: 0o700 })
-        t.cwd = path
+      if (t.project !== 'chat') {
+        this.separateCoordinator(t)
+        await workspace(t, this.project(t.project), this.dir, t.after ? this.task(t.after) : undefined)
       }
-      this.separateCoordinator(t)
-      await workspace(
-        t,
-        this.project(t.project),
-        this.dir,
-        t.after ? this.task(t.after) : undefined,
-      )
       if (!active(t.phase)) return
       // Setup belongs to a worker checkout, never to a planner or imported PR.
       if (t.role === 'worker' && t.branch && !t.github && t.workflow?.setupCommand && t.setupRun?.status !== 'passed') {
@@ -618,7 +617,10 @@ export class Engine {
         text = teamPrompt(this.state, t, token) + prompts.original +
           (request || leader.messages[0]).text.slice(0, 4000) + prompts.request + text
       }
-      if (autoToken) text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), !!t.branch || t.project === 'chat') + prompts.task + text
+      if (autoToken) {
+        const scope = t.project === 'chat' ? 'chat' : t.branch ? 'worktree' : 'folder'
+        text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope) + prompts.task + text
+      }
       const images = this.attachments.load(t.id, t.pendingImages)
       let usage
       try {
@@ -1011,7 +1013,7 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       if (!text) throw Error('请输入消息。')
-      const chat = this.create('chat', d.agent, '', text)
+      const chat = this.create('chat', d.agent, '', text, 'worker', { codexMode: chatMode(d.mode) })
       if (d.auto) {
         chat.auto = {}
         chat.manual = true

@@ -1,12 +1,12 @@
 import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { Engine } from '../build/engine.js'
 
-test('independent chats have distinct folders and safe session management', async ctx => {
+test('independent chats have no workspace and retain separate session management', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chats-'))
   const engine = new Engine(dir, offline(dir), process.execPath, () => {})
   ctx.after(() => {
@@ -24,8 +24,16 @@ test('independent chats have distinct folders and safe session management', asyn
   const change = (action, extra = {}) => engine.command('session', { id: b.id, action, ...extra })
   await assert.rejects(change('archive'), /等待当前任务/)
   assert.equal(engine.state.projects.length, 0)
-  assert.notEqual(a.cwd, b.cwd)
-  assert.equal(b.cwd, resolve(dir, 'chats', b.id))
+  assert.equal(engine.project('chat').path, '')
+  for (const t of [a, b]) {
+    assert.equal(t.cwd, '')
+    assert.equal(t.branch, '')
+    assert.equal(await engine.command('path', { id: t.id }), '')
+    await assert.rejects(engine.command('fileList', { id: t.id }), /工作目录不可用/)
+    await assert.rejects(engine.command('fileReferences', { id: t.id }, true), /工作目录不可用/)
+  }
+  assert.equal(existsSync(resolve(dir, 'chats')), false)
+  assert.equal(existsSync(resolve(dir, 'trees')), false)
   for (let i = 0; i < 160 && engine.jobs.size; i++)
     await new Promise(resolve => setTimeout(resolve, 50))
   assert.equal(b.messages.at(-1).text, 'local result')
@@ -50,7 +58,7 @@ test('independent chats have distinct folders and safe session management', asyn
   await assert.rejects(change('delete'))
   await change('delete', { confirm: b.id })
   assert.throws(() => engine.task(b.id))
-  assert.ok(existsSync(b.cwd))
+  assert.equal(existsSync(resolve(dir, 'chats')), false)
   assert.equal(engine.task(a.id), a)
   assert.equal(engine.state.lastSeq, b.seq)
 })
@@ -83,21 +91,79 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
     const starts = requests.filter(r => ['session/new', 'session/load', 'session/resume'].includes(r.method))
     assert.deepEqual(starts.map(r => r.method), ['session/new', mode === 'resume-only' ? 'session/resume' : 'session/load'])
     assert.equal(starts[1].params.sessionId, 'test')
+    assert.ok(isAbsolute(starts[0].params.cwd))
     assert.equal(starts[0].params.cwd, starts[1].params.cwd)
+    assert.equal(engine.task(id).cwd, '')
+    assert.equal(existsSync(resolve(dir, 'chats')), false)
     const texts = requests.filter(r => r.method === 'session/prompt').map(r => r.params.prompt[0].text)
     assert.deepEqual(texts.slice(1), ['??', '继续'])
     if (mode === 'modern') {
       assert.equal(texts[0], '你好')
       for (const { params } of starts) {
         assert.equal(params.systemPrompt.mode, 'append')
-        assert.match(params.systemPrompt.content[0].text, /Work only in the current working directory/)
+        assert.match(params.systemPrompt.content[0].text, /standalone chat.*original paths/)
+        assert.doesNotMatch(params.systemPrompt.content[0].text, /Work only in|isolated Git worktree/)
       }
     } else {
-      assert.match(texts[0], /^Work only in the current working directory.*\n\n你好$/)
+      assert.match(texts[0], /standalone chat.*original paths.*\n\n你好$/)
+      assert.doesNotMatch(texts[0], /Work only in|isolated Git worktree/)
       assert.ok(starts.every(r => !r.params.systemPrompt))
     }
   })
 }
+
+test('folder references stay in the message, not a checkout or a permission grant', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-paths-'))
+  const engine = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const folder = resolve(dir, 'Desktop', 'agent-abf')
+  mkdirSync(folder, { recursive: true })
+  const text = 'Reference paths\n' + JSON.stringify(folder) + '\n修改原文件'
+  const chat = mode => engine.command('chat', { agent: 'codex', text, mode })
+  await assert.rejects(chat('workspace-write'), /权限模式/)
+  const first = await chat()
+  const read = await chat('read-only')
+  const full = await chat('agent-full-access')
+  for (let i = 0; i < 200 && engine.jobs.size; i++) await new Promise(resolve => setTimeout(resolve, 25))
+  for (const [id, expected] of [[first, 'agent'], [read, 'read-only'], [full, 'agent-full-access']]) {
+    const t = engine.task(id)
+    assert.equal(t.phase, 'review', t.error)
+    assert.equal(t.cwd, '')
+    assert.equal(t.controls.find(c => c.kind === 'mode').value, expected)
+    assert.ok(t.messages.at(-1).text.endsWith(text))
+  }
+  assert.deepEqual(engine.state.projects, [])
+  assert.equal(existsSync(resolve(dir, 'chats')), false)
+})
+
+test('restored chats detach old folders without deleting files or requiring the folder to exist', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-legacy-chat-'))
+  const open = () => new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
+  let engine = open()
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const old = engine.create('chat', 'codex', 'Existing', 'first')
+  const folder = resolve(dir, 'chats', old.id)
+  mkdirSync(folder, { recursive: true })
+  const file = resolve(folder, 'keep.txt')
+  writeFileSync(file, 'keep')
+  Object.assign(old, { cwd: folder, session: 'session', phase: 'review',
+    controls: [{ kind: 'mode', value: 'read-only' }] })
+  const missing = engine.create('chat', 'codex', 'Missing', 'second')
+  Object.assign(missing, { cwd: resolve(dir, 'chats', missing.id), phase: 'review' })
+  engine.shutdown()
+  engine.db.close()
+  engine = open()
+  for (const { id } of [old, missing]) {
+    assert.equal(engine.task(id).cwd, '')
+    await engine.command('send', { id, text: 'continue' })
+  }
+  for (let i = 0; i < 200 && engine.jobs.size; i++) await new Promise(resolve => setTimeout(resolve, 25))
+  assert.equal(engine.task(old.id).messages[0].text, 'first')
+  assert.equal(engine.task(old.id).controls.find(c => c.kind === 'mode').value, 'read-only')
+  assert.equal(engine.task(missing.id).phase, 'review')
+  assert.equal(existsSync(missing.cwd), false)
+  assert.equal(readFileSync(file, 'utf8'), 'keep')
+})
 
 test('upgrade keeps history without launching old providers, queued messages or team work', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-upgrade-'))

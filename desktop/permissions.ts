@@ -8,6 +8,18 @@ export const codexModes = {
   'read-only': { name: '只读', detail: '只读访问，需额外授权的操作会被拒绝。' },
 }
 export type CodexMode = keyof typeof codexModes
+export const defaultChatMode = 'agent'
+export const chatModes = {
+  agent: { name: '自动审核', detail: '由 Codex 自动审核文件修改等额外权限请求。' },
+  'read-only': codexModes['read-only'],
+  'agent-full-access': codexModes['agent-full-access'],
+}
+
+export function chatMode(mode: unknown = defaultChatMode) {
+  if (!isCodexMode(mode) || !Object.hasOwn(chatModes, mode)) throw Error('独立聊天的 Codex 权限模式无效。')
+  return mode
+}
+
 export function readMode(mode: SessionControl) {
   return ['read-only', 'plan', 'read'].find(id => mode.options.some(o => o.id === id))
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { launch, waitForPhase } from './desktop-fixture.mjs'
 
@@ -26,6 +26,11 @@ try {
   writeFileSync(large, '')
   truncateSync(large, 21 * 1024 * 1024)
   await page.locator('.newChat textarea').waitFor()
+  const mode = page.getByLabel('Codex 权限')
+  assert.equal(await mode.inputValue(), 'agent')
+  await mode.selectOption('agent-full-access')
+  assert.match(await page.locator('.newChat > p').textContent(), /无需审批/)
+  await mode.selectOption('read-only')
   await drop([folder])
   const reference = 'Reference paths\n' + JSON.stringify(folder)
   assert.equal(await input.inputValue(), reference + '\n')
@@ -33,6 +38,16 @@ try {
   await input.press('Enter')
   await waitForPhase(page)
   assert.equal(await page.locator('.userTurn .user').innerText(), reference)
+
+  const { tasks: [chat], projects } = await page.evaluate(() => window.relay.call('state'))
+  assert.equal(chat.cwd, '')
+  assert.equal(chat.workflow.codexMode, 'read-only')
+  assert.equal(projects.length, 0)
+  assert.equal(existsSync(join(dir, 'chats')), false)
+  assert.equal(await page.getByTitle('切换工作区视图').count(), 0)
+  assert.doesNotMatch(await input.getAttribute('title'), /工作区/)
+  await input.fill('@')
+  assert.equal(await page.getByLabel('工作区引用').count(), 0)
 
   const nested = join(folder, 'images.png')
   const file = join(folder, '文档 "1".txt')
@@ -49,7 +64,7 @@ try {
   await drop([large])
   assert.match(await page.locator('.toast').innerText(), /20 MB/)
   assert.equal(await page.locator('.draftThumb').count(), 1)
-  console.log('Folder references, mixed file drops and image size limits OK')
+  console.log('Standalone chat: no workspace, permission choice, folder references and mixed drops OK')
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

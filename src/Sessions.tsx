@@ -87,10 +87,10 @@ function ArchivedSession({ t, call, open, state, project }: Props & { t: Task; p
       </button>
       <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
       {t.archived ? <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
-        : <button title="结束会话并允许清理工作区" onClick={() => run('archive')}><Archive size={16} />完成归档</button>}
+        : <button title={t.branch ? '结束会话并允许清理工作区' : '结束会话'} onClick={() => run('archive')}><Archive size={16} />完成归档</button>}
     </div>
     {deleting && <div className="row">
-      <span className="spacer">永久删除本地会话和附件？工作目录及文件会保留。</span>
+      <span className="spacer">永久删除本地会话和附件？{t.cwd && '工作目录及文件会保留。'}</span>
       <button onClick={() => confirm(false)}>取消</button>
       <button className="deleteSession" onClick={() => run('delete')}>确认删除</button>
     </div>}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { GitFork, X } from 'lucide-react'
 import type { Agent, Message, Task } from '../desktop/shared'
-import { codexModes, type CodexMode } from '../desktop/permissions'
+import { chatModes, codexModes, defaultChatMode, type CodexMode } from '../desktop/permissions'
 import './fork.css'
 
 type Options = { history: Message[]; head: string; dirty: boolean }
@@ -18,6 +18,8 @@ export function Fork({ task, index, agents, close, open }: {
   const [agent, choose] = useState(() => agents.find(a => a.id === task.agent)?.id ?? '')
   const [mode, setMode] = useState<CodexMode>('workspace-write')
   const [chat, setChat] = useState(false)
+  const modes: Partial<typeof codexModes> = chat ? chatModes : codexModes
+  const permission = chat && mode === 'workspace-write' ? defaultChatMode : mode
   const [text, edit] = useState('')
   const [error, fail] = useState('')
   const [saving, wait] = useState(false)
@@ -36,7 +38,7 @@ export function Fork({ task, index, agents, close, open }: {
     if (saving || !agent || !text.trim() || !options) return
     wait(true)
     try {
-      open(await window.relay.call('fork', { id, index, text, mode, agent, chat, head: options.head }))
+      open(await window.relay.call('fork', { id, index, text, mode: permission, agent, chat, head: options.head }))
     } catch (e: any) {
       fail(e.message.replace(/^.*?Error: /, ''))
       wait(false)
@@ -53,10 +55,10 @@ export function Fork({ task, index, agents, close, open }: {
           <summary>查看将交给新 Agent 的 {options.history.length} 条对话文本 · AG-{task.seq}</summary>
           <pre>{options.history.map(m => (m.role === 'user' ? '你' : 'Agent') + ' · ' + m.text).join('\n\n')}</pre>
         </details>
-        <label>工作区
+        <label>分支类型
           <select value={chat ? 'chat' : 'git'} disabled={saving} onChange={e => setChat(e.target.value === 'chat')}>
             {options.head && <option value="git">新 Git 工作区 · 当前提交 {options.head.slice(0, 8)}</option>}
-            <option value="chat">独立聊天 · 空目录</option>
+            <option value="chat">独立聊天 · 无工作区</option>
           </select>
         </label>
         <p className={options.dirty && !chat ? 'hint dirty' : 'hint'}>{chat
@@ -71,12 +73,12 @@ export function Fork({ task, index, agents, close, open }: {
             </select>
           </label>
           {agent === 'codex' && <label className="spacer">Codex 权限
-            <select value={mode} disabled={saving} onChange={e => setMode(e.target.value as CodexMode)}>
-              {Object.entries(codexModes).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
+            <select value={permission} disabled={saving} onChange={e => setMode(e.target.value as CodexMode)}>
+              {Object.entries(modes).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
             </select>
           </label>}
         </div>
-        {agent && <p className="hint">{agent === 'codex' ? codexModes[mode].detail : '权限取决于适配器，请确认所选 Agent 可信。'}</p>}
+        {agent && <p className="hint">{agent === 'codex' ? modes[permission]?.detail : '权限取决于适配器，请确认所选 Agent 可信。'}</p>}
         <textarea placeholder="在这个分支里尝试什么？" aria-label="分支指令" value={text}
           maxLength={24000} onChange={e => edit(e.target.value)} disabled={saving} autoFocus />
         <button className="primary" disabled={saving || !agent || !text.trim()}>创建分支并发送</button>

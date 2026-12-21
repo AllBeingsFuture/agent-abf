@@ -152,7 +152,7 @@ Long conversations open at the latest messages. Click **Show Earlier Messages** 
 - **Rewind or fork.** If the adapter provides a checkpoint, select **Rewind Before This Turn** on a user message while the executor is idle. The original messages remain in the local record. Rewinding leaves workspace files, Git state, and external actions unchanged. If rewind is unavailable, you can still fork from a reply.
 - **Model settings.** Use the selector by the send button to choose a model and reasoning level when supported by the adapter. In older Codex sessions, opening the selector loads missing settings.
 
-Standalone chats use dedicated local directories. The agent still has the permissions granted to it on your Mac.
+Standalone chats do not create a workspace, a Git branch or a copy of your files. When you request a change, the agent works on the original paths you specify, subject to its permissions. New Codex chats default to Auto Review. Choose Read Only or Full Access before sending if needed. Older chat directories are left on disk, not reopened as workspaces.
 
 ### Images and files
 
