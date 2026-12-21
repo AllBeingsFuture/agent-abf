@@ -29,8 +29,11 @@ export function replyTarget(href: unknown) {
     }
     const local = href.replace(/^file:\/\/(?=\/)/i, '').split(/[?#]/, 1)[0]
     const decoded = decodeURIComponent(local).replace(/^(?:\.\/)+/, '')
-    if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(decoded) || /[\\\p{Cc}]/u.test(decoded)) return
+    if (decoded.startsWith('//') || /[\\\p{Cc}]/u.test(decoded)) return
     const path = decoded.replace(/:\d+(?::\d+)?$/, '').replace(/\/+$/, '')
+    // README.md:13 looks like a URI. Only allow it if removing the location leaves the filename itself.
+    const scheme = /^([a-z][\w+.-]*):/i.exec(decoded)?.[1]
+    if (scheme && (scheme !== path || !/\.\w+$/.test(path))) return
     // Keep the displayed filename consistent with the path resolved in the main process.
     if (!path || path.split('/').some(part => part === '.' || part === '..')) return
     return { path }
