@@ -8,7 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { Engine } from '../build/engine.js'
 import { Timeline } from '../build/rewind.js'
 
-async function fixture(ctx) {
+async function fixture(ctx, withFolder = false) {
   const dir = mkdtempSync(join(tmpdir(), 'abf-rewind-'))
   const log = join(dir, 'trace.ndjson')
   const e = new Engine(dir, offline(dir, ['--record', log]), process.execPath, () => {})
@@ -18,7 +18,8 @@ async function fixture(ctx) {
     e.db.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const id = await e.command('chat', { agent: e.state.agents.at(-1).id, text: 'rewind-test 1' })
+  const project = withFolder ? await e.command('add', { path: dir }) : undefined
+  const id = await e.command(project ? 'create' : 'chat', { project, agent: e.state.agents.at(-1).id, text: 'rewind-test 1' })
   const t = e.task(id)
   const call = (op, d) => e.command(op, { id, ...d }, true)
   async function send(text) {
@@ -32,7 +33,7 @@ async function fixture(ctx) {
 }
 
 test('rewind uses the provider cursor, preserves files and history, never replays a prompt or crosses task IDs', async ctx => {
-  const { e, t, id, call, send, trace } = await fixture(ctx)
+  const { e, t, id, call, send, trace } = await fixture(ctx, true)
   await send('rewind-test 2')
   const stale = { ...t.rewindPoints[0], updated: t.updated }
   await send('rewind-test 3')

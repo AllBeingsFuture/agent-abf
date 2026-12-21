@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launch, waitForPhase } from './desktop-fixture.mjs'
+import { addFolder, launch, waitForPhase } from './desktop-fixture.mjs'
 
 const server = createServer((req, res) => {
   if (req.url === '/redirect')
@@ -45,8 +45,9 @@ try {
   })
   const call = (op, data) => page.evaluate(([op, data]) => window.relay.call(op, data), [op, data])
   const agent = 'codex'
-  const first = await call('chat', { agent, text: 'First preview' })
-  const second = await call('chat', { agent, text: 'Second preview' })
+  const project = await addFolder(app, page, dir)
+  const first = await call('create', { project, agent, text: 'First preview' })
+  const second = await call('create', { project, agent, text: 'Second preview' })
   await waitForPhase(page)
   const preview = (id, action, options) => call('preview', { id, action, ...options })
   async function until(id, check) {
@@ -145,7 +146,7 @@ try {
   assert.deepEqual((await preview(second, 'deleteProfile', { name: 'Fixture' })).profiles, [])
   // Use the real renderer bounds, disappear behind a popover, and drive the hidden
   // WebContentsView from a desktop follow-up through the offline ACP fixture.
-  await page.locator('.sidebarSession').getByText('Second preview', { exact: true }).click()
+  await page.locator('.projectName').click()
   await workspaceView(page, '预览')
   await page.getByLabel('本地地址').fill(origin + '/start')
   await page.getByLabel('本地地址').press('Enter')

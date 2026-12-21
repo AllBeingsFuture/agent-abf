@@ -1,4 +1,4 @@
-import { launch, waitForPhase } from './desktop-fixture.mjs'
+import { addFolder, launch, waitForPhase } from './desktop-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -51,9 +51,10 @@ async function form(name) {
 }
 try {
   await monitor()
-  const task = await call('chat', { agent: 'codex', text: 'question-test' })
+  const project = await addFolder(app, page, dir)
+  const task = await call('create', { project, agent: 'codex', text: 'question-test' })
   const activeTask = async () => (await call('state')).tasks.find(t => t.id === task)
-  await page.locator('.sidebarSession').getByText('question-test').click()
+  await page.locator('.projectName').click()
   const input = page.locator('.composer textarea')
   await page.getByLabel('Agent 提问', { exact: true }).waitFor()
   await input.fill('只保留草稿')
@@ -142,7 +143,7 @@ try {
   console.log('Running task accepts Return and Send with two images on the same prompt')
 
   const { cwd } = await activeTask()
-  assert.ok(cwd.startsWith(dir + '/'))
+  assert.equal(cwd, realpathSync(join(dir, 'sample')))
   const file = join(cwd, 'build/ui-check/typography.png')
   const clip = join(cwd, 'build/ui-check/demo clip.mp4')
   const command = join(cwd, 'build/ui-check/启动 工具.command')

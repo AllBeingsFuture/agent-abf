@@ -6,7 +6,7 @@ import { AutomationSettings } from './Automation'
 import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
-import { codexModes, defaultTaskMode, type CodexMode } from '../desktop/permissions'
+import { chatModes, codexModes, defaultChatMode, defaultTaskMode, type CodexMode } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
 import { SentImages } from './images'
@@ -719,7 +719,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
             {(m.text || point) && <div className="userActions">
               {m.text && <CopyMessage text={m.text} label="消息" />}
               {rewind && point && <ActionMenu label="更多消息操作" trigger={<Ellipsis size={16} />}>
-                <button title="回到此轮之前，工作区文件保持原样" onClick={() => rewind(point)}>
+                <button title="回到此轮之前，不撤销文件修改" onClick={() => rewind(point)}>
                   <Undo2 />回退到此轮之前
                 </button>
               </ActionMenu>}
@@ -1068,13 +1068,18 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
   const { text: draft, set: setDraft, input, append, attachments, composerProps, saved } = useDraft('new-chat', initial, toast)
   const [auto, setAuto] = useState(false)
+  const [mode, setMode] = useState<keyof typeof chatModes>(defaultChatMode)
+  const usesCodex = agent === 'codex' || auto
   const [sending, setSending] = useState(false)
   const voice = useDictation(input, setDraft, toast, sending)
   const ready = !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
   async function send() {
     if (!ready || sending) return
     setSending(true)
-    const id = await call('chat', { agent, auto, text: draft, images: attachments.images, draftVersion: saved.current.version })
+    const id = await call('chat', {
+      agent, auto, mode: usesCodex ? mode : undefined, text: draft,
+      images: attachments.images, draftVersion: saved.current.version,
+    })
     setSending(false)
     if (id) {
       localStorage.chatAgent = agent
@@ -1085,7 +1090,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
     <div className="page newChat">
       <div className="traffic drag" aria-hidden="true" />
       <h1>新聊天</h1>
-      <p>无需打开项目，每个会话使用独立的本地工作目录。</p>
+      <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
+        ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
+        : '需要处理文件时，可直接拖入文件或文件夹。'}</p>
       <div className="composer" {...composerProps}>
         {attachments.thumbnails}
         <textarea ref={input} autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
@@ -1098,6 +1105,10 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
           <AgentSelect value={agent} set={setAgent} />
+          {usesCodex && <select aria-label="Codex 权限" title={chatModes[mode].detail}
+            value={mode} onChange={e => setMode(e.target.value as keyof typeof chatModes)}>
+            {Object.entries(chatModes).map(([id, option]) => <option key={id} value={id}>{option.name}</option>)}
+          </select>}
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排</label>
           <div className="spacer" />
           {voice.button}

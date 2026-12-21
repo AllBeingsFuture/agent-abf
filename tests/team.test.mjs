@@ -79,7 +79,9 @@ test('Auto chat answers directly, then confirms later delegation and rejects use
   const e = new Engine(dir, process.cwd(), process.execPath, () => {})
   const { promise, resolve } = Promise.withResolvers()
   ctx.after(() => { resolve(); e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const calls = []
   e.connect = async t => ({ send: async text => {
+    calls.push(text)
     let reply = 'direct'
     if (t.parent) {
       await promise
@@ -101,11 +103,14 @@ test('Auto chat answers directly, then confirms later delegation and rejects use
   await e.command('launch', { id })
   const child = e.state.tasks.find(t => t.parent === id)
   await wait(() => child.phase === 'running')
-  assert.notEqual(lead.cwd, child.cwd)
+  assert.equal(lead.cwd, '')
+  assert.equal(child.cwd, '')
+  assert.match(e.sessionInstructions(child), /standalone chat/)
   await assert.rejects(e.command('send', { id, text: 'progress?' }), /正在执行/)
   resolve()
   await wait(() => lead.phase === 'review')
   assert.equal(lead.messages.at(-1).text, 'checked')
+  assert.doesNotMatch(calls.join('\n'), /separate workspace|share this folder|own workspace|inspect relevant project files/)
   await e.command('send', { id, text: 'thanks' })
   await wait(() => lead.phase === 'review')
   assert.equal(lead.messages.at(-1).text, 'direct')

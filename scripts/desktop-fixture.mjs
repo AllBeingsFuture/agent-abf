@@ -30,6 +30,16 @@ export async function launch(dir, env = {}, args = [], { notifications = false }
   return app
 }
 
+// Workspace UI tests need a project, not a standalone chat.
+export async function addFolder(app, page, dir) {
+  const path = join(dir, 'sample')
+  mkdirSync(path)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, path)
+  return page.evaluate(() => window.relay.call('add'))
+}
+
 export async function waitForPhase(page, phase = 'review') {
   const started = Date.now()
   while (true) {

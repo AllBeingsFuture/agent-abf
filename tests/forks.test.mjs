@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Engine } from '../build/engine.js'
@@ -74,5 +74,9 @@ test('fork rechecks the source branch, starts from its exact commit, and preserv
   await finish()
   assert.equal(chat.project, 'chat')
   assert.equal(chat.branch, '')
-  assert.equal(chat.cwd, join(dir, 'chats', chat.id))
+  assert.equal(chat.cwd, '')
+  assert.equal(existsSync(join(dir, 'chats')), false)
+  assert.equal(chat.workflow.codexMode, 'agent')
+  assert.match(e.sessionInstructions(chat), /standalone chat/)
+  assert.match(e.sessionInstructions(fork), /isolated Git worktree/)
 })
