@@ -34,8 +34,15 @@ test('reply links preserve web queries and decode workspace filenames', () => {
   assert.deepEqual(replyTarget('src/main.ts#L12'), { path: 'src/main.ts' })
 })
 
+test('reply links resolve root filenames with line and optional column numbers', () => {
+  assert.deepEqual(replyTarget('README.md:13'), { path: 'README.md' })
+  assert.deepEqual(replyTarget('./index.html:4:1#L4'), { path: 'index.html' })
+  assert.deepEqual(replyTarget('tsconfig.desktop.json%3A10%3A2'), { path: 'tsconfig.desktop.json' })
+})
+
 test('reply links ignore malformed targets, unsupported protocols and parent paths', () => {
   for (const href of [null, '', '#heading', '//example.org', 'https://', 'https://user:pass@example.org',
     'data:text/plain,abc', 'javascript:alert(1)', 'file://host/test', 'custom://app', '%zz',
+    'javascript:1', 'tel:123', 'custom.name://app', 'README.md:abc', 'README.md:1:2:3',
     '../file', 'doc/%2e%2e/file', '/workspace/hidden.command/.', 'photo%00.png']) assert.equal(replyTarget(href), undefined, href)
 })
