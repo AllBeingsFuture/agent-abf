@@ -3,7 +3,10 @@ import { execFileSync } from 'node:child_process'
 import { resolve, join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { globSync, createReadStream, readFileSync, readdirSync } from 'node:fs'
+import {
+  globSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  renameSync, rmSync, writeFileSync,
+} from 'node:fs'
 
 // Use an already verified Mac runtime offline. Fall back to Packager's normal download.
 async function cachedElectron() {
@@ -25,28 +28,96 @@ const expected = globSync('*.{ts,cts}', { cwd: 'desktop' })
   .map(file => file.replace(/\.(c?)ts$/, '.$1js'))
   .sort()
 const allowed = expected.map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-const [dir] = await packager({
-  dir: process.cwd(),
-  name: 'abf',
-  appBundleId: 'local.abf.relay',
-  extendInfo: { NSMicrophoneUsageDescription: 'abf 使用麦克风录制语音，录音结束后交给所选语音服务转写为草稿。' },
-  out: resolve(process.env.ABF_PACKAGE_OUT || 'release'),
-  platform: 'darwin',
-  arch: 'arm64',
-  overwrite: true,
-  asar: false,
-  prune: true,
-  electronZipDir: process.env.ELECTRON_ZIP_DIR || await cachedElectron(),
-  icon: resolve('assets/abf.icns'),
-  ignore: [
-    /^\/(?!(?:(?:node_modules|dist|build)(?:\/|$)|package\.json$))/,
-    new RegExp('^/build/(?!(?:' + allowed + ')$)'),
-  ],
-})
-const app = join(dir, 'abf.app')
-const build = join(app, 'Contents/Resources/app/build')
-if (JSON.stringify(readdirSync(build).sort()) !== JSON.stringify(expected))
-  throw Error('Packaged backend is incomplete or contains unexpected files')
-execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' })
-execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' })
-console.log(app)
+const bundleId = 'local.abf.relay'
+
+async function buildApp(stage) {
+  const [dir] = await packager({
+    dir: process.cwd(),
+    name: 'abf',
+    appBundleId: bundleId,
+    extendInfo: { NSMicrophoneUsageDescription: 'abf 使用麦克风录制语音，录音结束后交给所选语音服务转写为草稿。' },
+    out: stage,
+    platform: 'darwin',
+    arch: 'arm64',
+    asar: false,
+    prune: true,
+    electronZipDir: process.env.ELECTRON_ZIP_DIR || await cachedElectron(),
+    icon: resolve('assets/abf.icns'),
+    ignore: [
+      /^\/(?!(?:(?:node_modules|dist|build)(?:\/|$)|package\.json$))/,
+      new RegExp('^/build/(?!(?:' + allowed + ')$)'),
+    ],
+  })
+  const app = join(dir, 'abf.app')
+  const build = join(app, 'Contents/Resources/app/build')
+  if (JSON.stringify(readdirSync(build).sort()) !== JSON.stringify(expected))
+    throw Error('Packaged backend is incomplete or contains unexpected files')
+  // Installer makes the app root-owned. Private source modes must not hide assets.
+  execFileSync('chmod', ['-R', 'a+rX,go-w', app], { stdio: 'inherit' })
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' })
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' })
+  return app
+}
+
+function buildInstaller(app, stage) {
+  // Keep Packager's other files out of /Applications.
+  const root = join(stage, 'payload')
+  mkdirSync(root)
+  renameSync(app, join(root, 'abf.app'))
+
+  // A development copy may be running from another location. Never relocate
+  // to it, and replace the whole installed bundle even on same-version rebuilds.
+  const components = join(stage, 'components.plist')
+  execFileSync('plutil', ['-convert', 'xml1', '-o', components, '--', '-'], {
+    input: JSON.stringify([{
+      RootRelativeBundlePath: 'abf.app',
+      BundleIsRelocatable: false,
+      BundleIsVersionChecked: false,
+      BundleHasStrictIdentifier: true,
+      BundleOverwriteAction: 'upgrade',
+    }]),
+  })
+
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+  const id = `${bundleId}.pkg`
+  execFileSync('pkgbuild', [
+    '--root', root, '--component-plist', components,
+    '--identifier', id, '--version', version, '--install-location', '/Applications',
+    join(stage, 'app.pkg'),
+  ], { stdio: 'inherit' })
+
+  const distribution = join(stage, 'Distribution.xml')
+  writeFileSync(distribution, `<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>abf</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline><line choice="abf"/></choices-outline>
+  <choice id="abf" visible="false"><pkg-ref id="${id}"/></choice>
+  <pkg-ref id="${id}"><must-close><app id="${bundleId}"/></must-close></pkg-ref>
+  <pkg-ref id="${id}">#app.pkg</pkg-ref>
+</installer-gui-script>
+`)
+  const pkg = join(stage, 'abf.pkg')
+  execFileSync('productbuild', [
+    '--distribution', distribution, '--package-path', stage, pkg,
+  ], { stdio: 'inherit' })
+  return pkg
+}
+
+const output = resolve(process.env.ABF_PACKAGE_OUT || 'release')
+const installer = join(output, 'abf.pkg')
+mkdirSync(output, { recursive: true })
+const stage = mkdtempSync(join(output, '.abf-'))
+try {
+  const app = await buildApp(stage)
+  // Publish only the finished installer, leaving the previous one intact on failure.
+  renameSync(buildInstaller(app, stage), installer)
+} finally {
+  rmSync(stage, { recursive: true, force: true })
+}
+
+console.log(installer)
+if (process.argv.includes('--open')) {
+  execFileSync('open', ['-b', 'com.apple.installer', installer], { stdio: 'inherit' })
+}

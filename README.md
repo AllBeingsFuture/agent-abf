@@ -68,9 +68,17 @@ npm start
 | `npm test` | Builds the app and runs local tests with temporary repositories and mock ACP processes. |
 | `RELAY_SOAK_ROUNDS=100 npm test` | Runs six simulated tasks for 100 rounds to check concurrency, session recovery, and child process shutdown. RSS measures the test process at the end of each round and excludes adapter processes and the Electron UI. |
 | `npm run test:ui` | Opens isolated test windows and exercises the desktop workflows listed below. |
-| `npm run package` | Creates a locally signed app at `release/abf-darwin-arm64/abf.app`. Apple has not notarized it. Set `ABF_PACKAGE_OUT` to a separate output directory to avoid overwriting a running copy. |
+| `npm run build` | Compiles the desktop process, checks the renderer types and builds the UI. |
+| `npm run package` | Builds the app and creates `release/abf.pkg` for Apple Silicon without opening Installer. |
+| `npm run install:mac` | Builds the same package and opens it in macOS Installer for a new installation or an upgrade. |
 
 The UI suite uses temporary profiles, mock adapter packages, a local web server and a simulated GitHub CLI. It exercises the Electron window, IPC, agent settings, editor, teams, schedules, preview, archives, and shutdown. The packaging script includes compiled modules for the current desktop sources and excludes local test profiles.
+
+### Installing and upgrading on macOS
+
+Finish active tasks and quit abf before installing. Run `npm run install:mac` or double-click an existing `release/abf.pkg`, then follow Installer’s prompts. No dragging is needed. Each install replaces `/Applications/abf.app`, including rebuilds of the same version. It does not remove copies elsewhere or change the data directory. Launch the copy in Applications afterward.
+
+Set `ABF_PACKAGE_OUT` to change the output directory, not the installation destination. The app is ad hoc signed; the local installer is unsigned and not notarized.
 
 ## Local data
 

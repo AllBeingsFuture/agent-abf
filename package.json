@@ -11,6 +11,7 @@
     "start": "npm run build && node scripts/prepare-electron.mjs && electron .",
     "test": "npm run build && node --test tests/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
+    "install:mac": "npm run package -- --open",
     "test:ui": "npm run build && node scripts/smoke.mjs && node scripts/preview-smoke.mjs && node scripts/github-smoke.mjs && node scripts/workbench-smoke.mjs && node scripts/workflows-smoke.mjs && node scripts/integrations-smoke.mjs"
   },
   "dependencies": {
