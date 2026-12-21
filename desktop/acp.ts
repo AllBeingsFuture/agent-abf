@@ -31,6 +31,14 @@ export interface Hooks {
   update: (u: SessionUpdate) => void
 }
 
+type PromptState = { failure?: 'tool' | 'permission'; declinedQuestion?: boolean }
+
+export class ToolInterruption extends Error {
+  constructor(readonly reason: 'tool' | 'permission') {
+    super(reason === 'permission' ? '未授予额外权限，Agent 已中断本轮任务。' : '工具执行失败后，Agent 已中断本轮任务。')
+  }
+}
+
 // Earlier ACP providers expose models beside modes. New config options take
 // precedence when present, even if both shapes arrive in the same response.
 function legacyModels(raw: unknown): SessionControl | undefined {
@@ -61,6 +69,7 @@ export class Link {
   private supportsSystemPrompt = false
   private earlyCommands?: { id: string; update: SessionUpdate }
   private firstPromptPrefix = ''
+  private currentPrompt?: PromptState
   constructor(
     agent: Agent,
     cwd: string,
@@ -100,7 +109,12 @@ export class Link {
     const app = new ClientApp()
       .onNotification('session/update', ({ params }) => {
         if (this.closed) return
-        if (this.session && params.sessionId === this.session) hooks.update(params.update)
+        if (this.session && params.sessionId === this.session) {
+          const u = params.update
+          if (this.currentPrompt && (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') &&
+              u.status === 'failed') this.currentPrompt.failure ??= 'tool'
+          hooks.update(u)
+        }
         // Some adapters advertise commands before returning session/new.
         // Never replay history or permission requests from session/load.
         else if (!this.session && params.update.sessionUpdate === 'available_commands_update')
@@ -109,10 +123,21 @@ export class Link {
       .onRequest('elicitation/create', async ({ params, signal }) => {
         if (params.mode !== 'form' || !hooks.question || !this.session || this.closed || signal.aborted ||
             !('sessionId' in params) || params.sessionId !== this.session) return { action: 'cancel' as const }
-        return hooks.question(params, signal)
+        const prompt = this.currentPrompt
+        const answer = await hooks.question(params, signal)
+        if (prompt && answer.action !== 'accept') prompt.declinedQuestion = true
+        return answer
       })
-      // Never grant an additional tool permission on behalf of the user.
-      .onRequest('session/request_permission', async () => ({ outcome: { outcome: 'cancelled' as const } }))
+      .onRequest('session/request_permission', async ({ params, signal }) => {
+        if (this.currentPrompt && !this.closed && !signal.aborted && params.sessionId === this.session) {
+          this.currentPrompt.failure = 'permission'
+          // Codex labels both "decline" (skip this command) and "cancel" (stop the turn) as reject_once.
+          const skip = params.options.find(o => o.kind === 'reject_once' && o.optionId !== 'cancel')
+          if (skip && params.options.filter(o => o.optionId === skip.optionId).length === 1)
+            return { outcome: { outcome: 'selected' as const, optionId: skip.optionId } }
+        }
+        return { outcome: { outcome: 'cancelled' as const } }
+      })
     this.conn = app.connect(
       ndJsonStream(
         Writable.toWeb(this.child.stdin) as any,
@@ -273,9 +298,17 @@ export class Link {
   }
   async send(text: string, images: string[] = []) {
     const started = performance.now()
-    const result = await this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').PromptResponse>(
-      'session/prompt', this.prompt(this.firstPromptPrefix + text, images))
+    const state: PromptState = {}
+    this.currentPrompt = state
+    let result: import('@agentclientprotocol/sdk/unstable').PromptResponse
+    try {
+      result = await this.conn.agent.request('session/prompt', this.prompt(this.firstPromptPrefix + text, images))
+    } finally {
+      this.currentPrompt = undefined
+    }
     this.firstPromptPrefix = ''
+    if (result.stopReason === 'cancelled' && state.failure && !state.declinedQuestion)
+      throw new ToolInterruption(state.failure)
     if (result.stopReason !== 'end_turn') throw Error('本轮停止 · ' + result.stopReason)
     const elapsed = performance.now() - started
     const usage = result.usage

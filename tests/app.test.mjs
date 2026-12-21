@@ -202,6 +202,83 @@ test('messages cannot answer a structured question, images are accepted after th
 const screenshot = { data: '/9j/AA==', preview: 'data:image/jpeg;base64,/9j/AA==' }
 const png = { ...screenshot, data: 'iVBORw0KGgoAAA==' }
 
+test('permission denial skips the command when possible and recovers when the adapter only offers cancellation', async ctx => {
+  const { e } = await setup(ctx)
+  const id = await e.command('chat', { agent: 'codex', text: 'decline-test' })
+  const t = e.task(id)
+  await wait(() => !e.jobs.size)
+  assert.equal(t.phase, 'review', t.error)
+  assert.equal(t.messages.at(-1).text, 'decline')
+  await e.command('send', { id, text: 'permission-stop-test' })
+  await wait(() => !e.jobs.size)
+  assert.equal(t.phase, 'review', t.error)
+  assert.equal(t.messages.at(-1).text, 'local result')
+  assert.ok(t.messages.some(m => m.role === 'system' && m.text.includes('权限')))
+})
+
+test('a cancellation after a failed tool continues the same turn without replaying the request or images', async ctx => {
+  const { e } = await setup(ctx)
+  const log = resolve(e.dir, 'requests')
+  e.root = offline(e.dir, ['--record', log, '--steering'])
+  const completed = []
+  e.onComplete = t => completed.push(t.id)
+  const id = await e.command('chat', { agent: 'codex', text: 'failed-tool-test', images: [png] })
+  await wait(() => !e.jobs.size)
+  const t = e.task(id)
+  assert.equal(t.phase, 'review', t.error)
+  assert.deepEqual(completed, [id])
+  assert.deepEqual(t.messages.map(m => m.role), ['user', 'tool', 'system', 'agent'])
+  assert.match(t.messages[1].text, /失败/)
+  assert.equal(t.messages.at(-1).text, 'local result')
+  assert.ok(t.messages[0].turn.finished && !t.messages[0].turn.interrupted)
+  const trace = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(trace.map(r => r.method), ['session/new', 'session/prompt', 'session/prompt'])
+  assert.equal(trace[1].params.sessionId, trace[2].params.sessionId)
+  assert.equal(trace[1].params.prompt[1].data, png.data)
+  assert.equal(trace[2].params.prompt.length, 1)
+  assert.doesNotMatch(trace[2].params.prompt[0].text, /failed-tool-test|Work only in/)
+})
+
+test('a repeated tool interruption ends the turn after one continuation', async ctx => {
+  const { e } = await setup(ctx)
+  const id = await e.command('chat', { agent: 'codex', text: 'failed-tool-test twice' })
+  await wait(() => !e.jobs.size)
+  const t = e.task(id)
+  assert.equal(t.phase, 'failed')
+  assert.equal(t.messages.filter(m => m.role === 'tool').length, 2)
+  assert.equal(t.messages[0].turn.interrupted, true)
+})
+
+test('manual stop after a failed tool prevents automatic continuation', async ctx => {
+  const { e } = await setup(ctx)
+  const id = await e.command('chat', { agent: 'codex', text: 'failed-tool-test hold-test' })
+  const t = e.task(id)
+  await wait(() => t.messages.some(m => m.role === 'tool' && m.text.endsWith('失败')))
+  await e.command('stop', { id }, true)
+  await wait(() => !e.jobs.size)
+  assert.equal(t.phase, 'paused')
+  assert.equal(e.links.has(id), false)
+  assert.deepEqual(t.messages.filter(m => m.role === 'system').map(m => m.text), ['任务已停止。'])
+})
+
+test('tool failures do not restart completed turns, unrelated cancellations, refusals or cancelled questions', async ctx => {
+  const { e } = await setup(ctx)
+  const id = await e.command('chat', { agent: 'codex', text: 'failed-tool-test complete' })
+  const t = e.task(id)
+  await wait(() => !e.jobs.size)
+  assert.equal(t.phase, 'review', t.error)
+  assert.equal(t.messages.at(-1).role, 'tool')
+  for (const text of ['cancel-only-test', 'failed-tool-test refusal', 'failed-tool-test question-test']) {
+    await e.command('send', { id, text })
+    if (text.includes('question-test')) {
+      await wait(() => t.phase === 'waiting')
+      await e.command('answer', { id, key: t.questions[0].id, action: 'cancel' })
+    }
+    await wait(() => !e.jobs.size)
+    assert.equal(t.phase, 'failed', text)
+  }
+})
+
 test('sent images survive restart, stay scoped to their session and are removed on deletion', async ctx => {
   const { e, restart } = await setup(ctx)
   const id = await e.command('chat', { agent: 'codex', text: 'picture', images: [screenshot, png] })

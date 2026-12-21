@@ -15,6 +15,8 @@ abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Cl
 
 Codex also supports Auto Review, Workspace Access and Read Only. The app declines requests for additional tool permissions. The chosen mode still governs what an agent can do without asking. A structured question is a separate form. Never enter credentials or verification codes into it.
 
+If an adapter cancels a turn after a tool fails or a permission request is denied, abf asks the agent to continue once in the same live session. It keeps the current permissions and sends only a continuation message. Stopping the task or quitting the app prevents automatic continuation.
+
 ### Workspaces and parallel tasks
 
 A request can produce up to six subtasks. Independent tasks can run in parallel, including within a team. There’s no global concurrency limit. Tasks with dependencies run in the specified order. The lead assistant may use two providers at once.

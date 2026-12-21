@@ -26,7 +26,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { mkdirSync, existsSync } from 'node:fs'
-import { Link, macPath, deadline } from './acp.js'
+import { Link, macPath, deadline, ToolInterruption } from './acp.js'
 import { cliPath, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
@@ -599,7 +599,7 @@ export class Engine {
       }
       const link = await this.connect(t)
       if (!active(t.phase)) return
-      const from = t.messages.length
+      let from = t.messages.length
       let text = t.pending
       const plan = t.role === 'lead' && !t.summary && !t.coordinating
       const leader = t.parent ? this.task(t.parent) : t
@@ -620,7 +620,19 @@ export class Engine {
       }
       if (autoToken) text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), !!t.branch || t.project === 'chat') + prompts.task + text
       const images = this.attachments.load(t.id, t.pendingImages)
-      const usage = await this.sendPrompt(t, link, text, images)
+      let usage
+      try {
+        usage = await this.sendPrompt(t, link, text, images)
+      } catch (e) {
+        if (!(e instanceof ToolInterruption) || this.quitting || t.phase !== 'running' ||
+            this.links.get(t.id) !== link || !this.hasLiveSession(t)) throw e
+        // Continue once in the same session. Never replay the request or act on a partial plan.
+        t.messages.push({ role: 'system', text: e.reason === 'permission'
+          ? '未授予额外权限，正在按现有权限继续。' : '工具执行失败后任务中断，正在继续。' })
+        from = t.messages.length
+        this.notify()
+        usage = await this.sendPrompt(t, link, prompts.continueAfterFailure, [])
+      }
       if (!active(t.phase)) return
       t.forkContext = undefined
       t.turnUsage = usage

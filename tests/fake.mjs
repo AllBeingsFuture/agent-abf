@@ -7,6 +7,7 @@ const resumeOnly = process.argv.includes('resume-only')
 const steering = process.argv.includes('--steering')
 let activePrompt
 let waiting, loaded, previewStep, forms, question
+let repeatFailure = false, cancelAfterQuestion = false
 let cursorClient, previousMessage, turn = 0, rewindMode
 const cursorMessages = new Map()
 const settings = { model: '6.3 Astra', effort: 'medium' }
@@ -101,6 +102,35 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (method === 'session/prompt') {
     const p = params.prompt[0].text
     if (activePrompt) throw Error('Concurrent prompts')
+    if (p.endsWith('decline-test') || p.endsWith('permission-stop-test')) {
+      waiting = id
+      const options = [
+        { optionId: 'allow_once', kind: 'allow_once', name: 'Yes' },
+        { optionId: 'cancel', kind: 'reject_once', name: 'Stop' },
+      ]
+      if (p.endsWith('decline-test')) options.push({ optionId: 'decline', kind: 'reject_once', name: 'Skip' })
+      send({ method: 'session/request_permission', id: 902, params: {
+        sessionId: 'test', toolCall: { toolCallId: '1', title: 'approval test' }, options,
+      } })
+      continue
+    }
+    if (p.includes('failed-tool-test') || repeatFailure) {
+      const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      const toolCallId = 'command-' + id
+      emit({ sessionUpdate: 'tool_call', toolCallId, kind: 'execute', title: 'git status', status: 'in_progress' })
+      emit({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' })
+      if (p.endsWith('hold-test')) continue
+      repeatFailure = p.endsWith('failed-tool-test twice')
+      cancelAfterQuestion = p.includes('question-test')
+      if (!cancelAfterQuestion) {
+        result(id, { stopReason: p.endsWith('refusal') ? 'refusal' : p.endsWith('complete') ? 'end_turn' : 'cancelled' })
+        continue
+      }
+    }
+    if (p.endsWith('cancel-only-test')) {
+      result(id, { stopReason: 'cancelled' })
+      continue
+    }
     if (steering && p.endsWith('steer-test')) {
       activePrompt = id
       send({ method: 'session/update', params: { sessionId: 'test', update: {
@@ -252,7 +282,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (p.includes('code-')) writeFileSync('result.txt', p.slice(-6))
       setTimeout(() => finish(id, 'local result'), 80)
     }
-  } else if (id === 901) finish(question, 'form-response ' + JSON.stringify(r))
+  } else if (id === 902) {
+    if (r.outcome.outcome === 'cancelled' || r.outcome.optionId === 'cancel') result(waiting, { stopReason: 'cancelled' })
+    else finish(waiting, r.outcome.optionId)
+  } else if (id === 901 && cancelAfterQuestion) result(question, { stopReason: 'cancelled' })
+  else if (id === 901) finish(question, 'form-response ' + JSON.stringify(r))
   else if (id === 900) finish(waiting, r.outcome.optionId || 'cancelled')
   else if (id != null) result(id, {})
 }

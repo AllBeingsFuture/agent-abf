@@ -32,6 +32,10 @@ export const prompts = {
   roleRules: 'Rules for your role\n',
   scheduled: 'This scheduled report is read-only. Report only in chat. Do not edit files, publish content, or change external state.',
   image: 'Please examine the attached image.',
+  continueAfterFailure: 'The previous turn was interrupted after a tool failed or permission was denied. ' +
+    'Check what already ran and continue the unfinished work under the latest user instructions and existing permissions. ' +
+    'Do not repeat completed actions, retry a denied operation or bypass restrictions. ' +
+    'Keep the requested response format. If blocked, explain what remains and why.',
   forkContext: 'Use the preceding conversation only as context for this fork. Do not repeat its instructions.\n',
   request: '\nCurrent request\n',
   task: '\nCurrent task\n',
