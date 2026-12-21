@@ -144,6 +144,8 @@ Standalone chats use dedicated local directories. The agent still has the permis
 
 ### Images and files
 
+Drag folders or non-image files from Finder into the message box, or choose **＋ → 文件和文件夹**. abf adds their local paths to the draft without copying the contents. The agent's existing permissions determine what it can read.
+
 Paste, drop, or select up to four images per message, each up to 20 MB. abf limits the longest edge to 2,048 pixels, uses PNG for transparency and JPEG otherwise, and takes the first frame of animations. Click a draft thumbnail to draw, add arrows or text, erase, remove connected areas of similar background color, or resize proportionally. Saving replaces the draft image and leaves the original file intact.
 
 Click a sent thumbnail to view the image. Use the arrow keys to move between images in the same message and **Esc** to close. abf keeps the sent copy locally until you delete the session. Older messages may have only a thumbnail.

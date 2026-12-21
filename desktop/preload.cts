@@ -1,6 +1,7 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { State } from './shared.js'
 contextBridge.exposeInMainWorld('relay', {
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   call: (op: string, d?: any) => ipcRenderer.invoke('relay:call', op, d),
   onSpeech: (fn: (id: string, pcm: Uint8Array) => void) => {
     const handle = (_: unknown, id: string, pcm: Uint8Array) => fn(id, pcm)

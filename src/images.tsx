@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import type { DraftImage, StoredImage } from '../desktop/shared'
@@ -127,23 +127,6 @@ export function useImages(toast: (s: string) => void, initial: DraftImage[] = []
       setLoading(false)
     }
   }
-  const props: HTMLAttributes<HTMLElement> = {
-    onPaste(event) {
-      const files = Array.from(event.clipboardData.files).filter((f) => f.type.startsWith('image/'))
-      if (files.length) {
-        event.preventDefault()
-        void add(files)
-      }
-    },
-    onDragOver(event) {
-      if (event.dataTransfer.types.includes('Files')) event.preventDefault()
-    },
-    onDrop(event) {
-      if (!event.dataTransfer.files.length) return
-      event.preventDefault()
-      void add(Array.from(event.dataTransfer.files))
-    },
-  }
   const thumbnails = (
     <>
       {editing && images.includes(editing) && <ImageEditor image={editing} close={() => edit(undefined)}
@@ -175,6 +158,6 @@ export function useImages(toast: (s: string) => void, initial: DraftImage[] = []
       )}
     </>
   )
-  return { images, loading, props, thumbnails, add, pick: () => picker.current?.click(),
+  return { images, loading, thumbnails, add, pick: () => picker.current?.click(),
     clear: () => update((all) => all.filter((i) => !images.includes(i))) }
 }

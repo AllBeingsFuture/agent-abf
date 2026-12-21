@@ -9,10 +9,10 @@ import { Team } from './Team'
 import { codexModes, defaultTaskMode, type CodexMode } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
-import { SentImages, useImages } from './images'
+import { SentImages } from './images'
 import { MediaViewer } from './MediaViewer'
 import type { ReplyMedia } from '../desktop/replyLinks'
-import { DraftGate, useDraft, type LocalDraft } from './Drafts'
+import { DraftGate, useComposer, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
 import { ReadAloud, stopSpeech, useDictation } from './speech/Controls'
@@ -297,7 +297,6 @@ function NewTask({
   const projects = store((s) => s.state.projects).filter(p => !p.removed)
   const [id, p] = useState(current || projects[0]?.id || ''),
     [options, configure] = useState<Record<string, WorkflowOptions>>({}),
-    [text, x] = useState(draft?.text ?? ''),
     [mode, setMode] = useState<'auto' | 'single' | 'custom'>('auto'),
     [steps, setSteps] = useState<PlanStep[]>(),
     [manual, m] = useState(false),
@@ -310,8 +309,8 @@ function NewTask({
     setSteps(undefined)
     p(value)
   }
-  const media = useImages(toast)
-  const prompt = useRef<HTMLTextAreaElement>(null)
+  const { text, set: x, input: prompt, attachments: media, composerProps } =
+    useComposer({ text: draft?.text ?? '', images: [] }, toast)
   const voice = useDictation(prompt, x, toast, busy)
   const configured = options[id] ?? (draft ? {
     rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
@@ -339,7 +338,7 @@ function NewTask({
   }
   return (
     <div className="veil">
-      <div className="modal form taskForm" {...media.props}>
+      <div className="modal form taskForm" {...composerProps}>
         <div className="row">
           <h2>{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>
           <span className="spacer" />
@@ -787,7 +786,7 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   async function pickReferences() {
     menu.current?.hidePopover()
     const paths: string[] | null = await call('pickReferences')
-    if (paths?.length) append(drafts.paths + paths.map((path) => JSON.stringify(path)).join('\n'))
+    if (paths?.length) append(drafts.paths(paths))
   }
   return (
     <>
@@ -800,7 +799,7 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
           <ImagePlus size={17} />添加图片<span>也可粘贴或拖入</span>
         </button>
         <button onClick={pickReferences}>
-          <Paperclip size={17} />文件和文件夹<span>插入本地路径</span>
+          <Paperclip size={17} />文件和文件夹<span>可拖入 · 仅插入本地路径</span>
         </button>
         <strong>快捷指令</strong>
         {quickPrompts.map(({ icon: Icon, label, prompt }) => (
@@ -842,7 +841,7 @@ function Detail({
   open: (t: Task) => void
   initial: LocalDraft
 }) {
-  const { text, set, attachments, saved, quotes, setQuotes } = useDraft(t.id, initial, toast)
+  const { text, set, input, append, attachments, composerProps, saved, quotes, setQuotes } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
   const [media, setMedia] = useState<ReplyMedia & { href: string }>()
   const openLink = React.useCallback((href: string) => {
@@ -856,7 +855,6 @@ function Detail({
   const state = store((s) => s.state),
     busy = ['waiting', 'queued', 'running', 'team'].includes(t.phase)
   const action = (op: string, extra: any = {}) => call(op, { id: t.id, ...extra })
-  const input = useRef<HTMLTextAreaElement>(null)
   const [sideQuotes, setSideQuotes] = useState<string[]>([])
   function quote(value: string, side = false) {
     const next = [...(side ? sideQuotes : quotes ?? []), value]
@@ -878,10 +876,6 @@ function Detail({
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
   }, [media])
-  function append(value: string) {
-    set((draft) => (draft ? draft + '\n' : '') + value + '\n')
-    input.current?.focus()
-  }
   const [submitting, setSubmitting] = useState(false)
   const [configuring, setConfiguring] = useState(false)
   async function configure(op: string, data: object) {
@@ -1016,7 +1010,7 @@ function Detail({
                   setForkIndex(undefined)
                   if (task) open(task)
                 }} />}
-              <div className="composer" {...attachments.props}>
+              <div className="composer" {...composerProps}>
                 {origin && <div className="row previewAccess">
                   <Bot size={15} /><span>AI 可操作 {origin}</span>
                   <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
@@ -1072,10 +1066,9 @@ function Detail({
 function NewChat({ open, initial }: { open: (id: string) => void; initial: LocalDraft }) {
   const agents = store(s => s.state.agents)
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
-  const { text: draft, set: setDraft, attachments, saved } = useDraft('new-chat', initial, toast)
+  const { text: draft, set: setDraft, input, append, attachments, composerProps, saved } = useDraft('new-chat', initial, toast)
   const [auto, setAuto] = useState(false)
   const [sending, setSending] = useState(false)
-  const input = useRef<HTMLTextAreaElement>(null)
   const voice = useDictation(input, setDraft, toast, sending)
   const ready = !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
   async function send() {
@@ -1093,7 +1086,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
       <div className="traffic drag" aria-hidden="true" />
       <h1>新聊天</h1>
       <p>无需打开项目，每个会话使用独立的本地工作目录。</p>
-      <div className="composer" {...attachments.props}>
+      <div className="composer" {...composerProps}>
         {attachments.thumbnails}
         <textarea ref={input} autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
@@ -1103,7 +1096,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
             }
           }} />
         <div className="row">
-          <ComposerTools pick={attachments.pick} append={value => setDraft(text => (text ? text + '\n' : '') + value + '\n')} />
+          <ComposerTools pick={attachments.pick} append={append} />
           <AgentSelect value={agent} set={setAgent} />
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排</label>
           <div className="spacer" />

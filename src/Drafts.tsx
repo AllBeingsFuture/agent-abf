@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import type { DraftImage } from '../desktop/shared'
 import { useImages } from './images'
+import { drafts } from './prompts'
 
 export type LocalDraft = { quotes?: string[]; version: string; text: string; images: DraftImage[] }
 
@@ -21,10 +22,53 @@ export function DraftGate({ id, children }: { id: string; children: (value: Loca
   return draft ? children(draft) : null
 }
 
-export function useDraft(id: string, initial: LocalDraft, toast: (text: string) => void) {
+export function useComposer(initial: Pick<LocalDraft, 'text' | 'images'>, toast: (text: string) => void) {
   const [text, set] = useState(initial.text)
-  const [quotes, setQuotes] = useState(initial.quotes)
+  const input = useRef<HTMLTextAreaElement>(null)
   const attachments = useImages(toast, initial.images)
+  function append(value: string) {
+    set(draft => (draft ? draft + '\n' : '') + value + '\n')
+    input.current?.focus()
+  }
+  const composerProps: HTMLAttributes<HTMLElement> = {
+    onPaste(event) {
+      const files = Array.from(event.clipboardData.files).filter(f => f.type.startsWith('image/'))
+      if (files.length) {
+        event.preventDefault()
+        void attachments.add(files)
+      }
+    },
+    onDragOver(event) {
+      if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+    },
+    onDrop(event) {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      const paths: string[] = []
+      const images: File[] = []
+      for (const item of event.dataTransfer.items) {
+        if (item.kind !== 'file') continue
+        const file = item.getAsFile()
+        // Finder folders can have image extensions and matching MIME types.
+        if (file?.type.startsWith('image/') && !item.webkitGetAsEntry()?.isDirectory) {
+          images.push(file)
+          continue
+        }
+        const path = file && window.relay.getPathForFile(file)
+        if (path) paths.push(path)
+        else toast('无法获取本地路径，请从访达拖入文件或文件夹。')
+      }
+      if (paths.length) append(drafts.paths(paths))
+      if (images.length) void attachments.add(images)
+    },
+  }
+  return { text, set, input, append, attachments, composerProps }
+}
+
+export function useDraft(id: string, initial: LocalDraft, toast: (text: string) => void) {
+  const composer = useComposer(initial, toast)
+  const { text, attachments } = composer
+  const [quotes, setQuotes] = useState(initial.quotes)
   const saved = useRef(initial)
   const images = attachments.images
   // Enqueue the write before navigation or a send. Edits made while a send is
@@ -45,5 +89,5 @@ export function useDraft(id: string, initial: LocalDraft, toast: (text: string) 
       }
     })
   }, [text, images, quotes, id, initial, toast])
-  return { text, set, attachments, saved, quotes, setQuotes }
+  return { ...composer, saved, quotes, setQuotes }
 }
