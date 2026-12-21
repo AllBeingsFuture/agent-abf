@@ -24,6 +24,7 @@ export type Project = {
   removed?: boolean; pinned?: boolean; hidden?: boolean; id: string; name: string; path: string; base: string; workflow?: Workflow
 }
 export type Phase =
+  | 'ready'
   | 'queued'
   | 'running'
   | 'waiting'
@@ -170,6 +171,7 @@ export type Bridge = {
   on: (f: (s: State) => void) => () => void
 }
 export const phases: Record<Phase, string> = {
+  ready: '待输入',
   queued: '排队中',
   running: '进行中',
   waiting: '等待回答',

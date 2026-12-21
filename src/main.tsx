@@ -328,8 +328,9 @@ function NewTask({
   const usesCodex = template ? template.some(item => item.agent === 'codex') || (!!template && manual)
     : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
   const agents = store((s) => s.state.agents)
+  const canStart = !!repo && !busy && !voice.active && !media.loading
   async function submit() {
-    if (busy || voice.active || media.loading || !repo || !text.trim()) return
+    if (!canStart) return
     s(true)
     const task = await call('create', { project: id, agent, text, auto, team: multi && !auto, manual: multi && manual,
       workflow, images: media.images, template, github: draft?.source, title: draft?.title })
@@ -386,7 +387,11 @@ function NewTask({
             ['custom', Users, '自定义团队'],
           ] as const).map(([key, Icon, label]) => (
             <button key={key} disabled={key === 'custom' && !repo} aria-pressed={mode === key}
-              className={mode === key ? 'sel' : ''} onClick={() => { setMode(key); setSteps(undefined) }}>
+              className={mode === key ? 'sel' : ''} onClick={() => {
+                setMode(key)
+                setSteps(undefined)
+                prompt.current?.focus({ preventScroll: true })
+              }}>
               <Icon/>{label}
             </button>
           ))}
@@ -396,11 +401,14 @@ function NewTask({
           ref={prompt}
           autoFocus
           className="prompt"
+          readOnly={busy}
           value={text}
           onChange={(e) => x(e.target.value)}
-          placeholder="描述你希望完成的工作…"
+          placeholder="描述你希望完成的工作（可留空，Shift + 回车换行）"
           onKeyDown={(e) => {
-            if (e.metaKey && e.key === 'Enter') void submit()
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            if (!e.repeat) void submit()
           }}
         />
         {media.thumbnails}
@@ -442,10 +450,11 @@ function NewTask({
           }}>保存为项目默认配置</button>
         </details>}
         <div className="row taskFooter">
-          <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。' : '仅在点击开始后发送。'}</div>
+          <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。'
+            : text.trim() || media.images.length ? '开始任务后才会发送内容。' : '先进入工作区，稍后再发送消息。'}</div>
           <span className="spacer" />
-          <button className="primary" disabled={!repo || !text.trim() || busy || voice.active || media.loading} onClick={submit}>
-            开始任务 <span>⌘ ↵</span>
+          <button className="primary" disabled={!canStart} onClick={submit}>
+            {busy ? '正在创建…' : <>开始任务 <span>↵</span></>}
           </button>
         </div>
       </div>
@@ -1018,6 +1027,7 @@ function Detail({
                 {references.menu}
                 <textarea
                   ref={input}
+                  autoFocus={t.phase === 'ready'}
                   onFocus={e => { commands.focus(true); references.track(e.currentTarget) }}
                   onBlur={() => { commands.focus(false); references.blur() }}
                   onSelect={e => references.track(e.currentTarget)}

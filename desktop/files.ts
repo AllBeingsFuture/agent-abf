@@ -184,7 +184,7 @@ export async function cleanupTree(t: Task, p: Project, tasks: Task[], dir: strin
 
 export async function checkTree(t: Task, p: Project, tasks: Task[], dir: string) {
   const target = join(dir, 'trees', p.id, t.id)
-  if (!(t.archived || t.folded) || !['done', 'review'].includes(t.phase))
+  if (!(t.archived || t.folded) || !['ready', 'done', 'review'].includes(t.phase))
     throw Error('请先完成任务。')
   if (t.cwd !== target || !p.base || ![taskBranch(t), taskBranch(t, 'relay')].includes(t.branch))
     throw Error('仅可清理已完成任务的独立工作区')

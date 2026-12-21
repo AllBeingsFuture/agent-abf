@@ -8,7 +8,7 @@ import type { CleanupRow, Task } from './shared.js'
 function checkIdle(engine: Engine, task: Task, checkPR = true) {
   if (engine.quitting || !engine.state.tasks.includes(task) || (!task.archived && !task.folded) ||
       task.pinned || task.questions.length || task.teamInbox?.length ||
-      !['review', 'done'].includes(task.phase) || engine.jobs.has(task.id))
+      !['ready', 'review', 'done'].includes(task.phase) || engine.jobs.has(task.id))
     throw Error('会话仍在使用或已恢复。')
   if (checkPR && task.pr && !['CLOSED', 'MERGED'].includes(task.pr.state))
     throw Error('关联的 PR 仍然开放或状态未知。')

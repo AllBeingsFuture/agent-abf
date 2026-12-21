@@ -52,6 +52,74 @@ async function setup(ctx) {
   return { e, call, create, settle, path, head, project, turns }
 }
 
+test('a blank task opens its checkout and waits for the first message before setup and execution', async ctx => {
+  const { call, create, settle, turns, head } = await setup(ctx)
+  const task = await create({ baseBranch: 'feature/一', setupCommand: 'node setup.cjs' }, { text: ' \n ' })
+  const { id, cwd } = task
+  assert.equal(task.phase, 'ready')
+  assert.ok(task.title)
+  assert.equal(task.start, head)
+  assert.equal(await git(cwd, 'branch', '--show-current'), task.branch)
+  assert.deepEqual(task.messages, [])
+  assert.equal(task.setupRun, undefined)
+  assert.equal(turns.length, 0)
+  await assert.rejects(call('send', { id, text: ' ' }), /请输入消息/)
+  await call('send', { id, text: '  检查布局  ' })
+  await settle()
+  assert.equal(task.cwd, cwd)
+  assert.equal(task.title, '检查布局')
+  assert.equal(task.phase, 'review')
+  assert.deepEqual(turns.map(t => [t.text, t.ready]), [['检查布局', 'ready']])
+})
+
+test('a blank team keeps its template and custom title through restart until the first request', async ctx => {
+  const { e, call, create } = await setup(ctx)
+  const template = [{ title: 'A', agent: 'codex', brief: 'Review' }]
+  const { id } = await create({}, { team: true, text: '', template, manual: true })
+  await call('session', { id, action: 'rename', title: '自定义名称' })
+  e.shutdown()
+  const next = new Engine(e.dir, e.root, e.host, () => {})
+  try {
+    const task = next.task(id)
+    assert.equal(task.phase, 'ready')
+    assert.equal(next.state.tasks.length, 1)
+    await next.command('send', { id, text: 'Check layout' })
+    assert.equal(task.phase, 'plan')
+    assert.equal(task.title, '自定义名称')
+    assert.match(task.steps[0].brief, /^Review\nOriginal request\nCheck layout$/)
+    assert.equal(next.state.tasks.length, 1)
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
+})
+
+test('an image alone starts a request and stays attached to the first message', async ctx => {
+  const { create, settle, turns } = await setup(ctx)
+  const images = [{ preview: 'data:image/jpeg;base64,/9j/AA==', data: '/9j/AA==' }]
+  const task = await create({}, { text: '', images })
+  await settle()
+  assert.equal(task.phase, 'review')
+  assert.equal(task.messages[0].images.length, 1)
+  assert.deepEqual(turns.map(t => t.text), ['Please examine the attached image.'])
+})
+
+test('a blank task can release its archived checkout and reopen it on the first request', async ctx => {
+  const { call, create, settle, turns } = await setup(ctx)
+  const task = await create({}, { text: '', auto: true })
+  const { id, branch, cwd } = task
+  await call('session', { id, action: 'archive' })
+  const [row] = await call('archiveWorkspaces', { action: 'release', ids: [id] })
+  assert.equal(row.status, 'released', row.reason)
+  assert.equal(existsSync(cwd), false)
+  await call('session', { id, action: 'restore' })
+  await call('send', { id, text: 'First request' })
+  await settle()
+  assert.equal(await git(cwd, 'branch', '--show-current'), branch)
+  assert.equal(turns.length, 1)
+  assert.match(turns[0].text, /ABF_AUTO_.*First request$/s)
+})
+
 test('local branch selection is literal, persists as a default and can be reset per task', async ctx => {
   const { e, call, head, project, create, settle, path } = await setup(ctx)
   const branches = await call('localBranches')

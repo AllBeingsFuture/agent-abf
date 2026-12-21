@@ -35,6 +35,7 @@ import type { Workflow, State, Task, Phase, Project, UserMessage } from './share
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
+const emptyTaskTitle = (seq: number) => '新任务 ' + seq
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined> }
 export class Engine {
   db: DatabaseSync
@@ -92,7 +93,7 @@ export class Engine {
     }
     for (const t of this.state.tasks) {
       t.questions = []
-      if (t.phase !== 'plan') delete t.steps
+      if (t.phase !== 'plan' && !(t.phase === 'ready' && t.teamTemplate)) delete t.steps
       for (const key of ['setupRun', 'testRun'] as const) {
         const run = t[key]
         if (run) t[key] = run.status === 'failed' ? { status: 'failed', output: run.output } : { status: run.status }
@@ -198,22 +199,23 @@ export class Engine {
   ) {
     const owner = this.project(project)
     this.agent(agent)
+    const seq = (this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1
     const t: Task = {
       id: randomUUID(),
       folded: owner.removed || undefined,
       archivedAt: owner.removed ? Date.now() : undefined,
-      seq: (this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1,
+      seq,
       project,
       agent,
-      title: title.trim().slice(0, 100) || text.slice(0, 40),
+      title: title.trim().slice(0, 100) || text.slice(0, 40) || emptyTaskTitle(seq),
       role,
       workflow,
       model: role === 'lead' ? workflow?.plannerModel
         : !workflow?.executor || workflow.executor === agent ? workflow?.model : undefined,
-      phase: 'queued',
+      phase: text ? 'queued' : 'ready',
       pending: text,
       updated: Date.now(),
-      messages: [{ role: 'user', text }],
+      messages: text ? [{ role: 'user', text }] : [],
       questions: [],
       cwd: '',
       branch: '',
@@ -467,6 +469,12 @@ export class Engine {
   }
   private slots(t: Task) {
     return 6 - this.state.tasks.filter(c => c.parent === t.id).length
+  }
+  private prepareTemplate(t: Task) {
+    if (!t.teamTemplate || !t.steps) return
+    t.steps = t.steps.map(step => ({ ...step, brief: step.brief + prompts.original + t.pending }))
+    t.phase = 'plan'
+    if (!t.manual) this.launch(t)
   }
   launch(t: Task) {
     if (!t.steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
@@ -764,9 +772,12 @@ export class Engine {
     this.deliverUserMessage(t, item)
   }
   private deliverUserMessage(t: Task, item: UserMessage) {
+    const first = t.phase === 'ready'
+    if (first && t.title === emptyTaskTitle(t.seq)) t.title = item.text.slice(0, 40)
     t.pendingImages = item.images
     t.messages.push(item)
     this.startTurn(t, withQuotes(item.text, item.quotes))
+    if (first) this.prepareTemplate(t)
   }
   private deliverTeamMessage(t: Task) {
     const item = t.teamInbox!.shift()!
@@ -1096,7 +1107,7 @@ export class Engine {
     if (op === 'create') {
       if (d.project === 'chat') throw Error('请选择项目。')
       const p = this.project(d.project)
-      if (!d.text?.trim()) throw Error('请输入任务')
+      if (d.text !== undefined && typeof d.text !== 'string') throw Error('任务描述无效。')
       if (d.github && (!desktop || d.team || d.auto || d.template))
         throw Error('GitHub 导入请使用桌面端单 Agent 任务。')
       if (d.template && (!d.team || d.auto)) throw Error('不支持的任务模式。')
@@ -1122,7 +1133,8 @@ export class Engine {
       if (((d.team || d.auto) && !workflow.executor) || (!leadOnly && agent === 'codex') || workflow.executor === 'codex')
         workflow.codexMode ??= defaultTaskMode
       const images = this.attachments.validate(d.images)
-      const t = this.create(p.id, agent, d.title || '', d.text.trim(), leadOnly ? 'lead' : 'worker', workflow)
+      const text = d.text?.trim() || (images.length ? prompts.image : '')
+      const t = this.create(p.id, agent, d.title || '', text, leadOnly ? 'lead' : 'worker', workflow)
       if (d.auto) {
         t.auto = {}
         t.model = workflow.plannerModel
@@ -1131,15 +1143,26 @@ export class Engine {
         t.github = imported.source
         t.pr = imported.pull
       }
-      t.pendingImages = t.messages[0].images = this.attachments.store(t.id, images)
       t.manual = !!d.manual
       if (template) {
         t.teamTemplate = true
-        t.steps = template.map(step => ({
-          ...step, brief: step.brief + prompts.original + d.text.trim(),
-        }))
-        t.phase = 'plan'
-        if (!t.manual) this.launch(t)
+        t.steps = template
+      }
+      if (text) {
+        t.pendingImages = t.messages[0].images = this.attachments.store(t.id, images)
+        this.prepareTemplate(t)
+      } else {
+        // Open the selected checkout now, but wait for a request before running setup or an agent.
+        this.busy.add(t.id)
+        try {
+          await workspace(t, p, this.dir)
+        } catch (error) {
+          this.state.tasks = this.state.tasks.filter(task => task !== t)
+          this.save()
+          throw error
+        } finally {
+          this.busy.delete(t.id)
+        }
       }
       this.save()
       this.pump()
