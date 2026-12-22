@@ -950,7 +950,7 @@ function Detail({
       {media && <MediaViewer key={media.src} media={media} close={() => setMedia(undefined)}
         reveal={() => action('revealFile', { path: media.path })}
         quickLook={() => action('openReplyLink', { href: media.href, quickLook: true })} />}
-      <header className="drag detailhead" inert={!!media}>
+      <header className={'detailhead' + (media ? '' : ' drag')} inert={!!media}>
         <div className="sessionTitle" title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</div>
         <div className="spacer" />
         {tab !== 'chat' && <button onClick={() => change('chat')}><MessageSquare size={16} />对话</button>}
