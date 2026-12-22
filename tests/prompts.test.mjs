@@ -20,13 +20,22 @@ test('agents identify abf independently of legacy workspace names', () => {
   assert.match(prompts.sidechat, /host application as abf/)
 })
 
+test('standalone chats and project workers require explicit README requests and keep verification focused', () => {
+  for (const scope of [{ project: 'chat' }, { project: 'folder' }, { project: 'repo', branch: 'abf/task', base: 'main' }]) {
+    const policy = Engine.prototype.sessionInstructions({ role: 'worker', ...scope })
+    assert.match(policy, /Never create or change README files unless the user explicitly requests that README change in this conversation/)
+    assert.match(policy, /limit tool output and reuse valid results/)
+    assert.match(policy, /limit tests to new or changed functionality and directly affected behavior/)
+    assert.match(policy, /Run the full suite only when explicitly requested by the user/)
+    assert.match(policy, /For simple UI changes, build and type checks are sufficient by default/)
+    assert.match(policy, /Unless requested or required, skip verification files and links, log rereads, checksums and rollback scripts/)
+  }
+})
+
 test('worktree delivery instructions are scoped to branch workers and preserve custom rules', () => {
   const instructions = task => Engine.prototype.sessionInstructions(task)
   const task = { role: 'worker', branch: 'abf/task', base: 'main', workflow: { rules: '保留我的规则' } }
   const policy = instructions(task)
-  assert.match(policy, /limit tests to new or changed functionality and directly affected behavior/)
-  assert.match(policy, /Run the full suite only when explicitly requested by the user/)
-  assert.match(policy, /For simple UI changes, build and type checks are sufficient by default/)
   assert.match(policy, /保留我的规则/)
   assert.match(policy, /Never push directly from this worktree/)
   assert.match(policy, /only when the user explicitly requests that operation/)

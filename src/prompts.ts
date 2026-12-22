@@ -34,7 +34,7 @@ export const briefs = {
   ui: 'Improve the interface and interactions. Check the layout at different window sizes.',
   visual: 'Review accessibility, visual consistency, and edge cases without making changes. Provide an acceptance checklist.',
   diagnosis: 'Identify the root cause and reproduction steps without making changes. Share findings with the developer implementing the fix.',
-  fix: 'Fix the issue in the application code and run existing tests.',
+  fix: 'Fix the issue in the application code and run only relevant tests.',
   regression: 'Independently write regression tests covering the original issue and report reproduction results before the fix.',
   analysis: 'Review dependencies and change risks without modifying files. Share scope constraints with the developer performing the refactor.',
   refactor: 'Perform the refactor, preserve external behavior, and run relevant tests.',
