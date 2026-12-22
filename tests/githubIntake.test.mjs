@@ -152,6 +152,7 @@ test('explicit read-only analysis starts only a pending intake issue once', asyn
   await pollIntake(engine)
   const [task] = engine.state.tasks
   engine.pump = () => {}
+  await assert.rejects(engine.command('chatMode', { id: task.id, mode: 'agent-full-access' }, true), /权限模式/)
   const start = () => engine.command('analyzeIssue', { id: task.id }, true)
   await start()
   assert.equal(task.phase, 'queued')

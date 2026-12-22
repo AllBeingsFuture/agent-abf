@@ -5,7 +5,7 @@ import { AgentActivity, updateToolEdits } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
-import { chatMode, defaultTaskMode, initialCodexMode, isCodexChat, isCodexMode, readMode } from './permissions.js'
+import { chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, supportsCodexModeSwitch } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
@@ -1346,7 +1346,7 @@ export class Engine {
           throw Error('此 Issue 已处理或不再可用。')
         t.phase = 'queued'
       } else if (desktop && op === 'chatMode') {
-        if (!isCodexChat(t) || t.phase === 'plan' || !isCodexMode(d.mode))
+        if (!supportsCodexModeSwitch(t) || t.phase === 'plan' || !isCodexMode(d.mode))
           throw Error('当前会话无法使用此权限模式。')
         if (t.session) {
           try {

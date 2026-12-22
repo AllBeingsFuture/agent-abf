@@ -7,7 +7,7 @@ import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
 import {
-  chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexChat, isCodexMode, type CodexMode,
+  chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, supportsCodexModeSwitch, type CodexMode,
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
@@ -774,7 +774,8 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   )
 }
 
-function ChatPermissions({ value, options, disabled, change }: {
+function CodexPermissions({ modes, value, options, disabled, change }: {
+  modes: typeof codexModes
   value?: string
   options?: { id: string }[]
   disabled: boolean
@@ -783,12 +784,12 @@ function ChatPermissions({ value, options, disabled, change }: {
   const current = isCodexMode(value) ? value : undefined
   const unsupported = options && !options.some(o => isCodexMode(o.id))
   const title = unsupported ? '当前会话不支持切换权限' : disabled ? '处理结束后可切换权限'
-    : current ? chatModes[current].detail : '选择 Codex 执行权限'
+    : current ? modes[current].detail : '选择 Codex 执行权限'
   return <select className="chatMode" aria-label="Codex 权限" title={title} data-mode={current}
     value={current ?? ''} disabled={disabled || unsupported}
     onChange={e => change(e.target.value as CodexMode)}>
     {!current && <option value="" disabled>{value ? '自定义权限' : '权限'}</option>}
-    {Object.entries(chatModes).map(([id, option]) => <option key={id} value={id} title={option.detail}
+    {Object.entries(modes).map(([id, option]) => <option key={id} value={id} title={option.detail}
       disabled={options && !options.some(o => o.id === id)}>{option.name}</option>)}
   </select>
 }
@@ -1020,7 +1021,8 @@ function Detail({
                 />
                 <div className="row">
                   <ComposerTools append={append} pick={attachments.pick} />
-                  {isCodexChat(t) && <ChatPermissions
+                  {supportsCodexModeSwitch(t) && <CodexPermissions
+                    modes={t.project === 'chat' ? chatModes : codexModes}
                     value={t.session ? permission?.value : initialCodexMode(t)}
                     options={t.session && t.controls && !permission ? [] : permission?.options}
                     disabled={controlsLocked || configuring || !!t.archived}
@@ -1092,7 +1094,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
           <AgentSelect value={agent} set={setAgent} />
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排</label>
           <div className="spacer" />
-          {usesCodex && <ChatPermissions value={mode} disabled={sending} change={setMode} />}
+          {usesCodex && <CodexPermissions modes={chatModes} value={mode} disabled={sending} change={setMode} />}
           {voice.button}
           <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>
             <ArrowUp />

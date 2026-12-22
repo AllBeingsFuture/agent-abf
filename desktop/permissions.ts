@@ -21,8 +21,10 @@ export function chatMode(mode: unknown = defaultChatMode) {
   return mode
 }
 
-export function isCodexChat(t: Task) {
-  return t.project === 'chat' && t.agent === 'codex' && t.role === 'worker' && !t.parent && !t.scheduleId
+export function supportsCodexModeSwitch(t: Task) {
+  // An incoming Issue must start with its read-only analysis.
+  if (t.github?.kind === 'issue' && !t.cwd) return false
+  return t.agent === 'codex' && t.role === 'worker' && !t.parent && !t.scheduleId
 }
 
 export function readMode(mode: SessionControl) {
