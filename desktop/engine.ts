@@ -26,7 +26,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdirSync, existsSync } from 'node:fs'
+import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
 import { Link, macPath, deadline, ToolInterruption } from './acp.js'
 import { cliPath, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
@@ -39,6 +39,19 @@ const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
 // ACP requires an absolute launch directory. Never make the home folder or app data a writable chat root.
 const chatLaunchDir = process.platform === 'darwin' ? '/var/empty' : tmpdir()
 const emptyTaskTitle = (seq: number) => '新任务 ' + seq
+
+// Worktree paths and branch prefixes do not identify the project.
+function isAbfSource(cwd: string) {
+  if (!cwd || !existsSync(join(cwd, 'desktop/prompts.ts'))) return false
+  try {
+    const file = join(cwd, 'package.json')
+    const stat = lstatSync(file)
+    if (!stat.isFile() || stat.size > 512 * 1024) return false
+    const pkg = JSON.parse(readFileSync(file, 'utf8'))
+    return pkg?.name === 'abf' && pkg.productName === 'abf'
+  } catch { return false }
+}
+
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined> }
 export class Engine {
   db: DatabaseSync
@@ -241,6 +254,7 @@ export class Engine {
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
       t.role === 'worker' ? workerPolicy : prompts.host,
+      isAbfSource(t.cwd) && prompts.abfDevelopment,
       t.role === 'worker' && t.branch && t.base && !t.scheduleId && !t.github?.sha &&
         t.workflow?.codexMode !== 'read-only' && initialCodexMode(t) !== 'read-only' && worktreePolicy(t.branch, t.base),
     ].filter(Boolean).join('\n\n')
