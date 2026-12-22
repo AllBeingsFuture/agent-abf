@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AgentActivity } from '../build/activity.js'
+import { AgentActivity, updateToolEdits } from '../build/activity.js'
 import { questionForm, validateAnswer } from '../build/questions.js'
+
+test('edit rows count changed lines per path without retaining source text', () => {
+  const message = {}
+  const diff = (path, oldText, newText) => ({ type: 'diff', path, oldText, newText })
+  updateToolEdits(message, { content: [
+    diff('src/a.ts', 'same\nold\n', 'same\nnew\n'),
+    diff('src/a.ts', 'context\n', 'extra\ncontext\n'),
+    diff('desktop/a.ts', null, 'created'),
+  ] })
+  updateToolEdits(message, { locations: [{ path: 'src/a.ts' }, { path: 'desktop/a.ts' }] })
+  updateToolEdits(message, { status: 'completed' })
+  assert.deepEqual(message.toolEdits, [
+    { path: 'src/a.ts', stats: { added: 2, removed: 1 } },
+    { path: 'desktop/a.ts', stats: { added: 1, removed: 0 } },
+  ])
+  updateToolEdits(message, { content: [diff('large', null, 'x'.repeat(300000))] })
+  assert.deepEqual(message.toolEdits, [{ path: 'large', stats: undefined }])
+})
 
 test('plan replacement and removal address the original plan; notices and suggestions never become messages', () => {
   const task = { messages: [] }, events = new AgentActivity(task)

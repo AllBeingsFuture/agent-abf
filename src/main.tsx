@@ -27,6 +27,7 @@ import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
 import { BrowserCompletions, CompletionTime, conversationTurns, TurnWork } from './TurnWork'
+import { ToolGroup } from './ToolGroup'
 import { browserReply } from '../desktop/browserCompletion'
 import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
@@ -546,50 +547,6 @@ function UsageBar({ t }: { t: Task }) {
         上下文 {percent(fraction)}
       </span>
     </div>
-  )
-}
-
-function ToolGroup({ tools }: { tools: Task['messages'] }) {
-  const items = tools.map(tool => {
-    const match = tool.text.match(/ · (完成|失败|准备中|执行中)$/)
-    const title = match ? tool.text.slice(0, match.index) : tool.text
-    const shell = tool.toolKind ? tool.toolKind === 'execute'
-      : /^(rg|git|ls|sed|cat|curl|npm|node|python3?|find|head|tail|pwd|cd|echo|printf|bash|zsh|sh|grep|mkdir|diff)\b/.test(title)
-    return { title, shell, status: match?.[1], output: tool.output }
-  })
-  const failed = items.filter(item => item.status === '失败').length
-  const running = items.some(item => item.status === '执行中' || item.status === '准备中')
-  const commands = items.every(item => item.shell)
-  return (
-    <details className="toolGroup">
-      <summary>
-        <SquareTerminal size={14} />
-        {commands ? (running ? '正在执行 ' : '执行了 ') + tools.length + ' 条命令' : tools.length + ' 次工具调用'}
-        {failed > 0 && <span className="toolError">{failed} 次失败</span>}
-        <ChevronRight size={14} />
-      </summary>
-      <div className="toolList">
-        {items.map(({ title, shell, status, output }, index) => (
-          <details className="tool" key={index}>
-            <summary>
-              <SquareTerminal size={14} />
-              <span className={status === '失败' ? 'toolError' : ''}>
-                {status === '完成' ? (shell ? '已运行' : '已完成') : status}
-              </span>
-              <span className="toolTitle">{title}</span>
-              <ChevronRight size={14} />
-            </summary>
-            <div className="toolPanel">
-              <div>{shell ? 'Shell' : '工具详情'}</div>
-              <pre>{shell && '$ '}{title}{output && <span>{'\n'}{output}</span>}</pre>
-              {status && <div className={status === '失败' ? 'toolError' : ''}>
-                {status === '完成' ? <><Check size={14} />成功</> : status}
-              </div>}
-            </div>
-          </details>
-        ))}
-      </div>
-    </details>
   )
 }
 
