@@ -826,7 +826,6 @@ summary.turnTime:hover { color: var(--text); }
 .jumpLatest:hover {
   color: var(--blue);
 }
-.toolGroup summary,
 .thinking {
   display: flex;
   align-items: center;
@@ -835,15 +834,6 @@ summary.turnTime:hover { color: var(--text); }
   font-size: 12px;
   margin: 10px 0;
   width: fit-content;
-}
-.toolGroup summary {
-  cursor: pointer;
-}
-.toolError {
-  color: var(--red);
-}
-.toolGroup[open] > summary svg:last-child, .tool[open] > summary svg:last-child {
-  transform: rotate(90deg);
 }
 .thinking i,
 .streaming > :last-child::after {
@@ -905,28 +895,41 @@ summary.turnTime:hover { color: var(--text); }
   white-space: pre-wrap;
 }
 .toolGroup summary {
-  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  width: fit-content;
+  max-width: 100%;
+  color: color-mix(in srgb, var(--text) 62%, var(--white));
+  font-size: 14px;
+  white-space: nowrap;
   user-select: none;
+  cursor: pointer;
 }
+.toolGroup summary svg { stroke-width: 1.7; }
 .toolGroup summary:hover { color: var(--text); }
-.toolGroup summary svg { flex: none; }
+.toolGroup summary:focus-visible { outline: 2px solid var(--blue); }
+.toolGroup[open] > summary > svg:last-child { transform: rotate(90deg); }
+.toolError { color: var(--red); }
 .toolList {
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--thin);
   margin: 0 0 15px 7px;
-  padding-left: 15px;
+  padding-left: 16px;
 }
 .tool > summary {
   width: 100%;
   margin: 0;
-  height: 32px;
-  white-space: nowrap;
+  height: 33px;
 }
 .toolTitle {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tool > summary svg:last-child { opacity: 0; }
-.tool:is([open], :hover, :focus-within) > summary svg:last-child { opacity: 1; }
+.toolFile {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
 .toolPanel {
   margin: 5px 0 10px;
   background: var(--bg);

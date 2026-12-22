@@ -1,7 +1,7 @@
 import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
 import { projectGroup } from './projectGroups.js'
 import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
-import { AgentActivity } from './activity.js'
+import { AgentActivity, updateToolEdits } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
@@ -344,6 +344,7 @@ export class Engine {
             const clip = (text: string) => text.length > 8192 ? text.slice(0, 8192) + '\n…（已截断）' : text
             message.text = clip(title) + ' · ' + status
             message.toolKind = u.kind ?? message.toolKind
+            if (message.toolKind === 'edit') updateToolEdits(message, u)
             const output = u.content?.flatMap(c =>
               c.type === 'content' && c.content.type === 'text' ? [c.content.text] : []
             ).join('\n')

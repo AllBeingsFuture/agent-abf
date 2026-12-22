@@ -1,5 +1,33 @@
-import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable'
+import type { SessionUpdate, ToolCallUpdate } from '@agentclientprotocol/sdk/unstable'
+import { diffLines } from 'diff'
 import type { Message, Task } from './shared.js'
+
+// One edit may contain several hunks per file. Keep only display metadata,
+// never the source text, and bound the work done on the main thread.
+export function updateToolEdits(message: Message, update: ToolCallUpdate) {
+  const diffs = update.content?.filter(c => c.type === 'diff') ?? []
+  const paths = new Set(diffs.length ? diffs.map(d => d.path) : update.locations?.map(l => l.path))
+  if (!paths.size || paths.size > 100 || [...paths].some(path => path.length > 1024)) return
+  const files = new Map([...paths].map(path => [path, { added: 0, removed: 0 }]))
+  let remaining = 256 * 1024
+  const deadline = Date.now() + 10
+  for (const { path, oldText, newText } of diffs) {
+    const stats = files.get(path)
+    if (!stats) continue
+    remaining -= (oldText?.length ?? 0) + newText.length
+    const timeout = deadline - Date.now()
+    const changes = remaining >= 0 && timeout > 0 && diffLines(oldText ?? '', newText, { timeout })
+    if (!changes) { files.delete(path); continue }
+    for (const change of changes) {
+      if (change.added) stats.added += change.count
+      if (change.removed) stats.removed += change.count
+    }
+  }
+  // Some adapters send only locations on completion, after the diff.
+  message.toolEdits = [...paths].map(path => ({
+    path, stats: diffs.length ? files.get(path) : message.toolEdits?.find(file => file.path === path)?.stats,
+  }))
+}
 
 type Progress = NonNullable<Task['progress']>
 const steps = (entries: Progress) => entries.slice(0, 60).map(({ content, priority, status }) =>

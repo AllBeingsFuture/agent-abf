@@ -45,6 +45,7 @@ export type Message = {
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
   toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
+  toolEdits?: { path: string; stats?: { added: number; removed: number } }[]
   role: 'user' | 'agent' | 'tool' | 'system'; text: string; key?: string
 }
 export type Choice = { id: string; name: string }
