@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { Engine } from '../build/engine.js'
 import { planPrompt, prompts, repairPrompt, teamMessage } from '../build/prompts.js'
 
@@ -30,6 +31,22 @@ test('standalone chats and project workers require explicit README requests and 
     assert.match(policy, /For simple UI changes, build and type checks are sufficient by default/)
     assert.match(policy, /Unless requested or required, skip verification files and links, log rereads, checksums and rollback scripts/)
   }
+})
+
+test('abf development rules apply once to its own checkout, not other projects or chats', () => {
+  const cwd = resolve(import.meta.dirname, '..')
+  const instructions = task => Engine.prototype.sessionInstructions({ cwd, branch: 'abf/task', base: 'main', ...task })
+  for (const role of ['worker', 'lead']) {
+    const policy = instructions({ role })
+    assert.match(policy, /built-in agent instructions, prompt templates and generated draft text in English/)
+    assert.match(policy, /desktop\/prompts\.ts.*src\/prompts\.ts.*localized UI labels/)
+    assert.match(policy, /user input, custom rules and history in their original languages/)
+    for (const rule of ['host application as abf', 'Reply in the user’s language', 'built-in agent instructions'])
+      assert.equal(policy.split(rule).length - 1, 1, rule)
+    assert.equal(policy.split('Run the full suite').length - 1, role === 'worker' ? 1 : 0)
+  }
+  for (const task of [{ cwd: import.meta.dirname }, { project: 'chat' }])
+    assert.doesNotMatch(instructions({ role: 'worker', ...task }), /desktop\/prompts|src\/prompts|generated draft text/)
 })
 
 test('worktree delivery instructions are scoped to branch workers and preserve custom rules', () => {
