@@ -16,10 +16,10 @@ export function Fork({ task, index, agents, close, open }: {
   const dialog = useRef<HTMLDialogElement>(null)
   const [options, setOptions] = useState<Options>()
   const [agent, choose] = useState(() => agents.find(a => a.id === task.agent)?.id ?? '')
-  const [mode, setMode] = useState<CodexMode>('workspace-write')
+  const [mode, setMode] = useState<CodexMode>()
   const [chat, setChat] = useState(false)
-  const modes: Partial<typeof codexModes> = chat ? chatModes : codexModes
-  const permission = chat && mode === 'workspace-write' ? defaultChatMode : mode
+  const modes = chat ? chatModes : codexModes
+  const permission = mode ?? (chat ? defaultChatMode : 'workspace-write')
   const [text, edit] = useState('')
   const [error, fail] = useState('')
   const [saving, wait] = useState(false)
@@ -78,7 +78,7 @@ export function Fork({ task, index, agents, close, open }: {
             </select>
           </label>}
         </div>
-        {agent && <p className="hint">{agent === 'codex' ? modes[permission]?.detail : '权限取决于适配器，请确认所选 Agent 可信。'}</p>}
+        {agent && <p className="hint">{agent === 'codex' ? modes[permission].detail : '权限取决于适配器，请确认所选 Agent 可信。'}</p>}
         <textarea placeholder="在这个分支里尝试什么？" aria-label="分支指令" value={text}
           maxLength={24000} onChange={e => edit(e.target.value)} disabled={saving} autoFocus />
         <button className="primary" disabled={saving || !agent || !text.trim()}>创建分支并发送</button>

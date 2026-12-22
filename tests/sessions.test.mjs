@@ -120,12 +120,13 @@ test('folder references stay in the message, not a checkout or a permission gran
   mkdirSync(folder, { recursive: true })
   const text = 'Reference paths\n' + JSON.stringify(folder) + '\n修改原文件'
   const chat = mode => engine.command('chat', { agent: 'codex', text, mode })
-  await assert.rejects(chat('workspace-write'), /权限模式/)
+  await assert.rejects(chat('write'), /权限模式/)
   const first = await chat()
+  const workspace = await chat('workspace-write')
   const read = await chat('read-only')
   const full = await chat('agent-full-access')
   for (let i = 0; i < 200 && engine.jobs.size; i++) await new Promise(resolve => setTimeout(resolve, 25))
-  for (const [id, expected] of [[first, 'agent'], [read, 'read-only'], [full, 'agent-full-access']]) {
+  for (const [id, expected] of [[first, 'agent'], [workspace, 'workspace-write'], [read, 'read-only'], [full, 'agent-full-access']]) {
     const t = engine.task(id)
     assert.equal(t.phase, 'review', t.error)
     assert.equal(t.cwd, '')
@@ -134,6 +135,70 @@ test('folder references stay in the message, not a checkout or a permission gran
   }
   assert.deepEqual(engine.state.projects, [])
   assert.equal(existsSync(resolve(dir, 'chats')), false)
+})
+
+test('standalone Codex permission changes reach the idle session and survive restart without changing defaults', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-mode-'))
+  const root = offline(dir, [], ['codex'])
+  const open = () => new Engine(dir, root, process.execPath, () => {})
+  let engine = open()
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const chat = () => engine.command('chat', { agent: 'codex', text: 'hello' })
+  const id = await chat()
+  const change = mode => engine.command('chatMode', { id, mode }, true)
+  const current = id => engine.task(id).controls.find(c => c.kind === 'mode').value
+  async function finish() {
+    for (let i = 0; i < 200 && engine.jobs.size; i++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(engine.task(id).phase, 'review', engine.task(id).error)
+  }
+  await assert.rejects(change('agent-full-access'), /正在执行/)
+  await finish()
+  const link = engine.links.get(id)
+  const count = engine.task(id).messages.length
+  await assert.rejects(change('write'), /权限模式/)
+  for (const mode of ['workspace-write', 'read-only', 'agent', 'agent-full-access']) {
+    await change(mode)
+    assert.equal(current(id), mode)
+    assert.equal(engine.task(id).workflow.codexMode, mode)
+    assert.equal(engine.links.get(id), link)
+  }
+  assert.equal(engine.task(id).messages.length, count)
+  engine.shutdown()
+  engine.db.close()
+  engine = open()
+  await engine.command('send', { id, text: 'continue' })
+  const other = await chat()
+  await finish()
+  assert.equal(current(id), 'agent-full-access')
+  assert.equal(current(other), 'agent')
+  engine.release(id)
+  delete engine.task(id).controls
+  await change('read-only')
+  assert.equal(current(id), 'read-only')
+  engine.links.get(id).setControl = async () => ({ controls: engine.task(id).controls })
+  await assert.rejects(change('agent-full-access'), /未确认/)
+  assert.equal(engine.task(id).workflow.codexMode, 'read-only')
+  assert.equal(engine.hasLiveSession(engine.task(id)), false)
+})
+
+test('only standalone Codex sessions can switch to modes offered by the adapter', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-limits-'))
+  const engine = new Engine(dir, offline(dir), process.execPath, () => {})
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const t = engine.create('chat', 'codex', 'paused', '', 'worker', { codexMode: 'agent' })
+  const change = mode => engine.command('chatMode', { id: t.id, mode }, true)
+  await change('read-only')
+  assert.equal(t.workflow.codexMode, 'read-only')
+  assert.equal(t.session, undefined)
+  for (const [key, value] of [['project', 'project'], ['agent', 'claude'], ['role', 'lead'], ['parent', 'team']]) {
+    const before = t[key]
+    t[key] = value
+    await assert.rejects(change('agent-full-access'), /权限模式/)
+    t[key] = before
+  }
+  t.session = 'test'
+  await assert.rejects(change('agent-full-access'), /不可用/)
+  assert.equal(t.workflow.codexMode, 'read-only')
 })
 
 test('restored chats detach old folders without deleting files or requiring the folder to exist', async ctx => {

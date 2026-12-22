@@ -6,7 +6,9 @@ import { AutomationSettings } from './Automation'
 import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
-import { chatModes, codexModes, defaultChatMode, defaultTaskMode, type CodexMode } from '../desktop/permissions'
+import {
+  chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexChat, isCodexMode, type CodexMode,
+} from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { Archive, FolderMinus, PanelRight } from 'lucide-react'
 import { SentImages } from './images'
@@ -815,6 +817,25 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   )
 }
 
+function ChatPermissions({ value, options, disabled, change }: {
+  value?: string
+  options?: { id: string }[]
+  disabled: boolean
+  change: (mode: CodexMode) => void
+}) {
+  const current = isCodexMode(value) ? value : undefined
+  const unsupported = options && !options.some(o => isCodexMode(o.id))
+  const title = unsupported ? '当前会话不支持切换权限' : disabled ? '处理结束后可切换权限'
+    : current ? chatModes[current].detail : '选择 Codex 执行权限'
+  return <select className="chatMode" aria-label="Codex 权限" title={title} data-mode={current}
+    value={current ?? ''} disabled={disabled || unsupported}
+    onChange={e => change(e.target.value as CodexMode)}>
+    {!current && <option value="" disabled>{value ? '自定义权限' : '权限'}</option>}
+    {Object.entries(chatModes).map(([id, option]) => <option key={id} value={id} title={option.detail}
+      disabled={options && !options.some(o => o.id === id)}>{option.name}</option>)}
+  </select>
+}
+
 function ActionMenu({ label, trigger, children }: {
   label: string
   trigger: React.ReactNode
@@ -899,6 +920,7 @@ function Detail({
   const unavailable = !state.agents.some(a => a.id === t.agent)
   const sendLocked = unavailable || t.phase === 'plan' || (busy && t.phase !== 'running')
   const controlsLocked = busy || sendLocked || submitting
+  const permission = t.controls?.find(c => c.kind === 'mode')
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
   const hasDraft = !!text.trim() || !!attachments.images.length
   const voice = useDictation(input, set, toast, submitting || tab !== 'chat')
@@ -1041,6 +1063,11 @@ function Detail({
                 />
                 <div className="row">
                   <ComposerTools append={append} pick={attachments.pick} />
+                  {isCodexChat(t) && <ChatPermissions
+                    value={t.session ? permission?.value : initialCodexMode(t)}
+                    options={t.session && t.controls && !permission ? [] : permission?.options}
+                    disabled={controlsLocked || configuring || !!t.archived}
+                    change={mode => void configure('chatMode', { mode })} />}
                   {voice.button}
                   <div className="spacer" />
                   <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
@@ -1068,7 +1095,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
   const { text: draft, set: setDraft, input, append, attachments, composerProps, saved } = useDraft('new-chat', initial, toast)
   const [auto, setAuto] = useState(false)
-  const [mode, setMode] = useState<keyof typeof chatModes>(defaultChatMode)
+  const [mode, setMode] = useState<CodexMode>(defaultChatMode)
   const usesCodex = agent === 'codex' || auto
   const [sending, setSending] = useState(false)
   const voice = useDictation(input, setDraft, toast, sending)
@@ -1092,6 +1119,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
       <h1>新聊天</h1>
       <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
         ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
+        : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail
         : '需要处理文件时，可直接拖入文件或文件夹。'}</p>
       <div className="composer" {...composerProps}>
         {attachments.thumbnails}
@@ -1105,12 +1133,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
           <AgentSelect value={agent} set={setAgent} />
-          {usesCodex && <select aria-label="Codex 权限" title={chatModes[mode].detail}
-            value={mode} onChange={e => setMode(e.target.value as keyof typeof chatModes)}>
-            {Object.entries(chatModes).map(([id, option]) => <option key={id} value={id}>{option.name}</option>)}
-          </select>}
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排</label>
           <div className="spacer" />
+          {usesCodex && <ChatPermissions value={mode} disabled={sending} change={setMode} />}
           {voice.button}
           <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>
             <ArrowUp />

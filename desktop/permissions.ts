@@ -11,13 +11,18 @@ export type CodexMode = keyof typeof codexModes
 export const defaultChatMode = 'agent'
 export const chatModes = {
   agent: { name: '自动审核', detail: '由 Codex 自动审核文件修改等额外权限请求。' },
+  'workspace-write': { name: '工作区访问', detail: '仅可写入沙盒允许的目录，拖入文件夹不会授予写入权限。' },
   'read-only': codexModes['read-only'],
   'agent-full-access': codexModes['agent-full-access'],
 }
 
 export function chatMode(mode: unknown = defaultChatMode) {
-  if (!isCodexMode(mode) || !Object.hasOwn(chatModes, mode)) throw Error('独立聊天的 Codex 权限模式无效。')
+  if (!isCodexMode(mode)) throw Error('独立聊天的 Codex 权限模式无效。')
   return mode
+}
+
+export function isCodexChat(t: Task) {
+  return t.project === 'chat' && t.agent === 'codex' && t.role === 'worker' && !t.parent && !t.scheduleId
 }
 
 export function readMode(mode: SessionControl) {

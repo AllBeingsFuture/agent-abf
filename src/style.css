@@ -1052,6 +1052,21 @@ pre,
 .thread .composer :is(.addTool, .voiceButton) { background: transparent; }
 .thread .composer :is(.addTool, .voiceButton, .modelTrigger:enabled):hover,
 .thread .composer .addTool:has(+ :popover-open) { background: var(--hover); color: var(--text); }
+.composer select.chatMode {
+  flex: none;
+  field-sizing: content;
+  height: 31px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--grey);
+  font: inherit;
+}
+.composer .chatMode[data-mode='agent-full-access'] { color: var(--red); }
+.composer .chatMode:enabled:hover { background: var(--hover); }
+.composer .chatMode:disabled { cursor: default; opacity: .65; }
 .usageBar {
   flex: none;
   justify-content: center;
