@@ -1,7 +1,7 @@
 import { offline } from './offline.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Engine } from '../build/engine.js'
@@ -94,6 +94,73 @@ test('new chats use the last selected effort per agent before the first prompt, 
   await e.command('config', { id: next, key: 'effort', value: 'low' })
   await firstPrompt('codex', 'low')
   assert.equal(e.task(id).controls.find(c => c.kind === 'reasoning').value, 'high')
+})
+
+function isolatedCodexHome(ctx) {
+  const dir = mkdtempSync(join(tmpdir(), 'abf-chat-model-'))
+  const home = process.env.CODEX_HOME
+  process.env.CODEX_HOME = dir
+  ctx.after(() => {
+    if (home === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = home
+  })
+  return dir
+}
+
+test('independent chats restore the selected model before effort and the first prompt after restart', async ctx => {
+  const dir = isolatedCodexHome(ctx)
+  const log = join(dir, 'requests')
+  const root = offline(dir, ['--record', log])
+  const open = () => new Engine(dir, root, process.execPath, () => {})
+  let e = open()
+  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  async function run(op, data = {}) {
+    const id = await e.command(op, { agent: 'codex', text: 'hello', ...data })
+    for (let n = 0; n < 200 && e.jobs.size; n++) await new Promise(resolve => setTimeout(resolve, 25))
+    const t = e.task(data.id ?? id)
+    assert.equal(t.phase, 'review', t.error)
+    return t
+  }
+  const old = await run('chat')
+  const { id } = await run('chat')
+  await e.command('model', { id, model: 'Fast' })
+  await e.command('config', { id, key: 'effort', value: 'high' })
+  e.shutdown()
+  e.db.close()
+  e = open()
+  assert.equal((await run('chat', { agent: 'claude' })).model, '6.3 Astra')
+  const project = await e.command('add', { path: dir })
+  assert.equal((await run('create', { project })).model, '6.3 Astra')
+  assert.equal((await run('send', { id: old.id })).model, '6.3 Astra')
+  writeFileSync(log, '')
+  assert.equal((await run('chat')).model, 'Fast')
+  const requests = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(requests.map(({ method, params }) => params.configId ? [params.configId, params.value] : method),
+    ['session/new', ['model', 'Fast'], ['effort', 'high'], 'session/prompt'])
+})
+
+test('independent Codex chats fall back to the active CLI profile only for available models', async ctx => {
+  const dir = isolatedCodexHome(ctx)
+  const e = new Engine(dir, offline(dir, ['--legacy-models'], ['codex']), process.execPath, () => {})
+  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  async function chat(expected) {
+    const id = await e.command('chat', { agent: 'codex', text: 'hello' })
+    for (let n = 0; n < 200 && e.jobs.size; n++) await new Promise(resolve => setTimeout(resolve, 25))
+    const t = e.task(id)
+    assert.equal(t.phase, 'review', t.error)
+    assert.equal(t.messages.at(-1).text, expected)
+    return id
+  }
+  const config = join(dir, 'config.toml')
+  writeFileSync(config, 'model = "missing"')
+  await chat('a')
+  const profile = 'model = "a"\nprofile = "work"\n[profiles.work]\nmodel = "b"'
+  writeFileSync(config, profile)
+  const id = await chat('b')
+  await e.command('model', { id, model: 'a' })
+  await assert.rejects(e.command('model', { id, model: 'unavailable' }), /unavailable/)
+  await chat('a')
+  assert.equal(readFileSync(config, 'utf8'), profile)
 })
 
 test('legacy ACP models work across configuration changes, rejection and native session restore', async ctx => {

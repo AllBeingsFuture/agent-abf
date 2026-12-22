@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync } from 'node:fs'
 import { Link, macPath, deadline, ToolInterruption } from './acp.js'
-import { cliPath, discover } from './discovery.js'
+import { cliPath, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
 import type { Workflow, State, Task, Phase, Project, UserMessage } from './shared.js'
@@ -401,9 +401,13 @@ export class Engine {
     const info = await link.start(cwd, t.session, this.sessionInstructions(t))
     Object.assign(t, info)
     t.supportsResume = link.load
-    if (wanted && wanted !== t.model && info.models.some((x) => x.id === wanted)) {
-      Object.assign(t, await link.setModel(wanted))
+    const offered = (id?: string) => info.models.find(m => m.id === id)?.id
+    let model = offered(wanted)
+    if (!wanted && newChat && t.project === 'chat' && info.models.length) {
+      model = offered(this.state.chatModelDefaults?.[t.agent])
+      if (!model && t.agent === 'codex') model = offered(codexPreferences().model)
     }
+    if (model && model !== t.model) Object.assign(t, await link.setModel(model))
     if (!configuring && wanted && wanted !== t.model) {
       t.messages.push({ role: 'system', text: '适配器未提供模型 ' + wanted +
         '，本次使用' + (t.model ? ' ' + t.model : '适配器默认模型') + '。' })
@@ -1338,6 +1342,10 @@ export class Engine {
           const link = await this.connect(t, true)
           if (op === 'model') {
             Object.assign(t, await link.setModel(d.model))
+            if (t.project === 'chat' && !t.parent && t.model && t.model === d.model) {
+              const defaults = this.state.chatModelDefaults ??= {}
+              defaults[t.agent] = t.model
+            }
             t.contextUsage = t.turnUsage = undefined
           } else if (op === 'config') {
             const control = t.controls?.find((c) => c.key === d.key)

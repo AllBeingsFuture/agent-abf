@@ -108,21 +108,26 @@ function query(file: string, args: string[], path: string, cwd: string) {
   })
 }
 
-function skipsOpenAILogin(home: string, env: NodeJS.ProcessEnv) {
+type CodexProfile = { model?: string; model_provider?: string }
+
+export function codexPreferences(home = homedir(), env = process.env) {
   try {
     const file = join(env.CODEX_HOME || join(home, '.codex'), 'config.toml')
-    const config = parse(readFileSync(file, 'utf8')) as {
+    const config = parse(readFileSync(file, 'utf8')) as CodexProfile & {
       profile?: string
-      profiles?: Record<string, { model_provider?: string }>
-      model_provider?: string
+      profiles?: Record<string, CodexProfile>
       model_providers?: Record<string, { requires_openai_auth?: boolean }>
     }
     const profile = config.profile ? config.profiles?.[config.profile] : undefined
+    const model = profile?.model ?? config.model
     const id = profile?.model_provider ?? config.model_provider
-    return typeof id === 'string' && id !== 'openai' &&
-      config.model_providers?.[id]?.requires_openai_auth === false
+    return {
+      model: typeof model === 'string' ? model.trim() : undefined,
+      skipsOpenAILogin: typeof id === 'string' && id !== 'openai' &&
+        config.model_providers?.[id]?.requires_openai_auth === false,
+    }
   } catch {
-    return false
+    return {}
   }
 }
 
@@ -133,7 +138,7 @@ async function inspect(spec: Spec, file: string, path: string, cwd: string, env:
   const raw = await run('--version')
   const version = raw.match(/\b(?:v)?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1]
   let auth: LocalCli['auth'] = 'unknown'
-  if (id === 'codex' && skipsOpenAILogin(cwd, env)) auth = 'external'
+  if (id === 'codex' && codexPreferences(cwd, env).skipsOpenAILogin) auth = 'external'
   else if (version && id === 'codex') {
     const status = await run('login', 'status')
     if (/\bnot logged in\b/i.test(status)) auth = 'out'
