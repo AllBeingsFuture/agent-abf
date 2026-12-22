@@ -181,7 +181,34 @@ test('standalone Codex permission changes reach the idle session and survive res
   assert.equal(engine.hasLiveSession(engine.task(id)), false)
 })
 
-test('only standalone Codex sessions can switch to modes offered by the adapter', async ctx => {
+test('single-agent and auto project tasks can switch Codex permissions before and between turns', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-project-mode-'))
+  const engine = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const project = await engine.command('add', { path: dir })
+  await engine.command('workflow', { project, workflow: { codexMode: 'workspace-write' } })
+  for (const auto of [false, true]) {
+    const id = await engine.command('create', { project, agent: 'codex', auto })
+    const task = engine.task(id)
+    const change = mode => engine.command('chatMode', { id, mode }, true)
+    const current = () => task.controls.find(c => c.kind === 'mode').value
+    await change('read-only')
+    assert.equal(task.session, undefined)
+    await engine.command('send', { id, text: 'hello' })
+    await assert.rejects(change('agent-full-access'), /正在执行/)
+    for (let i = 0; i < 200 && engine.jobs.size; i++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(task.phase, 'review', task.error)
+    assert.equal(current(), 'read-only')
+    const link = engine.links.get(id)
+    await change('agent')
+    assert.equal(engine.links.get(id), link)
+    assert.equal(current(), 'agent')
+    assert.equal(task.workflow.codexMode, 'agent')
+    assert.equal(engine.project(project).workflow.codexMode, 'workspace-write')
+  }
+})
+
+test('Codex permission changes respect restricted sessions and modes offered by the adapter', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-limits-'))
   const engine = new Engine(dir, offline(dir), process.execPath, () => {})
   ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -190,7 +217,9 @@ test('only standalone Codex sessions can switch to modes offered by the adapter'
   await change('read-only')
   assert.equal(t.workflow.codexMode, 'read-only')
   assert.equal(t.session, undefined)
-  for (const [key, value] of [['project', 'project'], ['agent', 'claude'], ['role', 'lead'], ['parent', 'team']]) {
+  for (const [key, value] of [
+    ['agent', 'claude'], ['role', 'lead'], ['parent', 'team'], ['scheduleId', 'report'], ['phase', 'plan'],
+  ]) {
     const before = t[key]
     t[key] = value
     await assert.rejects(change('agent-full-access'), /权限模式/)
