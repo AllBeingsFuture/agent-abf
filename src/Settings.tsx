@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, ArrowLeft, Blocks, Boxes, Minimize2, Mic, Search, Settings2, Sparkles } from 'lucide-react'
+import { Archive, ArrowLeft, Blocks, Boxes, Minimize2, Mic, Router, Search, Settings2, Sparkles } from 'lucide-react'
 import { LiveCompactPreferences } from './LiveCompact'
 import { ModelEnhancementSettings } from './modelEnhancement/Settings'
+import { ChannelSettings } from './Channels'
 import { SpeechPreferences } from './speech/Preferences'
 import type { Project, State, Task } from '../desktop/shared'
 import { Extensions } from './Extensions'
@@ -11,6 +12,7 @@ import './settings.css'
 const sections = {
   general: { group: '应用', name: '通用', icon: Settings2, keywords: '外观 深色 浅色 主题 任务完成通知 提醒 声音 提示音 GitHub CLI' },
   agents: { group: '应用', name: 'Agent 管理', icon: Boxes, keywords: '助手 Codex Claude 登录 连接' },
+  channels: { group: '应用', name: 'API 渠道', icon: Router, keywords: 'Codex 中转 Key 密钥 地址 主助手 子任务 Base URL' },
   enhancement: { group: '应用', name: '模型增强', icon: Sparkles, keywords: 'Codex GPT 模型 核验 增强 热更新 自动更新 自动检查更新 检查更新' },
   speech: { group: '应用', name: '语音', icon: Mic, keywords: '听写 转文字 朗读 文字转语音 麦克风 密钥 API Key DeepSeek OpenAI' },
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '归档管理 聊天 自动删除 保留时间 恢复' },
@@ -105,6 +107,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
           </div>
         </>}
         {section === sections.agents && agents}
+        {section === sections.channels && <ChannelSettings channels={state.codexChannels} call={call}/>}
         {section === sections.enhancement && <ModelEnhancementSettings state={state} call={call} />}
         {section === sections.compact && <LiveCompactPreferences settings={state.liveCompact} call={call} />}
         {section === sections.speech && <SpeechPreferences call={call} />}

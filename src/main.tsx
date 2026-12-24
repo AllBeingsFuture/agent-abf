@@ -1,5 +1,6 @@
 import { drafts } from './prompts'
 import { TeamTemplates } from './TeamTemplates'
+import { ChannelFields, ChannelSelect } from './Channels'
 import { GroupDialog } from './ProjectGroups'
 import { SideChat } from './SideChat'
 import { AutomationSettings } from './Automation'
@@ -299,6 +300,7 @@ function NewTask({
   add: () => Promise<string | null>
 }) {
   const projects = store((s) => s.state.projects).filter(p => !p.removed)
+  const channels = store(s => s.state.codexChannels)
   const [id, p] = useState(current || projects[0]?.id || ''),
     [options, configure] = useState<Record<string, WorkflowOptions>>({}),
     [mode, setMode] = useState<'auto' | 'single' | 'custom'>('auto'),
@@ -422,6 +424,7 @@ function NewTask({
             onImport={value => x(draft => draft ? draft + '\n\n' + value : value)} />}
         </div>
         {multi && mode === 'custom' && <TeamTemplates key={id} project={id} agents={agents}
+          channels={channels} workerChannel={workflow.workerChannel}
           executor={workflow.executor || agent} steps={steps} update={setSteps}/>}
         {repo && <div className="roleGrid">
           {multi && <label>{auto ? '主助手' : template ? '协调与汇总' : '制定计划'}
@@ -434,6 +437,9 @@ function NewTask({
             </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
           </label>}
         </div>}
+        {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
+          workers={multi && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
+          disabled={busy} update={update} />}
         {repo && usesCodex && <label>Codex 执行权限
           <select value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
             {Object.entries(codexModes).map(([id, mode]) => <option key={id} value={id}>{mode.name}</option>)}
@@ -465,6 +471,7 @@ function NewTask({
   )
 }
 function Plan({ t }: { t: Task }) {
+  const channels = store(s => s.state.codexChannels)
   const [steps, set] = useState<PlanStep[]>(t.steps || [])
   function edit(i: number, v: Partial<PlanStep>) {
     set(steps.map((s, k) => (k === i ? { ...s, ...v } : s)))
@@ -481,6 +488,8 @@ function Plan({ t }: { t: Task }) {
             </strong>
             <span className="spacer" />
             <AgentSelect value={s.agent} set={(agent) => edit(i, { agent })} />
+            {s.agent === 'codex' && <ChannelSelect label={'子任务渠道 ' + (i + 1)} channels={channels}
+              value={s.channel ?? t.workflow?.workerChannel} change={channel => edit(i, { channel })} />}
           </div>
           {s.after && <p>依赖任务 {s.after}</p>}
           <textarea value={s.brief} onChange={(e) => edit(i, { brief: e.target.value })} />
@@ -993,6 +1002,11 @@ function Detail({
                   if (task) open(task)
                 }} />}
               <div className="composer" {...composerProps}>
+                <ChannelFields channels={state.codexChannels} workflow={t.workflow} main={t.agent === 'codex'}
+                  workers={!!t.auto || t.role === 'lead'} session={!!t.session}
+                  disabled={controlsLocked || configuring || !!t.archived || !!t.folded}
+                  update={value => void configure('switchChannel', 'workerChannel' in value
+                    ? { channel: value.workerChannel, worker: true } : { channel: value.channel })}/>
                 {origin && <div className="row previewAccess">
                   <Bot size={15} /><span>AI 可操作 {origin}</span>
                   <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
@@ -1053,6 +1067,8 @@ function Detail({
 }
 function NewChat({ open, initial }: { open: (id: string) => void; initial: LocalDraft }) {
   const agents = store(s => s.state.agents)
+  const channels = store(s => s.state.codexChannels)
+  const [workflow, configure] = useState<WorkflowOptions>({})
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
   const { text: draft, set: setDraft, input, append, attachments, composerProps, saved } = useDraft('new-chat', initial, toast)
   const [auto, setAuto] = useState(false)
@@ -1065,6 +1081,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
     if (!ready || sending) return
     setSending(true)
     const id = await call('chat', {
+      ...workflow,
       agent, auto, mode: usesCodex ? mode : undefined, text: draft,
       images: attachments.images, draftVersion: saved.current.version,
     })
@@ -1083,6 +1100,8 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail
         : '需要处理文件时，可直接拖入文件或文件夹。'}</p>
       <div className="composer" {...composerProps}>
+        <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'} workers={auto}
+          disabled={sending} update={value => configure({ ...workflow, ...value })}/>
         {attachments.thumbnails}
         <textarea ref={input} autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {

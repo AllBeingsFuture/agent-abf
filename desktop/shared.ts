@@ -1,10 +1,13 @@
 export type Agent = { id: string; name: string }
+export type CodexChannel = { id: string; name: string; baseUrl: string }
 export type LiveCompactSettings = { enabled: boolean; preset: 'latest' | 'paper-v1' | 'experimental' }
 export type LiveCompactStatus = { unavailable: string } | {
   archived: number; recalls: number; estimatedTokens: number; checkpoints: number; compactions: number; frozen: boolean
 }
 export type ProjectGroup = { id: string; name: string; projects: string[]; revision: number }
 export type Workflow = {
+  channel?: string
+  workerChannel?: string
   codexMode?: import('./permissions.js').CodexMode
   planner?: string
   executor?: string
@@ -61,7 +64,7 @@ export type SessionControl = {
   legacy?: boolean
 }
 export type QuestionRequest = { id: string } & import('./questions.js').QuestionForm
-export type PlanStep = { title: string; brief: string; agent: string; after?: number }
+export type PlanStep = { title: string; brief: string; agent: string; after?: number; channel?: string }
 export type CommandRun = { status: 'running' | 'failed' | 'passed' | 'cancelled'; output?: string }
 export type CleanupRow = { id: string; status: 'ready' | 'skipped' | 'released'; reason?: string }
 export type Pull = {
@@ -155,6 +158,7 @@ export type EnhancementResources = {
 }
 
 export type State = {
+  codexChannels?: CodexChannel[]
   enhancementUpdates?: ResourceState<EnhancementResources>
   modelEnhancement?: import('./modelEnhancement.js').ModelEnhancement
   chatModelDefaults?: Record<string, string>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { phases, type State, type Task } from '../desktop/shared'
+import { ChannelSelect } from './Channels'
 import './team.css'
 
 export function Team({ t, state, call }: {
@@ -12,6 +13,7 @@ export function Team({ t, state, call }: {
   const [brief, setBrief] = useState('')
   const [agent, choose] = useState(() => state.agents.find(a => a.id === t.workflow?.executor)?.id ?? t.agent)
   const [saving, save] = useState(false)
+  const [channel, selectChannel] = useState<string>()
   const lead = t
   if (t.parent || !t.teamLog) return null
   const group = state.tasks.filter(c => c.parent === lead.id && !c.archived).reverse()
@@ -22,8 +24,9 @@ export function Team({ t, state, call }: {
   async function add() {
     if (saving || !brief.trim()) return
     save(true)
-    if (await call('teamAdd', { id: t.id, agent, text: brief })) {
+    if (await call('teamAdd', { id: t.id, agent, channel, text: brief })) {
       setBrief('')
+      selectChannel(undefined)
       setAdding(false)
     }
     save(false)
@@ -33,7 +36,8 @@ export function Team({ t, state, call }: {
     {lead.auto && lead.branch && <div>子任务在独立分支上执行，可在各自的工作区查看结果。</div>}
     {group.map(c => <div className="teamMember" key={c.id}>
       <small>AG-{c.seq}</small><strong>{c.title}</strong>
-      <span>{state.agents.find(a => a.id === c.agent)?.name ?? c.agent}</span>
+      <span className="channelName">{state.agents.find(a => a.id === c.agent)?.name ?? c.agent}
+        {c.workflow?.channel && ' · ' + (state.codexChannels?.find(v => v.id === c.workflow?.channel)?.name ?? '渠道已删除')}</span>
       <span>{phases[c.phase]}</span>
     </div>)}
     {canAdd && <button className="teamAdd" onClick={() => setAdding(!adding)}>
@@ -42,6 +46,8 @@ export function Team({ t, state, call }: {
       <select aria-label="新成员" value={agent} onChange={e => choose(e.target.value)}>
         {state.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>
+      {agent === 'codex' && <ChannelSelect label="新成员渠道" channels={state.codexChannels}
+        value={channel ?? t.workflow?.workerChannel} change={selectChannel} />}
       <input autoFocus placeholder="分配一个新任务…" maxLength={24000} value={brief} onChange={e=>setBrief(e.target.value)}/>
       <button disabled={!brief.trim() || saving} onClick={add}>分派</button>
     </div>}

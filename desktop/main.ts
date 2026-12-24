@@ -21,7 +21,7 @@ const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
 const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
-   'loadControls workflow config teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
+   'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
    'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications ' +
    'liveCompact freezeCompact modelEnhancement enhancementUpdates').split(' '),
 )
