@@ -4,6 +4,9 @@ import { phases, type State, type Task } from '../desktop/shared'
 import { ChannelSelect } from './Channels'
 import './team.css'
 
+const reportStatus = { queued: '待转交', sent: '已转交', cancelled: '已取消' }
+const ended = (t: Task) => ['done', 'review', 'paused', 'failed'].includes(t.phase)
+
 export function Team({ t, state, call }: {
   t: Task
   state: State
@@ -19,7 +22,9 @@ export function Team({ t, state, call }: {
   const group = state.tasks.filter(c => c.parent === lead.id && !c.archived).reverse()
   if (!group.length) return null
   const log = lead.teamLog || []
-  const finished = group.filter(c => ['done','review'].includes(c.phase)).length
+  const finished = group.filter(ended).length
+  const reports = lead.teamReports
+  const delivered = group.filter(c => reports?.findLast(r => r.from === c.seq)?.status === 'sent').length
   const canAdd = !lead.summary && (lead.phase === 'team' || lead.coordinating) && group.length < 6
   async function add() {
     if (saving || !brief.trim()) return
@@ -32,7 +37,7 @@ export function Team({ t, state, call }: {
     save(false)
   }
   return <details className="teamPanel" open>
-    <summary>协作团队 · {finished}/{group.length} 已返回　{log.length} 条消息</summary>
+    <summary>协作团队 · {finished}/{group.length} 已结束　{reports && `报告已转交 ${delivered}/${group.length}　`}{log.length} 条消息</summary>
     {lead.auto && lead.branch && <div>子任务在独立分支上执行，可在各自的工作区查看结果。</div>}
     {group.map(c => <div className="teamMember" key={c.id}>
       <small>AG-{c.seq}</small><strong>{c.title}</strong>
@@ -51,6 +56,17 @@ export function Team({ t, state, call }: {
       <input autoFocus placeholder="分配一个新任务…" maxLength={24000} value={brief} onChange={e=>setBrief(e.target.value)}/>
       <button disabled={!brief.trim() || saving} onClick={add}>分派</button>
     </div>}
+    {reports && <details><summary>子任务报告</summary>
+      {group.map(c => {
+        const entries = reports.filter(r => r.from === c.seq)
+        const latest = entries.at(-1)
+        const status = latest ? reportStatus[latest.status] : ended(c) ? '未提供报告' : '等待报告'
+        return <div className="teamEntry" key={c.id}>
+          <small>AG-{c.seq} · {c.title}　{status}</small>
+          <div>{entries.map(r => r.text).join('\n\n')}</div>
+        </div>
+      })}
+    </details>}
     {!!log.length && <details><summary>协作消息 · {log.length}/24</summary>
       {log.map(m => <div className="teamEntry" key={m.key}>
         <small>AG-{m.from} → AG-{m.to}　{new Date(m.time).toLocaleTimeString()}　{({queued:'排队中',sent:'已转交',cancelled:'已取消'})[m.status]}</small>
