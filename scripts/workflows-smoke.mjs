@@ -1,7 +1,7 @@
 import { workspaceView } from './workspace-view.mjs'
 // Use an isolated user-data directory, local fixture adapter and a temporary Git repo.
 import { execFileSync } from 'node:child_process'
-import { launch } from './desktop-fixture.mjs'
+import { launch, waitForPhase } from './desktop-fixture.mjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -54,7 +54,7 @@ try {
   await page.getByPlaceholder('例如 npm ci').fill('node --version')
   await snap('role-rules')
   await page.locator('.taskForm > .row .primary').click()
-  await page.waitForFunction(async () => (await window.relay.call('state')).tasks[0]?.phase === 'review')
+  await waitForPhase(page)
   const task = (await call('state')).tasks[0]
   assert.equal(task.base, 'release-1')
   assert.equal(task.setupRun.status, 'passed')
@@ -86,11 +86,20 @@ try {
   await page.locator('.sessionMore').click()
   await page.locator('.sidebarSession :popover-open').getByText('归档会话').click()
   await checkStartBranch(false)
-  await page.getByLabel('管理项目 演示项目').click()
-  await page.locator('.projectMenu:popover-open').getByText('已归档会话').click()
-  await page.locator('.sessionRow').getByTitle('删除').waitFor()
-  await button('清理预检').click()
-  await button('全选可清理项').click()
+  async function selectForCleanup() {
+    await page.getByLabel('管理项目 演示项目').click()
+    await page.locator('.projectMenu:popover-open').getByText('已归档会话').click()
+    await page.locator('.sessionRow').getByTitle('删除').waitFor()
+    await button('清理预检').click()
+    await button('全选可清理项').click()
+  }
+  await selectForCleanup()
+  await button('取消归档').click()
+  await page.getByText('暂无归档').waitFor()
+  assert.equal(await button('清理选中项（1）').count(), 0, 'Restored tasks leave the cleanup selection')
+  await page.keyboard.press('Escape')
+  await call('session', { id: task.id, action: 'archive' })
+  await selectForCleanup()
   await snap('cleanup')
   await button('清理选中项（1）').click()
   await page.locator('.archiveCleanup .released').waitFor()
@@ -107,7 +116,7 @@ try {
   await page.locator('.messages article', { hasText: 'paging completed' }).waitFor()
   const earlier = page.locator('.messages .loadHistory')
   await earlier.waitFor()
-  await page.waitForFunction(async () => (await window.relay.call('state')).tasks[0]?.phase === 'review')
+  await waitForPhase(page)
   const countBefore = await page.locator('.messages article').count()
   assert.ok(countBefore < 90)
   const firstRecord = page.getByText('history-record-0.', { exact: true })

@@ -26,6 +26,18 @@ try {
   writeFileSync(large, '')
   truncateSync(large, 21 * 1024 * 1024)
   await page.locator('.newChat textarea').waitFor()
+  const initialHeight = (await input.boundingBox()).height
+  await input.fill('多行草稿\n'.repeat(40))
+  assert.ok((await input.boundingBox()).height > initialHeight)
+  // A failed write must not make the initially empty draft look up to date.
+  await input.evaluate(el => {
+    el.select()
+    document.execCommand('insertText', false, ('x'.repeat(79) + '\n').repeat(3201))
+  })
+  await page.getByText('草稿未能保存，请先复制内容。').click()
+  await input.fill('')
+  assert.equal(await page.evaluate(async () =>
+    (await window.relay.call('draft', { id: 'new-chat', action: 'load' })).text), '')
   const mode = page.getByLabel('Codex 权限')
   assert.equal(await mode.inputValue(), 'agent')
   await mode.selectOption('agent-full-access')
@@ -48,6 +60,14 @@ try {
   assert.doesNotMatch(await input.getAttribute('title'), /工作区/)
   await input.fill('@')
   assert.equal(await page.getByLabel('工作区引用').count(), 0)
+  await page.locator('.sidebarSession').hover()
+  await page.locator('.sessionMore').click()
+  await page.locator('.projectMenu:popover-open').getByText('归档会话').click()
+  await page.locator('.newChat').waitFor()
+  await page.getByTitle('独立聊天的已归档会话').click()
+  await page.getByTitle('取消归档并打开会话').click()
+  await page.locator('.detailhead').waitFor()
+  assert.equal(await input.inputValue(), '@')
 
   const nested = join(folder, 'images.png')
   const file = join(folder, '文档 "1".txt')
@@ -64,6 +84,18 @@ try {
   await drop([large])
   assert.match(await page.locator('.toast').innerText(), /20 MB/)
   assert.equal(await page.locator('.draftThumb').count(), 1)
+  // Edit in the same event loop turn, before the desktop acknowledges the send.
+  await input.evaluate(el => {
+    el.focus()
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    el.select()
+    document.execCommand('insertText', false, '下一条编辑')
+  })
+  await page.locator('.userTurn').nth(1).waitFor()
+  await waitForPhase(page)
+  const next = await page.evaluate(id => window.relay.call('draft', { id, action: 'load' }), chat.id)
+  assert.equal(next.text, '下一条编辑')
+  assert.equal(next.images.length, 1)
   console.log('Standalone chat: no workspace, permission choice, folder references and mixed drops OK')
 } finally {
   await app.close()

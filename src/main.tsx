@@ -11,7 +11,6 @@ import {
   chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, supportsCodexModeSwitch, type CodexMode,
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
-import { Archive, FolderMinus, PanelRight } from 'lucide-react'
 import { SentImages } from './images'
 import { MediaViewer } from './MediaViewer'
 import type { ReplyMedia } from '../desktop/replyLinks'
@@ -31,12 +30,12 @@ import { BrowserCompletions, CompletionTime, conversationTurns, TurnWork } from 
 import { ToolGroup } from './ToolGroup'
 import { LiveCompactUsage } from './LiveCompact'
 import { browserReply } from '../desktop/browserCompletion'
-import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { create } from 'zustand'
 import {
   Activity,
+  Archive,
   ArrowDown,
   ArrowUp,
   Bot,
@@ -51,6 +50,7 @@ import {
   Code2,
   Database,
   Folder,
+  FolderMinus,
   Ellipsis,
   EyeOff,
   Pencil,
@@ -59,12 +59,15 @@ import {
   Github,
   LoaderCircle,
   MessageSquare,
+  PanelRight,
+  Pin as SessionPin,
   Plus,
   ImagePlus,
   Paperclip,
   Lightbulb,
   FileText,
   Settings2,
+  SquarePen,
   Monitor,
   Package,
   SquareTerminal,
@@ -141,12 +144,12 @@ function AgentName({ id }: { id: string }) {
     </span>
   )
 }
-function AgentSelect({ value, set }: { value: string; set: (id: string) => void }) {
+function AgentSelect({ value, set, label }: { value: string; set: (id: string) => void; label?: string }) {
   const agents = store((s) => s.state.agents)
   return (
     <div className="aselect">
       <Mark id={value} />
-      <select value={value} onChange={(e) => set(e.target.value)}>
+      <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
         {!agents.some(a => a.id === value) && <option value={value} disabled>请重新选择 Agent</option>}
         {agents.map((a) => (
           <option key={a.id} value={a.id}>
@@ -330,7 +333,7 @@ function NewTask({
   }
   const codexMode = workflow.codexMode ?? defaultTaskMode
   const agent = (multi ? workflow.planner : workflow.executor) || 'codex'
-  const usesCodex = template ? template.some(item => item.agent === 'codex') || (!!template && manual)
+  const usesCodex = template ? template.some(item => item.agent === 'codex') || manual
     : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
   const agents = store((s) => s.state.agents)
   const canStart = !!repo && !busy && !voice.active && !media.loading
@@ -344,9 +347,9 @@ function NewTask({
   }
   return (
     <div className="veil">
-      <div className="modal form taskForm" {...composerProps}>
+      <div className="modal form taskForm" role="dialog" aria-modal="true" aria-labelledby="taskHeading" {...composerProps}>
         <div className="row">
-          <h2>{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>
+          <h2 id="taskHeading">{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>
           <span className="spacer" />
           <button onClick={close} title="关闭">
             <X size={18} />
@@ -410,11 +413,7 @@ function NewTask({
           value={text}
           onChange={(e) => x(e.target.value)}
           placeholder="描述你希望完成的工作（可留空，Shift + 回车换行）"
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
-            e.preventDefault()
-            if (!e.repeat) void submit()
-          }}
+          onKeyDown={e => sendOnEnter(e, submit)}
         />
         {media.thumbnails}
         <div className="row taskTools">
@@ -751,6 +750,12 @@ const quickPrompts = [
   { icon: FileText, label: '总结会话', prompt: drafts.summarize },
 ]
 
+function sendOnEnter(event: React.KeyboardEvent<HTMLTextAreaElement>, send: () => Promise<void>) {
+  if (event.nativeEvent.isComposing || event.key !== 'Enter' || event.shiftKey) return
+  event.preventDefault()
+  if (!event.repeat) void send()
+}
+
 function ComposerTools({ append, pick }: { append: (value: string) => void; pick: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
   async function pickReferences() {
@@ -831,7 +836,7 @@ function Detail({
   open: (t: Task) => void
   initial: LocalDraft
 }) {
-  const { text, set, input, append, attachments, composerProps, saved, quotes, setQuotes } = useDraft(t.id, initial, toast)
+  const { text, set, input, append, attachments, composerProps, saved, beginSend, quotes, setQuotes } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
   const [media, setMedia] = useState<ReplyMedia & { href: string }>()
   const openLink = React.useCallback((href: string) => {
@@ -897,7 +902,7 @@ function Detail({
   async function send() {
     if (!canSend) return
     setSubmitting(true)
-    const draftVersion = saved.current.version
+    const draftVersion = beginSend()
     try {
       const result = await action('send', { text, quotes, images: attachments.images, draftVersion })
       if (result !== null && saved.current.version === draftVersion) {
@@ -1017,6 +1022,7 @@ function Detail({
                 {references.menu}
                 <textarea
                   ref={input}
+                  aria-label="输入消息"
                   autoFocus={t.phase === 'ready'}
                   onFocus={e => { commands.focus(true); references.track(e.currentTarget) }}
                   onBlur={() => { commands.focus(false); references.blur() }}
@@ -1027,12 +1033,8 @@ function Detail({
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
                   placeholder={sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，按回车发送补充消息…' : '输入消息…'}
-                  onKeyDown={(e) => {
-                    if (references.key(e) || commands.key(e)) return
-                    if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault()
-                      void send()
-                    }
+                  onKeyDown={e => {
+                    if (!references.key(e) && !commands.key(e)) sendOnEnter(e, send)
                   }}
                 />
                 <div className="row">
@@ -1070,20 +1072,20 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const channels = store(s => s.state.codexChannels)
   const [workflow, configure] = useState<WorkflowOptions>({})
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
-  const { text: draft, set: setDraft, input, append, attachments, composerProps, saved } = useDraft('new-chat', initial, toast)
+  const { text: draft, set: setDraft, input, append, attachments, composerProps, beginSend } = useDraft('new-chat', initial, toast)
   const [auto, setAuto] = useState(false)
   const [mode, setMode] = useState<CodexMode>(defaultChatMode)
   const usesCodex = agent === 'codex' || auto
   const [sending, setSending] = useState(false)
   const voice = useDictation(input, setDraft, toast, sending)
-  const ready = !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
+  const canSend = !sending && !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
   async function send() {
-    if (!ready || sending) return
+    if (!canSend) return
     setSending(true)
     const id = await call('chat', {
       ...workflow,
       agent, auto, mode: usesCodex ? mode : undefined, text: draft,
-      images: attachments.images, draftVersion: saved.current.version,
+      images: attachments.images, draftVersion: beginSend(),
     })
     setSending(false)
     if (id) {
@@ -1094,33 +1096,50 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   return (
     <div className="page newChat">
       <div className="traffic drag" aria-hidden="true" />
+      <svg className="chatArt" viewBox="0 0 112 80" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="#779aff" /><stop offset="1" stopColor="#4846dc" />
+          </linearGradient>
+        </defs>
+        <g transform="rotate(9 66 35)">
+          <path d="M55 10h26a12 12 0 0 1 12 12v14a12 12 0 0 1-9 11v8l-12-7H55a12 12 0 0 1-12-12V22a12 12 0 0 1 12-12Z"
+            fill="var(--white)" stroke="currentColor" strokeWidth="2"/>
+          <path d="M59 22h21m-9 9h9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+        </g>
+        <g transform="rotate(-7 46 46)">
+          <path d="M32 22h28a15 15 0 0 1 15 15v13a15 15 0 0 1-15 15H43L29 73v-8a15 15 0 0 1-12-15V37a15 15 0 0 1 15-15Z" fill="url(#bubble)" />
+          <g fill="white"><circle cx="34" cy="44" r="3"/><circle cx="46" cy="44" r="3"/><circle cx="58" cy="44" r="3"/></g>
+        </g>
+      </svg>
       <h1>新聊天</h1>
       <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
         ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
         : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail
-        : '需要处理文件时，可直接拖入文件或文件夹。'}</p>
+        : '可直接拖入文件、文件夹或图片。'}</p>
       <div className="composer" {...composerProps}>
         <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'} workers={auto}
           disabled={sending} update={value => configure({ ...workflow, ...value })}/>
         {attachments.thumbnails}
-        <textarea ref={input} autoFocus placeholder="输入消息…" value={draft} onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => {
-            if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              void send()
-            }
-          }} />
+        <textarea ref={input} autoFocus aria-label="输入消息" placeholder="输入消息…" value={draft}
+          onChange={e => setDraft(e.target.value)} onKeyDown={e => sendOnEnter(e, send)} />
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
-          <AgentSelect value={agent} set={setAgent} />
-          <label className="inline" title="主助手按需分派，启动子任务前需要你确认"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排</label>
+          <AgentSelect value={agent} set={setAgent} label="聊天助手" />
+          <label className="inline" title="主助手按需分派，启动子任务前需要你确认">
+            <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排
+          </label>
           <div className="spacer" />
           {usesCodex && <CodexPermissions modes={chatModes} value={mode} disabled={sending} change={setMode} />}
           {voice.button}
-          <button className="primary send" title="发送" onClick={send} disabled={!ready || sending}>
+          <button className="primary send" title="发送" onClick={send} disabled={!canSend}>
             <ArrowUp />
           </button>
         </div>
+      </div>
+      <div className="chatKeys">
+        <span><kbd>Enter</kbd> 发送</span>
+        <span><kbd>Shift</kbd> <kbd>Enter</kbd> 换行</span>
       </div>
     </div>
   )
@@ -1170,7 +1189,8 @@ function SidebarSessions({ tasks, current, open, chat }: {
     </form>
     return (
       <div className="sidebarSession" key={t.id}>
-        <button ref={t.id === current ? selectedRow : undefined} className={t.id === current ? 'selected' : ''} title={t.title} onClick={() => open(t)}>
+        <button ref={t.id === current ? selectedRow : undefined} className={t.id === current ? 'selected' : ''}
+          aria-current={t.id === current ? 'page' : undefined} title={t.title} onClick={() => open(t)}>
           {t.pinned ? <SessionPin className="sessionPin" /> : chat && <Mark id={t.agent} />}
           <span>{t.title}</span>
           {t.phase === 'running' && <i className="runningDot" title="执行中" />}
@@ -1313,8 +1333,8 @@ function App() {
   useEffect(() => { localStorage.project = selected }, [selected])
   const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
-  const [modal, show] = useState<boolean | GitHubDraft>(false),
-    [theme, mode] = useState(localStorage.theme || 'light')
+  const [modal, show] = useState<{ project: string; draft?: GitHubDraft }>()
+  const [theme, mode] = useState(localStorage.theme || 'light')
   const [archiveProject, setArchiveProject] = useState('')
   const archiveDialog = useRef<HTMLDialogElement>(null)
   function showArchive(id: string) {
@@ -1337,7 +1357,8 @@ function App() {
     if (!modal) return
     stopSpeech()
     function close(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) show(false)
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented &&
+          !document.querySelector('dialog[open], :popover-open')) show(undefined)
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
@@ -1361,8 +1382,11 @@ function App() {
   const tasks = project ? (byProject.get(project.id) ?? []) : []
   const chats = byProject.get('chat') ?? []
   const projectTasks = projects.flatMap(p => byProject.get(p.id) ?? []).filter(t => !t.folded)
-  const selectedTask = state.tasks.find(t => t.id === task && !t.archived && !t.folded)
-  const independent = selectedTask ? selectedTask.project === 'chat' : page === 'chat'
+  const current = state.tasks.find(t => t.id === task)
+  const closed = current?.archived || current?.folded
+  const selectedTask = closed ? undefined : current
+  // A plain restore should leave the user where they are. Only restore-and-open reselects the task.
+  useEffect(() => { if (closed) setTask('') }, [closed])
   function filterProjects(id: string) {
     selectGroup(id)
     const ids = store.getState().state.projectGroups?.find(g => g.id === id)?.projects
@@ -1375,22 +1399,22 @@ function App() {
   function choose(id: string, session?: string) {
     select(id)
     if (group && !group.projects.includes(id)) selectGroup('')
-    nav('chat')
-    const next = session || byProject.get(id)?.filter(t => !t.folded).sort(recentFirst)[0]?.id
-    if (next) setTask(next)
-    else if (id) show(true)
+    const next = session || store.getState().state.tasks
+      .filter(t => t.project === id && !t.archived && !t.folded).sort(recentFirst)[0]?.id
+    if (id && !next) {
+      show({ project: id })
+      return
+    }
+    setPage('chat')
+    setTask(next ?? '')
   }
   async function add() {
     const id = await call('add')
-    if (id && !modal) {
-      const exists = store.getState().state.tasks.some(t => t.project === id && !t.archived && !t.folded)
-      if (exists) choose(id)
-      else { select(id); selectGroup(''); show(true) }
-    }
+    if (id && !modal) choose(id)
     return id
   }
   const side = [
-    ['chat', '新聊天', MessageSquare],
+    ['chat', '新聊天', SquarePen],
     ['github', 'GitHub', Github],
     ['schedules', '自动化', Clock3],
   ] as const
@@ -1417,17 +1441,17 @@ function App() {
   const hiddenProjects = projects.filter(p => p.hidden)
   return (
     <div className="shell">
-      <div className="sidebar">
+      <div className="sidebar" inert={!!modal}>
         <div className="traffic drag" />
         <div className="brand">
           <img src="./abf.png" alt="" width="35" height="35" draggable={false} />
           abf
         </div>
-        <nav>
+        <nav aria-label="主导航">
           {side.map(([id, label, I]) => (
             <button
               key={id}
-              className={page === id && !selectedTask ? 'active' : ''}
+              aria-current={page === id && !selectedTask ? 'page' : undefined}
               onClick={() => nav(id)}
             >
               <I />
@@ -1445,7 +1469,7 @@ function App() {
           {projects.filter(p => p.base).length >= 2 &&
             <button title="新建项目组" onClick={() => editGroup('new')}><Boxes size={15} /></button>}
           <button title="打开项目" onClick={add}>
-            <Plus size={16} />
+            {projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
           </button>
         </div>
         <nav className="projects">
@@ -1453,12 +1477,12 @@ function App() {
             <SidebarProject
               key={p.id}
               project={p}
-              active={!independent && p === project}
+              active={selectedTask ? selectedTask.project === p.id : page === 'github' && p === project}
               tasks={byProject.get(p.id) ?? []}
               archiveCount={counts.get(p.id) ?? 0}
               showArchive={() => showArchive(p.id)}
               selectedTask={selectedTask}
-              create={() => { select(p.id); show(true) }}
+              create={() => show({ project: p.id })}
               choose={choose}
               open={open}
             />
@@ -1474,11 +1498,11 @@ function App() {
               ))}
             </details>
           )}
-          {chats.some(t => !t.folded) && (
+          {(chats.length > 0 || counts.has('chat')) && (
             <div>
-              <div className="row"><span className="chatLabel spacer">独立聊天</span>
-                {counts.has('chat') && <button className="projectMore" title="独立聊天的已归档会话"
-                  onClick={() => showArchive('chat')}><Archive /></button>}
+              <div className="row chatLabel"><span className="spacer">独立聊天</span>
+                {counts.has('chat') && <button title="独立聊天的已归档会话" aria-label={`独立聊天的已归档会话，共 ${counts.get('chat')} 条`}
+                  onClick={() => showArchive('chat')}><Archive />{counts.get('chat')}</button>}
               </div>
               <SidebarSessions tasks={chats} current={selectedTask?.id} open={open} chat />
             </div>
@@ -1496,7 +1520,7 @@ function App() {
           </button>
         </nav>
       </div>
-      <main>
+      <main inert={!!modal}>
         {!ready ? (
           <div className="empty">正在加载…</div>
         ) : selectedTask ? (
@@ -1509,7 +1533,7 @@ function App() {
           </DraftGate>
         ) : page === 'github' ? (
           <React.Suspense><GitHub key={project?.id} project={project} projects={projects} tasks={tasks} allTasks={projectTasks} open={open}
-            onOpen={select} onDraft={show} /></React.Suspense>
+            onOpen={select} onDraft={draft => project && show({ project: project.id, draft })} /></React.Suspense>
         ) : (
           <Schedules state={state} call={call} open={open} />
         )}
@@ -1518,12 +1542,12 @@ function App() {
         scope={project?.id} select={filterProjects} close={() => editGroup(undefined)} />}
       {modal && (
         <NewTask
-          current={project?.id ?? ''}
-          draft={typeof modal === 'object' ? modal : undefined}
-          close={() => show(false)}
+          current={modal.project}
+          draft={modal.draft}
+          close={() => show(undefined)}
           add={add}
           open={(id, p) => {
-            show(false)
+            show(undefined)
             choose(p, id)
           }}
         />
