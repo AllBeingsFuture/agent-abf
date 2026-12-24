@@ -1,6 +1,16 @@
 !include LogicLib.nsh
 !include Win\COM.nsh
 
+; In builder 26.18 the directory page is already defined at customHeader.
+; Keep it, but let installUtil preserve links for same-directory reinstalls,
+; including manual installs without --updated. Builder still checks the old
+; KeepShortcuts capability and that the EXE exists in the chosen directory.
+!macro customHeader
+  !ifdef allowToChangeInstallationDirectory
+    !undef allowToChangeInstallationDirectory
+  !endif
+!macroend
+
 ; Change only the icon of links that still exist. Preserve deleted shortcuts,
 ; customized arguments, working directories and AppUserModelIDs on upgrades.
 !macro ABF_RefreshShortcutIcon LINK
@@ -9,6 +19,7 @@
     Push $0
     Push $1
     Push $2
+    Push $3
     StrCpy $0 0
     !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
     ${If} $0 P<> 0
@@ -17,6 +28,10 @@
       ${If} $1 P<> 0
         ${IPersistFile::Load} $1 '("${LINK}", 0).r2'
         ${If} $2 = 0
+          ${IShellLink::GetPath} $0 '(.r3, ${NSIS_MAX_STRLEN}, 0, 0).r2'
+        ${EndIf}
+        ${If} $2 = 0
+        ${AndIf} $3 == "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
           ${IShellLink::SetIconLocation} $0 '("$INSTDIR\resources\${ABF_SHORTCUT_ICON}", 0).r2'
           ${If} $2 = 0
             ${IPersistFile::Save} $1 '("${LINK}", 1).r2'
@@ -33,6 +48,7 @@
       ${EndIf}
       ${IUnknown::Release} $0 ""
     ${EndIf}
+    Pop $3
     Pop $2
     Pop $1
     Pop $0
@@ -40,6 +56,12 @@
 !macroend
 
 !macro customInstall
-  !insertmacro ABF_RefreshShortcutIcon "$newDesktopLink"
-  !insertmacro ABF_RefreshShortcutIcon "$newStartMenuLink"
+  !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
+    ${IfNot} ${isNoDesktopShortcut}
+      !insertmacro ABF_RefreshShortcutIcon "$newDesktopLink"
+    ${EndIf}
+  !endif
+  !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
+    !insertmacro ABF_RefreshShortcutIcon "$newStartMenuLink"
+  !endif
 !macroend

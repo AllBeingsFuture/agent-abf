@@ -7,7 +7,7 @@ const { join, resolve } = require('node:path')
 const { app, shell } = require('electron')
 
 function quote(value) {
-  return value.replaceAll('$', '$$').replaceAll('"', '$\\"')
+  return value.replaceAll('$', '$$$$').replaceAll('"', '$\\"')
 }
 
 app.whenReady().then(() => {
@@ -24,8 +24,10 @@ app.whenReady().then(() => {
     const icon = readFileSync('assets/abf.ico')
     const iconName = 'abf-' + createHash('sha256').update(icon).digest('hex').slice(0, 16) + '.ico'
     copyFileSync('assets/abf.ico', join(resources, iconName))
+    const target = join(installed, 'abf.exe')
+    writeFileSync(target, '')
     const details = {
-      target: process.execPath, args: '--example="keep 中文"', cwd: installed,
+      target, args: '--example="keep 中文"', cwd: installed,
       description: 'Keep shortcut settings', icon: process.execPath, iconIndex: 0,
       appUserModelId: 'local.abf.relay',
     }
@@ -33,16 +35,21 @@ app.whenReady().then(() => {
     const startMenu = join(dir, 'Start Menu.lnk')
     const missing = join(dir, 'Deleted by user.lnk')
     for (const path of [desktop, startMenu]) assert.equal(shell.writeShortcutLink(path, 'create', details), true)
+    const unrelated = join(dir, 'Other app', 'abf.lnk')
+    mkdirSync(join(dir, 'Other app'))
+    assert.ok(shell.writeShortcutLink(unrelated, 'create', { ...details, target: process.execPath }))
+    const original = readFileSync(unrelated)
     const before = shell.readShortcutLink(desktop)
     const output = join(dir, 'shortcut-migration.exe')
     const source = join(dir, 'test.nsi')
     writeFileSync(source, [
       'Unicode true', 'RequestExecutionLevel user', 'SilentInstall silent',
+      '!define APP_EXECUTABLE_FILENAME "abf.exe"',
       'OutFile "' + quote(output) + '"',
       '!define ABF_SHORTCUT_ICON "' + iconName + '"',
       '!include "' + quote(resolve('scripts/windows-installer.nsh')) + '"',
       'Section', 'StrCpy $INSTDIR "' + quote(installed) + '"',
-      ...[desktop, startMenu, missing].map(path => '!insertmacro ABF_RefreshShortcutIcon "' + quote(path) + '"'),
+      ...[desktop, startMenu, missing, unrelated].map(path => '!insertmacro ABF_RefreshShortcutIcon "' + quote(path) + '"'),
       'SectionEnd', '',
     ].join('\n'))
     execFileSync(process.env.ABF_MAKENSIS, ['/V2', '/INPUTCHARSET', 'UTF8', source], { stdio: 'pipe' })
@@ -51,6 +58,7 @@ app.whenReady().then(() => {
       for (const path of [desktop, startMenu]) assert.deepEqual(shell.readShortcutLink(path), {
         ...before, icon: join(resources, iconName), iconIndex: 0,
       })
+      assert.ok(readFileSync(unrelated).equals(original), 'A different app with the same link name must not change')
       assert.equal(existsSync(missing), false, 'A deleted shortcut must stay deleted')
     }
     console.log('Native NSIS shortcut migration passed: desktop/start menu, repeated upgrade, Unicode/spaces, preserved target/arguments/cwd/AppUserModelID, deleted shortcuts stay deleted')
