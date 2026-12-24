@@ -314,8 +314,12 @@ test('cleanup excludes ignored and index-hidden files and a running side chat', 
   await git(task.cwd, 'update-index', '--assume-unchanged', 'setup.cjs')
   assert.match(await reason(), /跳过检查/)
   await git(task.cwd, 'update-index', '--no-assume-unchanged', 'setup.cjs')
+  await assert.rejects(call('sidechat', { id, action: 'send', text: 'hold-test' }), /不可用/)
+  await call('session', { action: 'restore', id })
   await call('sidechat', { id, agent: e.state.agents.at(-1).id, action: 'send', text: 'hold-test' })
+  // Simulate a stale archive with a live side chat from the previous lifecycle.
+  task.folded = true
   assert.match(await reason(), /侧聊/)
-  await call('sidechat', { id, action: 'stop' })
+  await call('session', { action: 'archive', id })
   assert.equal(await reason(), undefined)
 })

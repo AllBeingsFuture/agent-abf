@@ -88,7 +88,6 @@ try {
   await checkStartBranch(false)
   await page.getByLabel('管理项目 演示项目').click()
   await page.locator('.projectMenu:popover-open').getByText('已归档会话').click()
-  await button('完成归档').click()
   await page.locator('.sessionRow').getByTitle('删除').waitFor()
   await button('清理预检').click()
   await button('全选可清理项').click()
