@@ -52,3 +52,22 @@ test('only the final team summary alerts, failed turns stay quiet', async ctx =>
   assert.equal(failed.phase, 'failed')
   assert.deepEqual(alerts, [['summary', true]])
 })
+
+test('a late reply after archive and immediate restore stays stopped and silent', async ctx => {
+  const { engine, alerts, task } = fixture(ctx)
+  const t = task('late')
+  const started = Promise.withResolvers()
+  const reply = Promise.withResolvers()
+  engine.connect = async () => ({ send() { started.resolve(); return reply.promise } })
+  const run = engine.run(t)
+  await started.promise
+  const change = action => engine.command('session', { action, id: t.id, confirm: t.id })
+  await change('archive')
+  await assert.rejects(change('delete'), /等待当前任务/)
+  await change('restore')
+  reply.resolve()
+  await run
+  assert.equal(t.phase, 'paused')
+  assert.equal(engine.jobs.size, 0)
+  assert.deepEqual(alerts, [])
+})

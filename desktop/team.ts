@@ -1,14 +1,14 @@
-import { teamInstructions, verificationPrompt } from './prompts.js'
+import { prompts, teamInstructions } from './prompts.js'
 import type { Task, State, Agent, PlanStep } from './shared.js'
 
 export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
   const json = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)
   let items: unknown
   try { items = JSON.parse(json).tasks } catch {}
-  return validateSteps(items, agents)
+  return validateSteps(items, agents, 'model')
 }
 
-function validateSteps(items: unknown, agents: Agent[]): PlanStep[] {
+export function validateSteps(items: unknown, agents: Agent[], source: 'model' | 'user'): PlanStep[] {
   if (!Array.isArray(items) || !items.length || items.length > 6)
     throw Error('主助手没有返回有效的任务列表，请重试。')
   return items.map((s, i) => {
@@ -23,7 +23,8 @@ function validateSteps(items: unknown, agents: Agent[]): PlanStep[] {
       throw Error('任务内容、依赖或 Agent 无效，请重试。')
     return {
       title: s.title.slice(0, 100),
-      brief: s.brief.slice(0, 24000),
+      // A confirmed template includes the original request as well as the role brief.
+      brief: source === 'user' ? s.brief : s.brief.slice(0, 24000),
       agent: s.agent,
       after: s.after || undefined,
     }
@@ -39,10 +40,11 @@ export function teamPrompt(state: State, task: Task, token: string) {
   const members = roster(state, task)
   const list = members.map(t => ({
     id: t.seq, title: t.title, role: t.auto ? 'lead' : t.role, phase: t.phase,
-    progress: (task.role === 'lead' || task.auto) && !task.auto?.verifying && t.parent
+    progress: (task.role === 'lead' || task.auto) && t.parent && t.phase === 'running'
       ? t.messages.findLast(m => m.role === 'agent')?.text.slice(-600) : undefined,
   }))
-  return teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token)
+  const parent = members.find(t => t.id === task.parent)
+  return teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token, parent?.seq)
 }
 
 export function outgoing(reply: string, token: string) {
@@ -69,18 +71,28 @@ export function assignment(reply: string, token: string, agents: Agent[]) {
   if (!last.startsWith(token + ' ')) return
   let value: { tasks?: unknown; work?: unknown }
   try { value = JSON.parse(last.slice(token.length + 1)) } catch { throw Error('分派指令格式无效。') }
-  const steps = validateSteps(value?.tasks, agents)
+  const steps = validateSteps(value?.tasks, agents, 'model')
   const work = value.work
   if (steps.some(step => step.after) || (work != null && (typeof work !== 'string' || work.length > 24000)))
     throw Error('请只分派独立任务，并检查主助手的工作说明。')
   return { steps, work: work?.trim(), body: lines.slice(0, -1).join('\n').trimEnd() }
 }
 
-export function teamVerification(state: State, task: Task) {
-  const results = roster(state, task).filter(t => t.parent).map(c => ({
-    id: c.seq, title: c.title, branch: c.branch, phase: c.phase, error: c.error,
-    report: c.messages.findLast(m => m.role === 'agent')?.text.slice(-5000),
-    tests: c.testRun?.status,
-  }))
-  return verificationPrompt(results)
+// Keep the conclusion and the latest evidence within the per-worker context budget.
+export function boundedReport(text: string) {
+  const limit = 5000
+  const gap = '\n[…]\n'
+  return text.length <= limit ? text : text.slice(0, limit / 2) + gap + text.slice(gap.length - limit / 2)
+}
+
+export function teamResults(state: State, task: Task) {
+  return roster(state, task).filter(t => t.parent).map(c => {
+    const reports = task.teamReports?.filter(r => r.from === c.seq && r.status !== 'cancelled').map(r => r.text)
+    return {
+      id: c.seq, title: c.title, branch: c.branch, phase: c.phase,
+      error: c.phase === 'paused' ? prompts.stopped : c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) : undefined,
+      report: reports?.length ? boundedReport(reports.join('\n\n')) : prompts.noReport,
+      tests: c.testRun?.status,
+    }
+  })
 }

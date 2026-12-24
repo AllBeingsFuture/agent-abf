@@ -34,15 +34,19 @@ function url(repo: string, kind: string, n: number) {
   return 'https://github.com/' + repo + '/' + path + '/' + numberOf(n)
 }
 
+function transientReadFailure(error: unknown) {
+  return error instanceof Error && !(error instanceof SyntaxError) &&
+    !/HTTP 4\d\d|rate limit|auth login|credentials/i.test(error.message) &&
+    /HTTP 50[0234]|timed? ?out|unexpected EOF|connection reset|TLS handshake|temporar(?:y|ily) unavailable|something went wrong/i.test(error.message)
+}
+
 async function graph(cwd: string, query: string, vars: Record<string, string | number | undefined>) {
   const args = Object.entries(vars).flatMap(([k, v]) => v === undefined ? [] :
     [typeof v === 'number' ? '-F' : '-f', k + '=' + v])
   const read = () => cmd(cwd, 'gh', 'api', '--hostname', 'github.com', 'graphql', '-f', 'query=' + query, ...args)
   // This helper accepts only our fixed queries. Never replay a GitHub mutation.
   const raw = await read().catch(async e => {
-    if (!query.startsWith('query(') ||
-        !/HTTP 50[0234]|timed? ?out|unexpected EOF|connection reset|TLS handshake|temporar(?:y|ily) unavailable|something went wrong/i.test(e.message))
-      throw e
+    if (!query.startsWith('query(') || !transientReadFailure(e)) throw e
     await delay(750)
     return read()
   })
@@ -158,6 +162,16 @@ export async function githubDetail(cwd: string, repo: string, kind: Kind, number
   }
 }
 
+function failRead(error: unknown): never {
+  const message = error instanceof Error ? error.message : ''
+  if (/ENOENT/.test(message)) throw Error('未找到 GitHub CLI，请安装 gh。')
+  if (/rate limit/i.test(message)) throw Error('GitHub 请求次数已达上限，请稍后重试。')
+  if (/auth login|HTTP 401|credentials/i.test(message)) throw Error('请运行 gh auth login 登录 GitHub。')
+  if (transientReadFailure(error)) throw Error('暂时无法连接 GitHub，请检查网络或代理后重试。')
+  if (/^([\u4e00-\u9fa5]|GitHub |PR )/.test(message)) throw error
+  throw Error('读取 GitHub 失败，请检查仓库、编号、登录权限和网络。')
+}
+
 export async function github(project: Project, d: any) {
   const repo = await githubRepo(project)
   if (d.action === 'repo') return repo
@@ -176,13 +190,31 @@ export async function github(project: Project, d: any) {
       if (d.action === 'detail') return await githubDetail(cwd,repo,d.kind,d.number)
     }
     throw Error('未知的 GitHub 操作。')
-  } catch (e: any) {
-    if (/ENOENT/.test(e.message)) throw Error('未找到 GitHub CLI，请安装 gh。')
-    if (/rate limit/i.test(e.message)) throw Error('GitHub 请求次数已达上限，请稍后重试。')
-    if (/auth login|HTTP 401|credentials/i.test(e.message)) throw Error('请运行 gh auth login 登录 GitHub。')
-    if (/^([\u4e00-\u9fa5]|GitHub )/.test(e.message)) throw e
-    throw Error('读取 GitHub 失败，请检查仓库、编号、登录权限和网络。')
+  } catch (e) {
+    failRead(e)
   }
+}
+
+async function taskPull(cwd: string, repo: string, number: number) {
+  try {
+    return await githubDetail(cwd, repo, 'pull', number)
+  } catch (e) {
+    if (!transientReadFailure(e)) throw e
+  }
+
+  // REST can verify the snapshot after GraphQL retries fail, but has no review or CI rollup.
+  const pr = JSON.parse(await cmd(cwd, 'gh', 'api', '--hostname', 'github.com', '--method', 'GET',
+    '/repos/' + repo + '/pulls/' + number))
+  if (pr?.number !== number || pr.html_url?.toLowerCase() !== url(repo, 'pull', number).toLowerCase() ||
+      pr.base?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() || !['open', 'closed'].includes(pr.state))
+    throw Error('GitHub 来源或编号不匹配。')
+  if (!sha(pr.head?.sha) || !sha(pr.base?.sha)) throw Error('PR 返回了无效的提交。')
+  const pull: Pull = {
+    url: pr.html_url, number, headRefOid: pr.head.sha, isDraft: pr.draft,
+    state: pr.merged === true ? 'MERGED' : pr.state.toUpperCase(),
+    ci: 'pending', checks: '检查状态待刷新', review: '审查状态待刷新',
+  }
+  return { pull, baseSha: pr.base.sha }
 }
 
 // Only fetch an immutable revision verified against the selected repository.
@@ -198,7 +230,7 @@ export async function prepareGitHubTask(project: Project, input: GitHubSource) {
   if (kind === 'issue') {
     await readOne(project.path, repo, kind, number, false).then(row => item(repo, kind, row))
   } else {
-    const pr = kind === 'pull' ? await githubDetail(project.path, repo, kind, number) : undefined
+    const pr = kind === 'pull' ? await taskPull(project.path, repo, number).catch(failRead) : undefined
     pull = pr?.pull
     const revision = pull ? pull.headRefOid : (await getRun(project.path,repo,number)).sha
     if (!sha(revision) || revision !== input.sha) throw Error('目标提交已变化，请刷新后重新确认。')

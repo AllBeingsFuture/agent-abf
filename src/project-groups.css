@@ -20,4 +20,3 @@
 .groupMembers .hint { padding-left: 23px; margin-top: 3px; }
 .groupMembers .groupRef { color: var(--grey); font-size: 12px; max-width: 140px; }
 .sidetitle select { min-width: 0; max-width: 65%; text-overflow: ellipsis; color: var(--text); }
-.sidetitle button { padding: 3px; }

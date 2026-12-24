@@ -217,3 +217,57 @@ test('transient GitHub read failures retry once, permission failures never retry
     assert.equal(readFileSync(attempts,'utf8').length,count)
   }
 })
+
+test('PR task creation verifies both revisions via REST after repeated GraphQL timeouts', async ctx => {
+  const { root, path, source, base, sha } = await fixture(ctx)
+  const e = new Engine(root, process.cwd(), process.execPath, () => {})
+  ctx.after(() => { e.shutdown(); e.db.close() })
+  const project = await e.command('add', { path })
+  const create = overrides => e.command('create', {
+    project, agent: 'codex', text: '', github: { ...source, baseSha: base, ...overrides },
+  }, true)
+  const attempts = join(root, 'attempts')
+  const timeout = 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout'
+  const rest = {
+    number: 42, html_url: source.url, state: 'open', merged: false, draft: false,
+    head: { sha }, base: { sha: base, repo: { full_name: repo } },
+  }
+  const mock = (response, error = timeout) => {
+    writeFileSync(attempts, '')
+    writeFileSync(join(root, 'gh'), `#!/usr/bin/env node
+      const args = process.argv.slice(2)
+      const graph = args.includes('graphql')
+      require('node:fs').appendFileSync(${JSON.stringify(attempts)}, graph ? 'G' : 'R')
+      const response = ${JSON.stringify(response)}
+      if (graph || !response) {
+        console.error(${JSON.stringify(error)})
+        process.exit(1)
+      }
+      require('node:assert/strict').deepEqual(args,
+        ['api', '--hostname', 'github.com', '--method', 'GET', '/repos/org/repo/pulls/42'])
+      console.log(JSON.stringify(response))
+    `, { mode: 0o755 })
+  }
+  mock(rest)
+  const task = e.task(await create())
+  assert.equal(readFileSync(attempts, 'utf8'), 'GGR')
+  assert.deepEqual(task.github, { ...source, baseSha: base })
+  assert.equal(await git(task.cwd, 'rev-parse', 'HEAD'), sha)
+  assert.equal(task.pr.state, 'OPEN')
+  assert.equal(task.pr.headRefOid, sha)
+  assert.equal(task.pr.ci, 'pending')
+  await assert.rejects(create({ sha: base }), /目标提交已变化/)
+  await assert.rejects(create({ baseSha: sha }), /基准提交已变化/)
+
+  mock({ ...rest, html_url: 'https://github.com/other/repo/pull/42' })
+  await assert.rejects(create(), /来源/)
+  mock({ ...rest, base: { ...rest.base, sha: 'invalid' } })
+  await assert.rejects(create(), /无效的提交/)
+  mock(null)
+  await assert.rejects(create(), /GitHub.*网络.*重试/)
+  assert.equal(readFileSync(attempts, 'utf8'), 'GGR')
+  mock(rest, 'HTTP 403')
+  await assert.rejects(create())
+  assert.equal(readFileSync(attempts, 'utf8'), 'G')
+  assert.deepEqual(e.state.tasks.map(t => t.id), [task.id])
+})

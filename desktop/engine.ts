@@ -1,4 +1,4 @@
-import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
+import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
 import { ResourceUpdater } from './resourceUpdates.js'
 import { enhancementSource } from './enhancementResources.js'
@@ -9,7 +9,7 @@ import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
 import { chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, supportsCodexModeSwitch } from './permissions.js'
-import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
+import { roster, teamPrompt, outgoing, parsePlan, validateSteps, assignment, boundedReport, teamResults } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
 import { forkOptions, forkSession, recentConversation } from './forks.js'
@@ -23,7 +23,7 @@ import { github, prepareGitHubTask } from './github.js'
 import { githubIntake } from './githubIntake.js'
 import { githubRepos } from './githubRepos.js'
 import { githubWrite } from './githubWrite.js'
-import { editSchedule, runSchedule } from './schedules.js'
+import { editSchedule, runSchedule, scheduleChannel } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexChannels } from './channels.js'
@@ -36,7 +36,7 @@ import { compactSettings, compactStatus, compactTitle, freezeCompact } from './l
 import { cliPath, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
-import type { Workflow, State, Task, Phase, Project, UserMessage, PlanStep } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, Message, TeamReport, UserMessage, PlanStep } from './shared.js'
 
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
@@ -57,7 +57,7 @@ function isAbfSource(cwd: string) {
   } catch { return false }
 }
 
-type LivePrompt = { link: Link; sending?: Promise<Error | undefined> }
+type LivePrompt = { link: Link; sending?: Promise<Error | undefined>; reports?: TeamReport[] }
 export class Engine {
   db: DatabaseSync
   private channels: CodexChannels
@@ -125,6 +125,9 @@ export class Engine {
       }
     }
     for (const t of this.state.tasks) {
+      // Older sidebar archives only hid the task. Keep their original retention clock.
+      if (t.folded) t.archived = true
+      delete t.folded
       // Detach legacy chat folders without moving or deleting any of their files.
       if (t.project === 'chat') t.cwd = ''
       t.questions = []
@@ -241,7 +244,7 @@ export class Engine {
     const seq = (this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1
     const t: Task = {
       id: randomUUID(),
-      folded: owner.removed || undefined,
+      archived: owner.removed || undefined,
       archivedAt: owner.removed ? Date.now() : undefined,
       seq,
       project,
@@ -251,7 +254,7 @@ export class Engine {
       workflow,
       model: role === 'lead' ? workflow?.plannerModel
         : !workflow?.executor || workflow.executor === agent ? workflow?.model : undefined,
-      phase: text ? 'queued' : 'ready',
+      phase: text ? (owner.removed ? 'paused' : 'queued') : 'ready',
       pending: text,
       updated: Date.now(),
       messages: text ? [{ role: 'user', text }] : [],
@@ -496,6 +499,9 @@ export class Engine {
     t.questions = []
   }
   private cancelTeamMessages(t: Task) {
+    for (const report of t.teamReports ?? []) {
+      if (report.status === 'queued') report.status = 'cancelled'
+    }
     if (!t.teamInbox?.length) return
     const lead = t.parent ? this.state.tasks.find(c => c.id === t.parent) : t
     for (const item of t.teamInbox) {
@@ -507,7 +513,7 @@ export class Engine {
   private interrupt(t: Task, stoppedAt?: number) {
     this.cancelOutbox(t)
     this.cancelTeamMessages(t)
-    if (!active(t.phase) && t.phase !== 'team') return
+    if (!active(t.phase) && t.phase !== 'team') return false
     const turn = t.messages.findLast(m => m.turn)?.turn
     if (turn && turn.finished == null) {
       turn.interrupted = true
@@ -521,6 +527,29 @@ export class Engine {
     if (t.teamLog) t.summary = true
     delete t.coordinating
     delete t.rewindPoints
+    return true
+  }
+  private stop(t: Task) {
+    const now = Date.now()
+    const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
+    for (const task of [t, ...children]) {
+      // A member waiting between turns can still have undelivered messages.
+      if (this.interrupt(task, now)) {
+        this.links.get(task.id)?.cancel()
+        task.updated = now
+        task.messages.push({ role: 'system', text: '任务已停止。' })
+      } else if (task !== t) continue
+      this.release(task.id)
+    }
+  }
+  private archive(t: Task) {
+    if (t.archived) return
+    t.archived = true
+    t.archivedAt ??= Date.now()
+    t.pinned = false
+    this.stop(t)
+    closeDevServer(t.id)
+    closeSidechat(this, t.id)
   }
   plan(t: Task) {
     const executor = t.workflow?.executor
@@ -532,7 +561,7 @@ export class Engine {
   }
   // Model-generated plans never get to choose where a task's context is sent.
   private userSteps(items: PlanStep[]) {
-    const steps = parsePlan(JSON.stringify({ tasks: items }), this.state.agents)
+    const steps = validateSteps(items, this.state.agents, 'user')
     for (const [i, step] of steps.entries()) {
       const id = items[i].channel
       if (step.agent === 'codex' && id != null) step.channel = this.channels.selection(id) ?? ''
@@ -552,6 +581,7 @@ export class Engine {
   launch(t: Task) {
     if (!t.steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
     this.agent(t.agent)
+    if (t.agent === 'codex') this.channels.selection(t.workflow?.channel)
     if (t.steps.length > this.slots(t)) throw Error('每组最多 6 个子任务。')
     if (t.auto && t.steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
     const assignments = t.steps.map(step => {
@@ -559,7 +589,7 @@ export class Engine {
       return { step, workflow: this.memberWorkflow(t, step) }
     })
     const made: Task[] = []
-    const images = (t.teamTemplate || t.auto) && t.pendingImages
+    const images = t.pendingImages
       ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview }))
       : []
     for (const { step, workflow } of assignments) {
@@ -573,9 +603,11 @@ export class Engine {
     this.beginTurn(t)
     t.phase = 'team'
     t.teamLog ??= []
+    t.teamReports ??= []
+    // Only a template skips the planning turn, so its lead still needs the images.
+    if (!t.teamTemplate) t.pendingImages = undefined
     if (t.auto) {
       delete t.rewindPoints
-      t.pendingImages = undefined
       t.summary = false
       t.auto.verifying = false
       t.messages.push({ role: 'system', text: '已分派给 ' + made.map(c => 'AG-' + c.seq).join('、') + (t.auto.work ? '，主助手继续并行处理。' : '。') })
@@ -605,14 +637,12 @@ export class Engine {
     const link = this.links.get(t.id)
     if (link && this.hasLiveSession(t) && rewindable(t)) this.timelines.get(link)?.publish()
   }
-  private teamReply(t: Task, reply: string, token: string) {
+  private teamReply(t: Task, leader: Task, turn: Message[], last: Message, token: string) {
+    if (leader.summary || !leader.teamLog) return
+    const { body, messages } = outgoing(last.text, token)
+    if (!messages.length) return body
+    last.text = body || '已处理协作请求。'
     const members = roster(this.state, t)
-    const leader = members.find(m => m.role === 'lead' || m.auto)
-    if (!leader || leader.summary || !leader.teamLog) return
-    const { body, messages } = outgoing(reply, token)
-    if (!messages.length) return
-    const last = t.messages.at(-1)
-    if (last?.role === 'agent' && last.text === reply) last.text = body || '已处理协作请求。'
     for (const { to, text } of messages) {
       const target = members.find(m => m.seq === to)
       if (!target || target === t || ['done', 'failed', 'paused'].includes(target.phase) || this.busy.has(target.id) ||
@@ -624,6 +654,22 @@ export class Engine {
       leader.teamLog.push({ from: t.seq, to, text, time: Date.now(), key, status: 'queued' })
       ;(target.teamInbox ??= []).push({ id: key, sender: t.seq, text })
       t.messages.push({ role: 'system', text: '已发往 AG-' + to + ' · ' + text })
+    }
+    // Some adapters put the routing lines in a separate message after the answer.
+    const previous = turn[turn.lastIndexOf(last) - 1]
+    const answer = previous?.role === 'agent' && !previous.text.includes(token) ? previous.text : ''
+    return body || answer || messages.filter(m => m.to === leader.seq).map(m => m.text).join('\n')
+  }
+  private reportToLead(leader: Task, worker: Task, text: string) {
+    if (leader.summary || worker.phase !== 'review' || !text.trim()) return
+    const report: TeamReport = { from: worker.seq, text: boundedReport(text.trim()), status: 'queued' }
+    // Results never consume a chat slot or start another turn. Keep them for final verification
+    // even if the lead is busy, its adapter cannot steer, or a later coordination reply is empty.
+    ;(leader.teamReports ??= []).push(report)
+    const turn = this.livePrompts.get(leader.id)
+    if (turn) {
+      ;(turn.reports ??= []).push(report)
+      void this.flushOutbox(leader)
     }
   }
   private separateCoordinator(t: Task) {
@@ -678,7 +724,8 @@ export class Engine {
         ? 'ABF-' + randomUUID() : ''
       const autoToken = t.auto && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
       const available = this.state.agents.filter(a => !t.workflow?.executor || a.id === t.workflow.executor)
-      if (t.auto?.verifying) text = teamVerification(this.state, t)
+      const reports = t.teamReports?.filter(r => r.status === 'queued') ?? []
+      if (t.auto?.verifying) text = verificationPrompt(teamResults(this.state, t))
       if (plan) text = this.plan(t)
       t.turnUsage = undefined
       if (t.forkContext)
@@ -686,12 +733,15 @@ export class Engine {
           t.forkContext + prompts.request + text
       if (token) {
         const request = leader.auto ? leader.messages.findLast(m => m.role === 'user') : undefined
-        text = teamPrompt(this.state, t, token) + prompts.original +
+        const incoming = reports.length && !t.auto?.verifying ? reportPrompt(reports) : ''
+        text = teamPrompt(this.state, t, token) + incoming + prompts.original +
           (request || leader.messages[0]).text.slice(0, 4000) + prompts.request + text
       }
       if (autoToken) {
         const scope = t.project === 'chat' ? 'chat' : t.branch ? 'worktree' : 'folder'
-        text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope) + prompts.task + text
+        const proactive = t.agent === 'codex' && !t.auto?.verifying &&
+          t.controls?.some(c => c.kind === 'reasoning' && c.value === 'ultra')
+        text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope, proactive) + prompts.task + text
       }
       const images = this.attachments.load(t.id, t.pendingImages)
       let usage
@@ -708,10 +758,12 @@ export class Engine {
         usage = await this.sendPrompt(t, link, prompts.continueAfterFailure, [])
       }
       if (!active(t.phase)) return
+      for (const report of reports) report.status = 'sent'
       t.forkContext = undefined
       t.turnUsage = usage
       if (link.compact) t.liveCompact = compactStatus(link.compact, link.session)
-      const last = t.messages.slice(from).findLast(m => m.role === 'agent')
+      const updates = t.messages.slice(from)
+      const last = updates.findLast(m => m.role === 'agent' && m.text.trim())
       if (autoToken && t.auto && last) {
         const next = assignment(last.text, autoToken, available)
         if (next) {
@@ -725,13 +777,8 @@ export class Engine {
           return
         }
       }
-      t.pendingImages = undefined
-      const reply = t.messages
-        .slice(from)
-        .filter((m) => m.role === 'agent')
-        .map((m) => m.text)
-        .join('')
-      if (token && last) this.teamReply(t, last.text, token)
+      if (!plan) t.pendingImages = undefined
+      const report = token && last && this.teamReply(t, leader, updates, last, token)
       if (t.auto && token) {
         const verified = t.auto.verifying && this.teamReady(t) && !t.teamInbox?.length
         t.auto.verifying = false
@@ -745,7 +792,7 @@ export class Engine {
         t.coordinating = false
         t.phase = 'team'
       } else if (plan) {
-        t.steps = parsePlan(reply, this.state.agents)
+        t.steps = parsePlan(updates.filter(m => m.role === 'agent').map(m => m.text).join(''), this.state.agents)
         if (t.workflow?.executor) for (const step of t.steps) step.agent = t.workflow.executor
         t.messages = t.messages.filter((m, i) => i < from || m.role !== 'agent')
         t.messages.push({ role: 'system', text: '已拆分为 ' + t.steps.length + ' 个任务。' })
@@ -753,6 +800,7 @@ export class Engine {
         if (!t.manual) this.launch(t)
       } else if (t.role === 'worker') {
         await this.finishWorker(t)
+        if (t.parent && report) this.reportToLead(leader, t, report)
       } else {
         t.phase = 'done'
       }
@@ -782,7 +830,7 @@ export class Engine {
       this.pump()
       // A queued follow-up may have started immediately after this reply.
       const settings = this.state.notifications
-      if (!this.quitting && !t.parent && !t.archived && !t.outbox?.length &&
+      if (!this.quitting && !t.parent && !t.archived && !turn.interrupted && !t.outbox?.length &&
           ['review', 'done'].includes(t.phase) && settings?.enabled !== false)
         this.onComplete?.(t, settings?.sound !== false)
     }
@@ -805,31 +853,46 @@ export class Engine {
   }
   private flushOutbox(t: Task, submitted?: UserMessage) {
     const turn = this.livePrompts.get(t.id)
-    if (!turn || turn.sending || !t.outbox?.length) return
-    turn.sending = this.injectMessages(t, turn.link, submitted).finally(() => { delete turn.sending })
+    if (!turn || turn.sending || (!t.outbox?.length && !turn.reports?.length)) return
+    turn.sending = this.injectMessages(t, turn, submitted).finally(() => { delete turn.sending })
     return turn.sending
   }
-  private async injectMessages(t: Task, link: Link, submitted?: UserMessage) {
-    while (t.outbox?.length && t.phase === 'running' && this.livePrompts.has(t.id)) {
+  private async injectMessages(t: Task, turn: LivePrompt, submitted?: UserMessage) {
+    const { link } = turn
+    while (t.phase === 'running' && this.livePrompts.get(t.id) === turn) {
+      if (!t.outbox?.length) {
+        if (!turn.reports?.length) return
+        const batch = turn.reports.splice(0)
+        // A rejected or late injection leaves the reports pending for the next lead prompt.
+        if (await link.steer(reportPrompt(batch), []).catch(() => false)) {
+          for (const report of batch) {
+            if (report.status === 'queued') report.status = 'sent'
+          }
+          this.save()
+        }
+        continue
+      }
       const item = t.outbox[0]
       const index = t.messages.length
+      let injected = false
       let failure: Error | undefined
       try {
-        const injected = await link.steer(withQuotes(item.text, item.quotes), this.attachments.load(t.id, item.images))
-        if (t.outbox?.[0] !== item) return
-        if (!injected) {
-          this.livePrompts.delete(t.id)
-          return
-        }
-        t.messages.splice(index, 0, item)
+        injected = await link.steer(withQuotes(item.text, item.quotes), this.attachments.load(t.id, item.images))
       } catch (error) {
-        if (t.outbox?.[0] !== item) return
         // Never replay an unacknowledged request, even if the connection recovers.
         failure = Error('未确认送达 · ' + message(error))
+      }
+      // Stop or archive can cancel the outbox while steer is pending. A late
+      // response must not acknowledge the cancelled send and clear its draft.
+      if (t.outbox?.[0] !== item) return submitted ? Error('未确认送达 · 任务已停止。') : undefined
+      if (failure) {
         if (item !== submitted)
           t.messages.push({ ...item, role: 'system', text: failure.message + '\n' + item.text })
-      }
-      if (failure) this.attachments.remove(t.id, item.images)
+        this.attachments.remove(t.id, item.images)
+      } else if (!injected) {
+        this.livePrompts.delete(t.id)
+        return
+      } else t.messages.splice(index, 0, item)
       t.outbox.shift()
       if (!t.outbox.length) delete t.outbox
       this.save()
@@ -894,7 +957,7 @@ export class Engine {
     if (this.quitting) return
     // Dependencies only point to earlier assignments. Propagate failure before summarizing.
     for (const t of [...this.state.tasks].reverse()) {
-      if (t.phase !== 'queued' || !t.after) continue
+      if (t.archived || t.phase !== 'queued' || !t.after) continue
       const previous = this.task(t.after)
       if (!['failed', 'paused'].includes(previous.phase)) continue
       t.phase = 'failed'
@@ -937,23 +1000,12 @@ export class Engine {
       t.phase = 'queued'
       t.pending =
         prompts.summary +
-        (t.teamTemplate ? prompts.original + t.messages[0].text + prompts.members : '') +
-        group
-          .map(
-            (c) =>
-              c.title +
-              ' [' +
-              c.branch +
-              ']\n' +
-              (c.phase === 'paused' ? prompts.stopped : c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) :
-                (c.messages.findLast(m => m.role === 'agent')?.text || prompts.noReport).slice(-5000)) +
-              (c.testRun ? prompts.localTests + c.testRun.status : ''),
-          )
-          .join('\n')
+        (t.teamTemplate ? prompts.original + t.messages[0].text : '') +
+        prompts.members + JSON.stringify(teamResults(this.state, t))
       t.messages.push({ role: 'system', text: '各项任务均已返回，正在汇总。' })
     }
     for (const t of [...this.state.tasks].reverse()) {
-      if (t.phase !== 'queued' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
+      if (t.archived || t.phase !== 'queued' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
       if (
         t.after &&
         (!['done', 'review'].includes(this.task(t.after).phase) || this.busy.has(t.after))
@@ -963,12 +1015,12 @@ export class Engine {
       void this.run(t)
     }
   }
-  private archiveBlocker(t: Task, deleting: boolean) {
+  private deleteBlocker(t: Task) {
     if (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id) || this.cleaning.has(t.id))
       return '请等待当前任务结束。'
     if (t.parent && !this.state.tasks.find(p => p.id === t.parent)?.summary)
       return '请等协作任务结束。'
-    if (deleting && this.state.tasks.some(c => c.after === t.id || c.parent === t.id))
+    if (this.state.tasks.some(c => c.after === t.id || c.parent === t.id))
       return '仍有关联会话，请先处理关联会话。'
   }
   private deleteSessions(tasks: Task[]) {
@@ -1014,7 +1066,7 @@ export class Engine {
       const expiry = archiveExpiry(t, this.state.archiveRetention)
       return expiry !== undefined && now >= expiry && !t.pinned && !t.questions.length &&
         !t.teamInbox?.length && !t.outbox?.length && !activeDevServer(t.id) && !activeSidechat(this, t.id) &&
-        !this.archiveBlocker(t, true)
+        !this.deleteBlocker(t)
     })
     if (expired.length) this.deleteSessions(expired)
   }
@@ -1032,6 +1084,13 @@ export class Engine {
         t.workflow?.channel === d.id || t.workflow?.workerChannel === d.id || t.steps?.some(s => s.channel === d.id)) : []
       if (affected.some(t => active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id)))
         throw Error('该渠道有任务正在执行，请结束后再修改。')
+      if (d.action === 'delete' && d.id) {
+        const pending = affected.find(t => !t.archived && !t.folded &&
+          (t.phase === 'plan' || (t.phase === 'ready' && t.teamTemplate)))
+        if (pending) throw Error('AG-' + pending.seq + ' 的分工仍在使用该渠道，请先完成或归档任务。')
+        const schedule = this.state.schedules?.find(s => s.enabled && scheduleChannel(this.state, s) === d.id)
+        if (schedule) throw Error('定时任务「' + schedule.title + '」正在使用该渠道，请先暂停定时任务或更改项目默认渠道。')
+      }
       const id = d.action === 'save' ? this.channels.save(d) : this.channels.remove(d.id)
       for (const t of affected) if (t.workflow?.channel === d.id) this.release(t.id)
       this.state.codexChannels = this.channels.list()
@@ -1158,12 +1217,7 @@ export class Engine {
       else if (d.action === 'remove') {
         p.removed = true
         p.hidden = p.pinned = false
-        for (const task of this.state.tasks) {
-          if (task.project !== p.id || task.archived) continue
-          task.folded = true
-          task.archivedAt ??= Date.now()
-          task.pinned = false
-        }
+        for (const task of this.state.tasks) if (task.project === p.id) this.archive(task)
       } else throw Error('未知项目操作。')
       this.save()
       return true
@@ -1233,11 +1287,11 @@ export class Engine {
       const p = this.project(d.project)
       if (p.id === 'chat') throw Error('请选择项目。')
       const workflow = this.workflow(d.workflow)
-      workflow.channel = this.channels.selection(workflow.channel)
-      workflow.workerChannel = this.channels.selection(workflow.workerChannel)
       if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
       if (this.quitting || p.removed) throw Error('项目不可用。')
+      workflow.channel = this.channels.selection(workflow.channel)
+      workflow.workerChannel = this.channels.selection(workflow.workerChannel)
       p.workflow = workflow
       this.save()
       return
@@ -1313,53 +1367,37 @@ export class Engine {
     const t = this.task(d.id)
     if (this.cleaning.has(t.id)) throw Error('工作区正在清理，请稍后重试。')
     if (op === 'session') {
-      const wasArchived = t.archived || t.folded
+      const archiving = d.action === 'archive' || d.action === 'fold'
       if (d.action === 'rename') {
         const title = typeof d.title === 'string' ? d.title.trim() : ''
         if (!title || title.length > 100) throw Error('会话名称应为 1 到 100 个字符。')
         t.title = title
       } else if (d.action === 'pin') {
+        if (t.archived) throw Error('请先恢复已归档的会话。')
         t.pinned = !t.pinned
-        if (t.pinned) t.folded = false
-      } else if (d.action === 'fold') {
-        t.folded = !t.folded
-        if (t.folded) t.pinned = false
+      } else if (archiving) {
+        this.archive(t)
       } else if (d.action === 'restore') {
         t.archived = false
-        t.folded = false
+        delete t.folded
+        delete t.archivedAt
         if (t.project !== 'chat') this.project(t.project).removed = false
-      } else if (d.action === 'archive' || d.action === 'delete') {
-        const blocker = this.archiveBlocker(t, d.action === 'delete')
+      } else if (d.action === 'delete') {
+        const blocker = this.deleteBlocker(t)
         if (blocker) throw Error(blocker)
-        if (d.action === 'delete') {
-          if (!t.archived || d.confirm !== t.id) throw Error('请先归档，再确认删除会话。')
-          this.deleteSessions([t])
-          return true
-        }
-        t.archived = true
-        closeDevServer(t.id)
-        closeSidechat(this, t.id)
-        this.release(t.id)
+        if (!t.archived || d.confirm !== t.id) throw Error('请先归档，再确认删除会话。')
+        this.deleteSessions([t])
+        return true
       } else throw Error('未知会话操作。')
-      if (!t.folded && !t.archived) delete t.archivedAt
-      else if (!wasArchived) t.archivedAt = Date.now()
       this.save()
+      if (archiving) this.pump()
       return true
     }
     if (op === 'refresh' && (t.archived || t.folded)) return
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
     if (desktop && op === 'stop') {
       if (!active(t.phase) && t.phase !== 'team') throw Error('任务当前未在执行。')
-      const now = Date.now()
-      const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
-      for (const task of [t, ...children]) {
-        if (!active(task.phase) && task.phase !== 'team') continue
-        this.interrupt(task, now)
-        this.links.get(task.id)?.cancel()
-        this.release(task.id)
-        task.updated = now
-        task.messages.push({ role: 'system', text: '任务已停止。' })
-      }
+      this.stop(t)
       this.save()
       this.pump()
       return true
@@ -1455,7 +1493,7 @@ export class Engine {
           throw Error('此 Issue 已处理或不再可用。')
         t.phase = 'queued'
       } else if (desktop && op === 'switchChannel') {
-        if (t.archived || t.folded || t.phase === 'plan') throw Error('当前会话无法切换渠道。')
+        if (t.archived || t.folded) throw Error('当前会话无法切换渠道。')
         const channel = this.channels.selection(d.channel)
         if (d.worker && (t.auto || t.role === 'lead')) {
           t.workflow = { ...t.workflow, workerChannel: channel }

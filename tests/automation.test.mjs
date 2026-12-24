@@ -67,12 +67,13 @@ test('local failures are reported once without spending the remote fix budget', 
   }
 })
 
-test('shutdown cancels local tests without retrying', async ctx => {
+for (const action of ['shutdown', 'archive']) test(action + ' cancels local tests without retrying', async ctx => {
   const { e, path, prompts, create } = await setup(ctx)
   writeFileSync(join(path, 'run.cjs'), 'setInterval(() => {}, 1000)')
   const t = await create({ testCommand: 'node run.cjs' })
   await wait(() => t.testRun?.status === 'running')
-  e.shutdown()
+  if (action === 'shutdown') e.shutdown()
+  else await e.command('session', { id: t.id, action })
   await wait(() => !e.jobs.size)
   assert.equal(t.phase, 'paused')
   assert.equal(t.testRun.status, 'cancelled')

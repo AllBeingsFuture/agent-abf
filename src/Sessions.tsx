@@ -16,14 +16,20 @@ type Props = {
 
 function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
   const [rows, report] = useState<CleanupRow[]>()
-  const [selected, choose] = useState<string[]>([])
+  const [selection, choose] = useState<string[]>([])
   const [busy, wait] = useState(false)
   const [offset, page] = useState(0)
   const candidates = tasks.filter(t => t.cwd && t.branch)
   const start = offset < candidates.length ? offset : 0
   const batch = candidates.slice(start, start + 50)
-  const ready = rows?.filter(r => r.status === 'ready').map(r => r.id) ?? []
-  if (!candidates.length && !rows) return null
+  // A session can be restored or deleted while the preview is open.
+  const visible = rows?.flatMap(row => {
+    const task = tasks.find(t => t.id === row.id)
+    return task ? [{ row, task, eligible: row.status === 'ready' && !!task.cwd && !!task.branch }] : []
+  })
+  const ready = visible?.filter(item => item.eligible).map(item => item.row.id) ?? []
+  const selected = selection.filter(id => ready.includes(id))
+  if (!candidates.length && !visible?.length) return null
   async function check(action: 'release' | 'preview', ids: string[]) {
     if (busy || !ids.length) return
     wait(true)
@@ -46,20 +52,17 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
       {!!batch.length && <button className="secondary" disabled={busy}
         onClick={() => check('preview', batch.map(t => t.id))}>{busy ? '检查中…' : '清理预检'}</button>}
     </div>
-    {rows && <>
+    {visible && <>
       <div>仅移除选中的干净工作区，保留分支和会话。确认后会再次检查。</div>
-      {rows.map(row => {
-        const task = tasks.find(t => t.id === row.id)
-        if (!task) return null
-        const eligible = row.status === 'ready' && task.cwd
-        return <label className="row" key={row.id}>
+      {visible.map(({ row, task, eligible }) => (
+        <label className="row" key={row.id}>
           <input type="checkbox" disabled={!eligible || busy} checked={selected.includes(row.id)}
             onChange={e => choose(e.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))}/>
           <span>AG-{task.seq} · {task.title}<small className={row.status}>
             {row.status === 'released' ? '已清理' : eligible ? '可清理 · ' + task.branch : row.reason || '工作区已变化'}
           </small></span>
         </label>
-      })}
+      ))}
       {!!ready.length && <div className="row">
         <button disabled={busy} onClick={() => choose(selected.length === ready.length ? [] : ready)}>
           {selected.length === ready.length ? '取消全选' : '全选可清理项'}
@@ -80,14 +83,15 @@ function ArchivedSession({ t, call, open, state, project }: Props & { t: Task; p
   }
   return <div className="sessionRow">
     <div className="row">
-      <button className="sessionName" disabled={t.archived} onClick={async () => { if (await run('restore')) open({ ...t, folded: false }) }}>
+      <button className="sessionName" title="取消归档并打开会话" onClick={async () => {
+        if (await run('restore')) open({ ...t, archived: false, folded: false })
+      }}>
         <strong title={t.title}>{t.title}</strong>
         <span>{project && project + ' · '}AG-{t.seq} · {phases[t.phase]} · {new Date(t.archivedAt ?? t.updated).toLocaleDateString()}</span>
         {expiry && <span>{expiry <= Date.now() ? '已到期，等待清理' : '预计删除于 ' + expiryDate.format(expiry)}</span>}
       </button>
       <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
-      {t.archived ? <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
-        : <button title={t.branch ? '结束会话并允许清理工作区' : '结束会话'} onClick={() => run('archive')}><Archive size={16} />完成归档</button>}
+      <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
     </div>
     {deleting && <div className="row">
       <span className="spacer">永久删除本地会话和附件？{t.cwd && '工作目录及文件会保留。'}</span>
@@ -154,7 +158,7 @@ export function Sessions({ state, open, call, scope, close }: Props & { scope: s
       <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
     <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录和附件，取消归档可停止计时。'
-      : '当前永久保留，可在设置中开启自动删除。'}完成归档后可手动删除记录。</p>
+      : '当前永久保留，可在设置中开启自动删除。'}点击会话名称可取消归档并打开。</p>
     <Cleanup tasks={visible} call={call}/>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} open={task => { close(); open(task) }} call={call} />)}
     {!visible.length && <div className="blank">暂无归档</div>}

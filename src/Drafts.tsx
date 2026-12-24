@@ -71,24 +71,34 @@ export function useDraft(id: string, initial: LocalDraft, toast: (text: string) 
   const { text, attachments } = composer
   const [quotes, setQuotes] = useState(initial.quotes)
   const saved = useRef(initial)
+  const confirmed = useRef<LocalDraft | undefined>(initial)
   const images = attachments.images
+  function beginSend() {
+    // The desktop can consume this version before we receive the acknowledgement.
+    // Include attachments and quotes in the first edit made during that interval.
+    confirmed.current = undefined
+    return saved.current.version
+  }
   // Enqueue the write before navigation or a send. Edits made while a send is
   // in flight get another version and cannot be erased by its acknowledgement.
   useLayoutEffect(() => {
     const prev = saved.current
     if (prev.text === text && prev.quotes === quotes && prev.images === images) return
-    const version = crypto.randomUUID()
-    saved.current = { version, text, images, quotes }
+    const next = { version: crypto.randomUUID(), text, images, quotes }
+    saved.current = next
+    const base = confirmed.current
     void window.relay.call('draft', {
-      action: 'save', id, text, version,
-      quotes: prev.quotes === quotes ? undefined : quotes,
-      images: prev.images === images ? undefined : images,
-    }).catch(() => {
-      if (saved.current.version === version) {
-        saved.current = initial
+      action: 'save', id, text, version: next.version,
+      quotes: base && base.quotes === quotes && prev.quotes === quotes ? undefined : quotes ?? [],
+      images: base?.images === images && prev.images === images ? undefined : images,
+    }).then(() => {
+      if (saved.current === next && confirmed.current === base) confirmed.current = next
+    }, () => {
+      if (saved.current === next) {
+        confirmed.current = undefined
         toast('草稿未能保存，请先复制内容。')
       }
     })
-  }, [text, images, quotes, id, initial, toast])
-  return { ...composer, saved, quotes, setQuotes }
+  }, [text, images, quotes, id, toast])
+  return { ...composer, saved, beginSend, quotes, setQuotes }
 }

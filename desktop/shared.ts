@@ -46,6 +46,7 @@ export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
 export type UserMessage = { quotes?: string[]; role: 'user'; text: string; images?: StoredImage[] }
 export type TeamMessage = { sender: number; id: string; text: string }
+export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
 export type Message = {
   quotes?: string[]
@@ -97,6 +98,7 @@ export type Task = {
   teamBase?: string
   coordinating?: boolean
   teamLog?: { from: number; to: number; text: string; time: number; key: string; status: 'queued' | 'sent' | 'cancelled' }[]
+  teamReports?: TeamReport[]
   workflow?: Workflow
   fixCount?: number
   setupRun?: CommandRun
