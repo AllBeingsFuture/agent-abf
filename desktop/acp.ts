@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { configureChannel, type ChannelConnection } from './channels.js'
 import { stopGroup } from './children.js'
 import { dirname, join } from 'node:path'
 import { cliPath, macPath } from './discovery.js'
@@ -82,6 +83,7 @@ export class Link {
     private hooks: Hooks,
     codexMode: import('./permissions.js').CodexMode = 'workspace-write',
     compact?: LiveCompactSettings,
+    channel?: ChannelConnection,
   ) {
     if (agent.id !== 'codex' && agent.id !== 'claude') throw Error('仅支持内置 Agent。')
     const adapter = agent.id === 'codex' ? 'codex-acp' : 'claude-agent-acp'
@@ -96,6 +98,7 @@ export class Link {
       env[agent.id === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH'] = file
     }
     if (agent.id === 'codex') {
+      if (channel) configureChannel(env, channel)
       env.INITIAL_AGENT_MODE = codexMode
       if (compact?.enabled === true) {
         this.compact = prepareCompact(host, env, compact, cwd)

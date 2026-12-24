@@ -13,6 +13,10 @@ function ready(t: Task) {
 export function forkHistory(t: Task, index: number) {
   if (!Number.isInteger(index) || !ready(t) || t.messages[index]?.role !== 'agent')
     throw Error('请选择空闲会话中的一条回复。')
+  return recentConversation(t, index)
+}
+
+export function recentConversation(t: Task, index = t.messages.length - 1) {
   const history: Message[] = []
   let left = 16000
   for (let i = index; i >= 0 && history.length < 12 && left > 0; i--) {
@@ -60,6 +64,7 @@ export async function forkSession(engine: {
       engine.busy.has(t.id) || engine.jobs.has(t.id)) throw Error('会话状态已变化，请重试。')
   engine.agent(agent)
   const next = engine.create(chat ? 'chat' : t.project, agent, '分支 · ' + text, text, 'worker', {
+    channel: agent === 'codex' && t.agent === 'codex' ? t.workflow?.channel : undefined,
     executor: agent, codexMode: chat ? chatMode(mode) : mode ?? 'workspace-write',
     rules: chat ? undefined : t.workflow?.rules,
     workerRules: chat ? undefined : t.workflow?.workerRules,

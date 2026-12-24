@@ -1,0 +1,43 @@
+.channelSettings .settingRow { gap: 14px; }
+.channelSettings .settingRow div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.channelSettings .settingRow svg { color: var(--sub); }
+.channelSettings form {
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+}
+.channelSettings input { width: 100%; min-width: 0; }
+.channelSettings .removeChannel { color: var(--red); }
+.channelSettings [role="status"] { font-size: 13px; color: var(--blue); }
+.channelFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.channelFields label { min-width: 0; flex: 1; }
+.channelSelect { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.composer .channelFields {
+  align-items: center;
+  color: var(--sub);
+  gap: 6px 16px;
+  margin: 0 4px 6px;
+  font-size: 12px;
+}
+.composer .channelFields label { display: flex; align-items: center; flex: none; gap: 5px; max-width: 100%; }
+.composer .channelFields select, .teamForm .channelSelect {
+  width: auto;
+  max-width: 155px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 0;
+  box-shadow: none;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 12px;
+}
+.composer .channelFields select:enabled:hover { background: var(--hover); }
+.templateAgent { display: grid; min-width: 0; gap: 4px; }
+.teamMember .channelName { overflow: hidden; text-overflow: ellipsis; max-width: 32%; white-space: nowrap; }

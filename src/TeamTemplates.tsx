@@ -1,7 +1,8 @@
 import { briefs } from './prompts'
 import { useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import { type Agent, type PlanStep } from '../desktop/shared'
+import { type Agent, type PlanStep, type CodexChannel } from '../desktop/shared'
+import { ChannelSelect } from './Channels'
 
 const presets: Record<string, [string, string][]> = {
   全栈开发: [
@@ -28,8 +29,9 @@ const presets: Record<string, [string, string][]> = {
 }
 
 type Template = { name: string; steps: PlanStep[] }
-export function TeamTemplates({ project, agents, executor, steps, update }: {
+export function TeamTemplates({ project, agents, executor, steps, update, channels, workerChannel }: {
   project: string; agents: Agent[]; executor: string; steps?: PlanStep[]
+  channels?: CodexChannel[]; workerChannel?: string
   update: (steps?: PlanStep[]) => void
 }) {
   const key = 'abf.teams.' + project
@@ -81,10 +83,14 @@ export function TeamTemplates({ project, agents, executor, steps, update }: {
           onChange={e => edit(i, { title: e.target.value })} />
         <textarea aria-label={'职责 ' + (i + 1)} maxLength={2000} rows={1} value={s.brief}
           onChange={e => edit(i, { brief: e.target.value })} placeholder="职责" />
-        <select aria-label={'执行者 ' + (i + 1)} value={s.agent} onChange={e => edit(i, { agent: e.target.value })}>
-          {!s.agent && <option value="">重新选择</option>}
-          {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
+        <div className="templateAgent">
+          <select aria-label={'执行者 ' + (i + 1)} value={s.agent} onChange={e => edit(i, { agent: e.target.value })}>
+            {!s.agent && <option value="">重新选择</option>}
+            {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          {s.agent === 'codex' && <ChannelSelect label={'角色渠道 ' + (i + 1)} channels={channels}
+            value={s.channel ?? workerChannel} change={channel => edit(i, { channel })}/>}
+        </div>
         <button disabled={steps.length === 1} onClick={() => update(steps.filter((_, j) => i !== j))}
           title="删除角色"><X size={15}/></button>
       </div>)}

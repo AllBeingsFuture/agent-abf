@@ -12,7 +12,7 @@ import { chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, sup
 import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
-import { forkOptions, forkSession } from './forks.js'
+import { forkOptions, forkSession, recentConversation } from './forks.js'
 import { automationOptions, routeFeedback, WorkspaceCommands } from './automation.js'
 import type { PreviewAgent } from './previewAgent.js'
 import { files } from './files.js'
@@ -26,6 +26,7 @@ import { githubWrite } from './githubWrite.js'
 import { editSchedule, runSchedule } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
+import { CodexChannels } from './channels.js'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -35,7 +36,7 @@ import { compactSettings, compactStatus, compactTitle, freezeCompact } from './l
 import { cliPath, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
-import type { Workflow, State, Task, Phase, Project, UserMessage } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, UserMessage, PlanStep } from './shared.js'
 
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
@@ -59,6 +60,7 @@ function isAbfSource(cwd: string) {
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined> }
 export class Engine {
   db: DatabaseSync
+  private channels: CodexChannels
   private attachments: Attachments
   private drafts: Drafts
   private commands = new WorkspaceCommands()
@@ -93,6 +95,7 @@ export class Engine {
     private onComplete?: (task: Task, sound: boolean) => void,
   ) {
     this.db = new DatabaseSync(join(dir, 'relay.db'))
+    this.channels = new CodexChannels(this.db)
     this.attachments = new Attachments(this.db)
     this.drafts = new Drafts(this.db, this.attachments)
     this.db.exec(
@@ -103,6 +106,7 @@ export class Engine {
     const agents = [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude Code' }]
     this.state = row ? JSON.parse(row.data as string) : { agents, projects: [], tasks: [], gh: false }
     this.state.agents = agents
+    this.state.codexChannels = this.channels.list()
     const supported = (id: string) => agents.some(a => a.id === id)
     for (const schedule of this.state.schedules ?? []) {
       if (!supported(schedule.agent)) { schedule.enabled = false; schedule.next = 0 }
@@ -193,7 +197,7 @@ export class Engine {
     }
   }
   private workflow(value: Workflow = {}, defaults: Workflow = {}): Workflow {
-    const { codexMode, planner, executor, rules, plannerRules, workerRules,
+    const { codexMode, channel, workerChannel, planner, executor, rules, plannerRules, workerRules,
       baseBranch, maxFixes = 1 } = { ...defaults, ...value }
     if (codexMode !== undefined && !isCodexMode(codexMode)) throw Error('Codex 权限模式无效。')
     for (const id of [planner, executor]) if (id) this.agent(id)
@@ -210,6 +214,8 @@ export class Engine {
       throw Error('请选择有效的本地分支。')
     return {
       codexMode,
+      channel,
+      workerChannel,
       planner: planner || undefined,
       executor: executor || undefined,
       rules: rules?.trim() || undefined,
@@ -423,6 +429,7 @@ export class Engine {
       },
       initialCodexMode(t),
       this.state.liveCompact,
+      t.agent === 'codex' && t.workflow?.channel ? this.channels.get(t.workflow.channel) : undefined,
     )
     this.links.set(t.id, link)
     if (timeline) {
@@ -523,6 +530,19 @@ export class Engine {
   private slots(t: Task) {
     return 6 - this.state.tasks.filter(c => c.parent === t.id).length
   }
+  // Model-generated plans never get to choose where a task's context is sent.
+  private userSteps(items: PlanStep[]) {
+    const steps = parsePlan(JSON.stringify({ tasks: items }), this.state.agents)
+    for (const [i, step] of steps.entries()) {
+      const id = items[i].channel
+      if (step.agent === 'codex' && id != null) step.channel = this.channels.selection(id) ?? ''
+    }
+    return steps
+  }
+  private memberWorkflow(t: Task, step: Pick<PlanStep, 'agent' | 'channel'>): Workflow {
+    const channel = step.agent === 'codex' ? this.channels.selection(step.channel ?? t.workflow?.workerChannel) : undefined
+    return { ...t.workflow, channel, workerChannel: undefined }
+  }
   private prepareTemplate(t: Task) {
     if (!t.teamTemplate || !t.steps) return
     t.steps = t.steps.map(step => ({ ...step, brief: step.brief + prompts.original + t.pending }))
@@ -534,13 +554,16 @@ export class Engine {
     this.agent(t.agent)
     if (t.steps.length > this.slots(t)) throw Error('每组最多 6 个子任务。')
     if (t.auto && t.steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
-    for (const step of t.steps) this.agent(step.agent)
+    const assignments = t.steps.map(step => {
+      this.agent(step.agent)
+      return { step, workflow: this.memberWorkflow(t, step) }
+    })
     const made: Task[] = []
     const images = (t.teamTemplate || t.auto) && t.pendingImages
       ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview }))
       : []
-    for (const step of t.steps) {
-      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', t.workflow)
+    for (const { step, workflow } of assignments) {
+      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', workflow)
       child.parent = t.id
       if (t.auto && t.start) child.teamBase = t.start
       if (images.length) child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
@@ -1002,6 +1025,19 @@ export class Engine {
       return this.scan
     }
     if (op === 'state') return this.state
+    if (desktop && op === 'codexChannels') {
+      if (d.action === 'test') return this.channels.test(d)
+      if (d.action !== 'save' && d.action !== 'delete') throw Error('未知的渠道操作。')
+      const affected = d.id ? this.state.tasks.filter(t =>
+        t.workflow?.channel === d.id || t.workflow?.workerChannel === d.id || t.steps?.some(s => s.channel === d.id)) : []
+      if (affected.some(t => active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id)))
+        throw Error('该渠道有任务正在执行，请结束后再修改。')
+      const id = d.action === 'save' ? this.channels.save(d) : this.channels.remove(d.id)
+      for (const t of affected) if (t.workflow?.channel === d.id) this.release(t.id)
+      this.state.codexChannels = this.channels.list()
+      this.save()
+      return id ?? true
+    }
     if (desktop && op === 'projectGroup') return projectGroup(this, d)
     if (desktop && op === 'enhancementUpdates') {
       if (d.action === 'check') await this.enhancementUpdates.check()
@@ -1095,7 +1131,11 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       if (!text) throw Error('请输入消息。')
-      const chat = this.create('chat', d.agent, '', text, 'worker', { codexMode: chatMode(d.mode) })
+      const chat = this.create('chat', d.agent, '', text, 'worker', {
+        codexMode: chatMode(d.mode),
+        channel: d.agent === 'codex' ? this.channels.selection(d.channel) : undefined,
+        workerChannel: d.auto ? this.channels.selection(d.workerChannel) : undefined,
+      })
       if (d.auto) {
         chat.auto = {}
         chat.manual = true
@@ -1193,6 +1233,8 @@ export class Engine {
       const p = this.project(d.project)
       if (p.id === 'chat') throw Error('请选择项目。')
       const workflow = this.workflow(d.workflow)
+      workflow.channel = this.channels.selection(workflow.channel)
+      workflow.workerChannel = this.channels.selection(workflow.workerChannel)
       if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
       if (this.quitting || p.removed) throw Error('项目不可用。')
@@ -1219,13 +1261,17 @@ export class Engine {
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
       const imported = d.github ? await prepareGitHubTask(p, d.github) : undefined
       if (this.quitting || p.removed) throw Error('项目不可用。')
-      const template = d.template ? parsePlan(JSON.stringify({ tasks: d.template }), this.state.agents) : undefined
+      const template = d.template ? this.userSteps(d.template) : undefined
       if (template) {
         workflow.executor = undefined
         workflow.model = undefined
       }
       const leadOnly = d.team && !d.auto
       const agent = (d.team || d.auto ? workflow.planner : workflow.executor) || d.agent
+      workflow.channel = agent === 'codex' ? this.channels.selection(workflow.channel) : undefined
+      const codexWorkers = template ? template.some(step => step.agent === 'codex')
+        : (d.team || d.auto) && (!workflow.executor || workflow.executor === 'codex')
+      workflow.workerChannel = codexWorkers ? this.channels.selection(workflow.workerChannel) : undefined
       if (((d.team || d.auto) && !workflow.executor) || (!leadOnly && agent === 'codex') || workflow.executor === 'codex')
         workflow.codexMode ??= defaultTaskMode
       const images = this.attachments.validate(d.images)
@@ -1338,7 +1384,7 @@ export class Engine {
         throw Error('仅可向协作中的团队添加成员。')
       if (!this.slots(t)) throw Error('每组最多 6 个子任务。')
       if (typeof d.text !== 'string' || !d.text.trim() || d.text.length > 24000) throw Error('请输入任务说明。')
-      const child = this.create(t.project, d.agent, '', d.text.trim(), 'worker', t.workflow)
+      const child = this.create(t.project, d.agent, '', d.text.trim(), 'worker', this.memberWorkflow(t, d))
       child.parent = t.id
       if (t.auto && t.start) child.teamBase = t.start
       t.messages.push({role: 'system', text: '已添加 AG-' + child.seq + ' · ' + child.title})
@@ -1392,7 +1438,7 @@ export class Engine {
         return true
       } else if (op === 'launch') {
         if (t.phase !== 'plan') throw Error('计划已经启动。')
-        if (d.steps) t.steps = parsePlan(JSON.stringify({ tasks: d.steps }), this.state.agents)
+        if (d.steps) t.steps = this.userSteps(d.steps)
         this.launch(t)
       } else if (op === 'send') {
         if (t.phase === 'plan') throw Error('请先确认分工。')
@@ -1408,6 +1454,25 @@ export class Engine {
             t.agent !== 'codex' || t.workflow?.codexMode !== 'read-only' || !t.pending)
           throw Error('此 Issue 已处理或不再可用。')
         t.phase = 'queued'
+      } else if (desktop && op === 'switchChannel') {
+        if (t.archived || t.folded || t.phase === 'plan') throw Error('当前会话无法切换渠道。')
+        const channel = this.channels.selection(d.channel)
+        if (d.worker && (t.auto || t.role === 'lead')) {
+          t.workflow = { ...t.workflow, workerChannel: channel }
+        } else if (!d.worker && t.agent === 'codex') {
+          if (channel === t.workflow?.channel) return
+          // Codex pins a persisted thread to its provider. Custom channels share
+          // one provider ID, but crossing the default boundary needs a new thread.
+          if (t.session && (!!channel !== !!t.workflow?.channel || t.supportsResume === false)) {
+            t.forkContext = recentConversation(t).map(m => m.role + ' ' + m.text).join('\n')
+            t.workflow = { ...t.workflow, codexMode: initialCodexMode(t) }
+            t.session = undefined
+            t.messages.push({ role: 'system', text: '已切换渠道，下一轮将使用新的 Codex 会话并带上最近的对话文本。' })
+          }
+          this.release(t.id)
+          t.workflow = { ...t.workflow, channel }
+          t.contextUsage = t.turnUsage = undefined
+        } else throw Error('仅支持切换 Codex 渠道。')
       } else if (desktop && op === 'chatMode') {
         if (!supportsCodexModeSwitch(t) || t.phase === 'plan' || !isCodexMode(d.mode))
           throw Error('当前会话无法使用此权限模式。')
