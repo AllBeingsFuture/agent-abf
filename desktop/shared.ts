@@ -1,4 +1,8 @@
 export type Agent = { id: string; name: string }
+export type LiveCompactSettings = { enabled: boolean; preset: 'latest' | 'paper-v1' | 'experimental' }
+export type LiveCompactStatus = { unavailable: string } | {
+  archived: number; recalls: number; estimatedTokens: number; checkpoints: number; compactions: number; frozen: boolean
+}
 export type ProjectGroup = { id: string; name: string; projects: string[]; revision: number }
 export type Workflow = {
   codexMode?: import('./permissions.js').CodexMode
@@ -114,6 +118,7 @@ export type Task = {
   teamInbox?: TeamMessage[]
   session?: string
   contextUsage?: { used: number; size: number }
+  liveCompact?: LiveCompactStatus
   turnUsage?: { cacheHit?: number; tokensPerSecond?: number }
   model?: string
   models?: (Choice & { description?: string })[]
@@ -155,6 +160,7 @@ export type State = {
   chatModelDefaults?: Record<string, string>
   reasoningDefaults?: Record<string, Pick<SessionControl, 'key' | 'value'>[]>
   notifications?: { enabled: boolean; sound: boolean }
+  liveCompact?: LiveCompactSettings
   archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
   schedules?: import('./schedules.js').Schedule[]
   lastSeq?: number; agents: Agent[]; projects: Project[]; projectGroups?: ProjectGroup[]; tasks: Task[]; gh: boolean

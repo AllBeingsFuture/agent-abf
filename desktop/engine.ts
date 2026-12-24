@@ -31,6 +31,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
 import { Link, macPath, deadline, ToolInterruption } from './acp.js'
+import { compactSettings, compactStatus, compactTitle, freezeCompact } from './liveCompact.js'
 import { cliPath, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
@@ -132,6 +133,7 @@ export class Engine {
       if (t.rewindPending) uncertainRewind(t)
       delete t.suggestions
       delete t.agentNotices
+      delete t.liveCompact
       this.interrupt(t)
     }
     this.enhancementUpdates.recover()
@@ -284,6 +286,7 @@ export class Engine {
     delete t.rewindPoints
     const timeline = rewindable(t) ? new Timeline(t) : undefined
     let lastMessageId: string | undefined
+    let lastCompactRead = 0
     const cwd = t.project === 'chat' ? chatLaunchDir : t.cwd
     const link = new Link(
       this.agent(t.agent),
@@ -295,6 +298,12 @@ export class Engine {
         turnInstructions: model => enhancementInstructions(this.state, t.agent, model),
         update: (u) => {
           if (this.links.get(t.id) !== link) return
+          if (link.compact?.home && link.session && Date.now() - lastCompactRead > 1000 &&
+              (u.sessionUpdate === 'usage_update' || u.sessionUpdate === 'compaction_update' ||
+                (u.sessionUpdate === 'tool_call_update' && u.status === 'completed'))) {
+            t.liveCompact = compactStatus(link.compact, link.session)
+            lastCompactRead = Date.now()
+          }
           if (u.sessionUpdate === 'cursor_update') {
             timeline?.cursor(u)
             this.notify()
@@ -365,7 +374,9 @@ export class Engine {
             const old = t.messages.findLast(m => m.role === 'tool' && m.key === key)
             const message: Task['messages'][number] = old ?? { key, role: 'tool', text: '' }
             const split = message.text.lastIndexOf(' · ')
-            const title = u.title || message.text.slice(0, split) || '工具'
+            const title = u.title && link.compact?.home
+              ? compactTitle(this.host, link.compact.home, link.session, u.title)
+              : u.title || message.text.slice(0, split) || '工具'
             const status = u.status
               ? { failed: '失败', completed: '完成', pending: '准备中', in_progress: '执行中' }[u.status]
               : split < 0 ? '准备中' : message.text.slice(split + 3)
@@ -411,6 +422,7 @@ export class Engine {
         },
       },
       initialCodexMode(t),
+      this.state.liveCompact,
     )
     this.links.set(t.id, link)
     if (timeline) {
@@ -429,6 +441,7 @@ export class Engine {
       : t.controls?.filter(c => c.kind === 'reasoning')
     const info = await link.start(cwd, t.session, this.sessionInstructions(t))
     Object.assign(t, info)
+    t.liveCompact = link.compact && compactStatus(link.compact, link.session)
     t.supportsResume = link.load
     const offered = (id?: string) => info.models.find(m => m.id === id)?.id
     let model = offered(wanted)
@@ -554,7 +567,10 @@ export class Engine {
   }
   private release(id: string) {
     const task = this.state.tasks.find(t => t.id === id)
-    if (task) delete task.rewindPoints
+    if (task) {
+      delete task.rewindPoints
+      delete task.liveCompact
+    }
     this.links.get(id)?.close()
     this.links.delete(id)
   }
@@ -671,6 +687,7 @@ export class Engine {
       if (!active(t.phase)) return
       t.forkContext = undefined
       t.turnUsage = usage
+      if (link.compact) t.liveCompact = compactStatus(link.compact, link.session)
       const last = t.messages.slice(from).findLast(m => m.role === 'agent')
       if (autoToken && t.auto && last) {
         const next = assignment(last.text, autoToken, available)
@@ -998,6 +1015,24 @@ export class Engine {
       this.state.modelEnhancement = modelEnhancement
       this.emit(this.state)
       this.enhancementUpdates.poll()
+      return true
+    }
+    if (desktop && op === 'liveCompact') {
+      const liveCompact = compactSettings(d)
+      this.writeState({ ...this.state, liveCompact })
+      this.state.liveCompact = liveCompact
+      this.emit(this.state)
+      return true
+    }
+    if (desktop && op === 'freezeCompact') {
+      const t = this.task(d.id)
+      const link = this.links.get(t.id)
+      if (!link?.compact || !this.hasLiveSession(t)) throw Error('当前会话未连接 Live Compact。')
+      await freezeCompact(this.host, link.compact, link.session, d.frozen)
+      if (this.links.get(t.id) === link) {
+        t.liveCompact = compactStatus(link.compact, link.session)
+        this.emit(this.state)
+      }
       return true
     }
     if (desktop && op === 'notifications') {

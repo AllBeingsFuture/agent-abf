@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, ArrowLeft, Blocks, Boxes, Mic, Search, Settings2, Sparkles } from 'lucide-react'
+import { Archive, ArrowLeft, Blocks, Boxes, Minimize2, Mic, Search, Settings2, Sparkles } from 'lucide-react'
+import { LiveCompactPreferences } from './LiveCompact'
 import { ModelEnhancementSettings } from './modelEnhancement/Settings'
 import { SpeechPreferences } from './speech/Preferences'
 import type { Project, State, Task } from '../desktop/shared'
@@ -14,6 +15,7 @@ const sections = {
   speech: { group: '应用', name: '语音', icon: Mic, keywords: '听写 转文字 朗读 文字转语音 麦克风 密钥 API Key DeepSeek OpenAI' },
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '归档管理 聊天 自动删除 保留时间 恢复' },
   extensions: { group: '集成', name: '技能与 MCP', icon: Blocks, keywords: '全局配置 项目配置 项目技能 全局技能 Skills' },
+  compact: { group: '集成', name: '上下文压缩', icon: Minimize2, keywords: 'Codex Live Compact codex-live-compact 归档 回读 Token' },
 }
 
 type Props = {
@@ -104,6 +106,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
         </>}
         {section === sections.agents && agents}
         {section === sections.enhancement && <ModelEnhancementSettings state={state} call={call} />}
+        {section === sections.compact && <LiveCompactPreferences settings={state.liveCompact} call={call} />}
         {section === sections.speech && <SpeechPreferences call={call} />}
         {section === sections.archive && <ArchiveSettings state={state} call={call} open={open} />}
         {section === sections.extensions && <Extensions projects={state.projects.filter(p => !p.removed)}
