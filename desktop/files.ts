@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath, rename, unlink } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, posix } from 'node:path'
 import { homedir } from 'node:os'
 import type { Task, Project, ReferenceList } from './shared.js'
 import { git, taskBranch } from './git.js'
@@ -49,7 +49,8 @@ async function list(root: string, start: string, mode: 'folder' | 'artifacts' | 
           break scan
         }
         if (!valid(item.name) || !(item.isFile() || item.isDirectory())) continue
-        const child = join(path, item.name)
+        // UI paths, references and folder breadcrumbs always use /, even on Windows.
+        const child = posix.join(path, item.name)
         if (recursive) {
           if (item.name.startsWith('.') || ignored.has(item.name)) continue
           if (references && (/[\p{Cc}\p{Cf}]/u.test(item.name) || child.length > 512 ||
