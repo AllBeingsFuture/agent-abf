@@ -123,6 +123,11 @@ async function buildWindowsInstaller(stage, filename) {
   cpSync('dist', join(input, 'dist'), { recursive: true })
   mkdirSync(join(input, 'assets'))
   copyFileSync('assets/abf.ico', join(input, 'assets', 'abf.ico'))
+  // A new icon path avoids Explorer reusing an older EXE icon after an upgrade.
+  const shortcutIcon = 'abf-' + createHash('sha256').update(readFileSync('assets/abf.ico')).digest('hex').slice(0, 16) + '.ico'
+  const installerInclude = join(input, 'assets', 'installer.nsh')
+  writeFileSync(installerInclude, '!define ABF_SHORTCUT_ICON "' + shortcutIcon + '"\n' +
+    readFileSync('scripts/windows-installer.nsh', 'utf8'))
   for (const file of ['package.json', 'package-lock.json']) copyFileSync(file, join(input, file))
   // The bundled agents need Windows binaries even when packaging on macOS.
   execSync('npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --prefer-offline --no-audit --no-fund', {
@@ -137,8 +142,10 @@ async function buildWindowsInstaller(stage, filename) {
       directories: { output, buildResources: 'assets' },
       electronVersion: JSON.parse(readFileSync('package.json', 'utf8')).devDependencies.electron,
       asar: false,
+      extraResources: [{ from: join(input, 'assets', 'abf.ico'), to: shortcutIcon }],
       win: { icon: join(input, 'assets', 'abf.ico') },
       nsis: {
+        include: installerInclude,
         installerIcon: join(input, 'assets', 'abf.ico'),
         uninstallerIcon: join(input, 'assets', 'abf.ico'),
         installerHeaderIcon: join(input, 'assets', 'abf.ico'),
