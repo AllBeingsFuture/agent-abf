@@ -34,6 +34,11 @@ type Scheduler = {
 
 const dispatching = new WeakSet<Schedule>()
 
+export function scheduleChannel(state: State, item: Schedule) {
+  if (item.agent !== 'codex') return
+  return state.projects.find(p => p.id === item.project && !p.removed)?.workflow?.channel
+}
+
 function validate(state: State, item: Schedule) {
   if (!state.projects.some(p => p.id === item.project && p.id !== 'sample' && !p.removed)) throw Error('请选择可用的本地项目。')
   if (!state.agents.some(a => a.id === item.agent)) throw Error('请选择可用的 Agent。')
@@ -49,6 +54,10 @@ function validate(state: State, item: Schedule) {
     if (typeof item.zone !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_+\-/]{0,100}$/.test(item.zone)) throw Error()
     new Intl.DateTimeFormat('en-US', { timeZone: item.zone })
   } catch { throw Error('请选择有效的时区。') }
+  const channel = scheduleChannel(state, item)
+  if (channel && !state.codexChannels?.some(c => c.id === channel))
+    throw Error('项目默认的 Codex 渠道已删除，请在新建任务中重新选择渠道并保存为项目默认配置。')
+  return channel
 }
 
 export function editSchedule(state: State, d: Partial<Schedule> & { action: string }, now = Date.now()) {
@@ -101,7 +110,7 @@ function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow
     (live || previous.supportsResume === true) && !previous.workflow?.setupCommand &&
     !previous.archived && !previous.folded && !previous.parent && !previous.forkContext && !previous.github &&
     ['done', 'review'].includes(previous.phase) &&
-    previous.workflow?.codexMode === workflow.codexMode &&
+    previous.workflow?.channel === workflow.channel && previous.workflow?.codexMode === workflow.codexMode &&
     (item.agent === 'codex' ? (mode || initialCodexMode(previous)) === workflow.codexMode
       : (mode ?? '') === (previous.scheduleMode ?? '')) &&
     (!item.readOnly || (!previous.workflow?.testCommand &&
@@ -129,11 +138,11 @@ async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: 
     else {
       run.note = '正在创建任务'
       engine.save()
-      validate(engine.state, item)
+      const channel = validate(engine.state, item)
       // Scheduled tasks never inherit an install command. Read-only reports
       // also bypass project tests and any automatic repair triggers.
       const workflow: Workflow = {
-        executor: item.agent, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
+        executor: item.agent, channel, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
         setupCommand: '', ...(item.readOnly ? {
           testCommand: '', autoCI: false, autoFeedback: false, autoConflict: false, maxFixes: 0,
         } : {}),

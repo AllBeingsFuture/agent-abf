@@ -5,10 +5,10 @@ export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
   const json = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)
   let items: unknown
   try { items = JSON.parse(json).tasks } catch {}
-  return validateSteps(items, agents)
+  return validateSteps(items, agents, 'model')
 }
 
-function validateSteps(items: unknown, agents: Agent[]): PlanStep[] {
+export function validateSteps(items: unknown, agents: Agent[], source: 'model' | 'user'): PlanStep[] {
   if (!Array.isArray(items) || !items.length || items.length > 6)
     throw Error('主助手没有返回有效的任务列表，请重试。')
   return items.map((s, i) => {
@@ -23,7 +23,8 @@ function validateSteps(items: unknown, agents: Agent[]): PlanStep[] {
       throw Error('任务内容、依赖或 Agent 无效，请重试。')
     return {
       title: s.title.slice(0, 100),
-      brief: s.brief.slice(0, 24000),
+      // A confirmed template includes the original request as well as the role brief.
+      brief: source === 'user' ? s.brief : s.brief.slice(0, 24000),
       agent: s.agent,
       after: s.after || undefined,
     }
@@ -69,7 +70,7 @@ export function assignment(reply: string, token: string, agents: Agent[]) {
   if (!last.startsWith(token + ' ')) return
   let value: { tasks?: unknown; work?: unknown }
   try { value = JSON.parse(last.slice(token.length + 1)) } catch { throw Error('分派指令格式无效。') }
-  const steps = validateSteps(value?.tasks, agents)
+  const steps = validateSteps(value?.tasks, agents, 'model')
   const work = value.work
   if (steps.some(step => step.after) || (work != null && (typeof work !== 'string' || work.length > 24000)))
     throw Error('请只分派独立任务，并检查主助手的工作说明。')

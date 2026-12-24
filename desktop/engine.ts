@@ -9,7 +9,7 @@ import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
 import { chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, supportsCodexModeSwitch } from './permissions.js'
-import { roster, teamPrompt, outgoing, parsePlan, assignment, teamVerification } from './team.js'
+import { roster, teamPrompt, outgoing, parsePlan, validateSteps, assignment, teamVerification } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
 import { forkOptions, forkSession, recentConversation } from './forks.js'
@@ -23,7 +23,7 @@ import { github, prepareGitHubTask } from './github.js'
 import { githubIntake } from './githubIntake.js'
 import { githubRepos } from './githubRepos.js'
 import { githubWrite } from './githubWrite.js'
-import { editSchedule, runSchedule } from './schedules.js'
+import { editSchedule, runSchedule, scheduleChannel } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexChannels } from './channels.js'
@@ -532,7 +532,7 @@ export class Engine {
   }
   // Model-generated plans never get to choose where a task's context is sent.
   private userSteps(items: PlanStep[]) {
-    const steps = parsePlan(JSON.stringify({ tasks: items }), this.state.agents)
+    const steps = validateSteps(items, this.state.agents, 'user')
     for (const [i, step] of steps.entries()) {
       const id = items[i].channel
       if (step.agent === 'codex' && id != null) step.channel = this.channels.selection(id) ?? ''
@@ -552,6 +552,7 @@ export class Engine {
   launch(t: Task) {
     if (!t.steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
     this.agent(t.agent)
+    if (t.agent === 'codex') this.channels.selection(t.workflow?.channel)
     if (t.steps.length > this.slots(t)) throw Error('每组最多 6 个子任务。')
     if (t.auto && t.steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
     const assignments = t.steps.map(step => {
@@ -559,7 +560,7 @@ export class Engine {
       return { step, workflow: this.memberWorkflow(t, step) }
     })
     const made: Task[] = []
-    const images = (t.teamTemplate || t.auto) && t.pendingImages
+    const images = t.pendingImages
       ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview }))
       : []
     for (const { step, workflow } of assignments) {
@@ -573,9 +574,10 @@ export class Engine {
     this.beginTurn(t)
     t.phase = 'team'
     t.teamLog ??= []
+    // Only a template skips the planning turn, so its lead still needs the images.
+    if (!t.teamTemplate) t.pendingImages = undefined
     if (t.auto) {
       delete t.rewindPoints
-      t.pendingImages = undefined
       t.summary = false
       t.auto.verifying = false
       t.messages.push({ role: 'system', text: '已分派给 ' + made.map(c => 'AG-' + c.seq).join('、') + (t.auto.work ? '，主助手继续并行处理。' : '。') })
@@ -725,7 +727,7 @@ export class Engine {
           return
         }
       }
-      t.pendingImages = undefined
+      if (!plan) t.pendingImages = undefined
       const reply = t.messages
         .slice(from)
         .filter((m) => m.role === 'agent')
@@ -1032,6 +1034,13 @@ export class Engine {
         t.workflow?.channel === d.id || t.workflow?.workerChannel === d.id || t.steps?.some(s => s.channel === d.id)) : []
       if (affected.some(t => active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id)))
         throw Error('该渠道有任务正在执行，请结束后再修改。')
+      if (d.action === 'delete' && d.id) {
+        const pending = affected.find(t => !t.archived && !t.folded &&
+          (t.phase === 'plan' || (t.phase === 'ready' && t.teamTemplate)))
+        if (pending) throw Error('AG-' + pending.seq + ' 的分工仍在使用该渠道，请先完成或归档任务。')
+        const schedule = this.state.schedules?.find(s => s.enabled && scheduleChannel(this.state, s) === d.id)
+        if (schedule) throw Error('定时任务「' + schedule.title + '」正在使用该渠道，请先暂停定时任务或更改项目默认渠道。')
+      }
       const id = d.action === 'save' ? this.channels.save(d) : this.channels.remove(d.id)
       for (const t of affected) if (t.workflow?.channel === d.id) this.release(t.id)
       this.state.codexChannels = this.channels.list()
@@ -1233,11 +1242,11 @@ export class Engine {
       const p = this.project(d.project)
       if (p.id === 'chat') throw Error('请选择项目。')
       const workflow = this.workflow(d.workflow)
-      workflow.channel = this.channels.selection(workflow.channel)
-      workflow.workerChannel = this.channels.selection(workflow.workerChannel)
       if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
       if (this.quitting || p.removed) throw Error('项目不可用。')
+      workflow.channel = this.channels.selection(workflow.channel)
+      workflow.workerChannel = this.channels.selection(workflow.workerChannel)
       p.workflow = workflow
       this.save()
       return
@@ -1455,7 +1464,7 @@ export class Engine {
           throw Error('此 Issue 已处理或不再可用。')
         t.phase = 'queued'
       } else if (desktop && op === 'switchChannel') {
-        if (t.archived || t.folded || t.phase === 'plan') throw Error('当前会话无法切换渠道。')
+        if (t.archived || t.folded) throw Error('当前会话无法切换渠道。')
         const channel = this.channels.selection(d.channel)
         if (d.worker && (t.auto || t.role === 'lead')) {
           t.workflow = { ...t.workflow, workerChannel: channel }
