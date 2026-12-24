@@ -1,10 +1,10 @@
 import { packager } from '@electron/packager'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import { resolve, join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
 import {
-  globSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  copyFileSync, cpSync, globSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 
@@ -114,8 +114,45 @@ function buildInstaller(app, stage) {
   return pkg
 }
 
+async function buildWindowsInstaller(stage, filename) {
+  const { Arch, Platform, build } = await import('electron-builder')
+  const input = join(stage, 'input')
+  const output = join(stage, 'out')
+  mkdirSync(join(input, 'build'), { recursive: true })
+  for (const file of expected) copyFileSync(join('build', file), join(input, 'build', file))
+  cpSync('dist', join(input, 'dist'), { recursive: true })
+  for (const file of ['package.json', 'package-lock.json']) copyFileSync(file, join(input, file))
+  // The bundled agents need Windows binaries even when packaging on macOS.
+  execSync('npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --prefer-offline --no-audit --no-fund', {
+    cwd: input, stdio: 'inherit',
+  })
+  await build({
+    projectDir: input,
+    targets: Platform.WINDOWS.createTarget('nsis', Arch.x64),
+    publish: 'never',
+    config: {
+      appId: bundleId,
+      directories: { output, buildResources: 'assets' },
+      electronVersion: JSON.parse(readFileSync('package.json', 'utf8')).devDependencies.electron,
+      asar: false,
+      // Keep the Windows build portable from macOS. NSIS does not need a custom
+      // icon for the directory-selection flow, and converting the PNG here is
+      // not supported by every Node runtime used by the build scripts.
+      win: {},
+      nsis: {
+        artifactName: filename,
+        oneClick: false,
+        allowToChangeInstallationDirectory: true,
+      },
+    },
+  })
+  return join(output, filename)
+}
+
+const windows = process.platform === 'win32' || process.argv.includes('--win')
 const output = resolve(process.env.ABF_PACKAGE_OUT || 'release')
-const installer = join(output, 'abf.pkg')
+const filename = windows ? 'abf-Setup.exe' : 'abf.pkg'
+const installer = join(output, filename)
 mkdirSync(output, { recursive: true })
 const stage = mkdtempSync(join(output, '.abf-'))
 const cleanup = () => rmSync(stage, { recursive: true, force: true, maxRetries: 3 })
@@ -127,15 +164,20 @@ for (const [signal, status] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 14
   })
 }
 try {
-  const app = await buildApp(stage)
+  const built = windows
+    ? await buildWindowsInstaller(stage, filename)
+    : buildInstaller(await buildApp(stage), stage)
   // Publish only the finished installer, leaving the previous one intact on failure.
-  renameSync(buildInstaller(app, stage), installer)
+  renameSync(built, installer)
 } finally {
   cleanup()
 }
 
 console.log(installer)
-if (process.argv.includes('--install')) {
+if (windows) {
+  if (process.argv.includes('--install') || process.argv.includes('--open'))
+    execFileSync(installer, [], { stdio: 'inherit' })
+} else if (process.argv.includes('--install')) {
   // The command-line installer has no interactive must-close dialog. Never force quit.
   const running = spawnSync('/usr/bin/pgrep', ['-x', 'abf'])
   if (running.status === 0) throw Error('Quit abf before installing the update.')
