@@ -125,6 +125,9 @@ export class Engine {
       }
     }
     for (const t of this.state.tasks) {
+      // Older sidebar archives only hid the task. Keep their original retention clock.
+      if (t.folded) t.archived = true
+      delete t.folded
       // Detach legacy chat folders without moving or deleting any of their files.
       if (t.project === 'chat') t.cwd = ''
       t.questions = []
@@ -241,7 +244,7 @@ export class Engine {
     const seq = (this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1
     const t: Task = {
       id: randomUUID(),
-      folded: owner.removed || undefined,
+      archived: owner.removed || undefined,
       archivedAt: owner.removed ? Date.now() : undefined,
       seq,
       project,
@@ -251,7 +254,7 @@ export class Engine {
       workflow,
       model: role === 'lead' ? workflow?.plannerModel
         : !workflow?.executor || workflow.executor === agent ? workflow?.model : undefined,
-      phase: text ? 'queued' : 'ready',
+      phase: text ? (owner.removed ? 'paused' : 'queued') : 'ready',
       pending: text,
       updated: Date.now(),
       messages: text ? [{ role: 'user', text }] : [],
@@ -507,7 +510,7 @@ export class Engine {
   private interrupt(t: Task, stoppedAt?: number) {
     this.cancelOutbox(t)
     this.cancelTeamMessages(t)
-    if (!active(t.phase) && t.phase !== 'team') return
+    if (!active(t.phase) && t.phase !== 'team') return false
     const turn = t.messages.findLast(m => m.turn)?.turn
     if (turn && turn.finished == null) {
       turn.interrupted = true
@@ -521,6 +524,29 @@ export class Engine {
     if (t.teamLog) t.summary = true
     delete t.coordinating
     delete t.rewindPoints
+    return true
+  }
+  private stop(t: Task) {
+    const now = Date.now()
+    const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
+    for (const task of [t, ...children]) {
+      // A member waiting between turns can still have undelivered messages.
+      if (this.interrupt(task, now)) {
+        this.links.get(task.id)?.cancel()
+        task.updated = now
+        task.messages.push({ role: 'system', text: '任务已停止。' })
+      } else if (task !== t) continue
+      this.release(task.id)
+    }
+  }
+  private archive(t: Task) {
+    if (t.archived) return
+    t.archived = true
+    t.archivedAt ??= Date.now()
+    t.pinned = false
+    this.stop(t)
+    closeDevServer(t.id)
+    closeSidechat(this, t.id)
   }
   plan(t: Task) {
     const executor = t.workflow?.executor
@@ -782,7 +808,7 @@ export class Engine {
       this.pump()
       // A queued follow-up may have started immediately after this reply.
       const settings = this.state.notifications
-      if (!this.quitting && !t.parent && !t.archived && !t.outbox?.length &&
+      if (!this.quitting && !t.parent && !t.archived && !turn.interrupted && !t.outbox?.length &&
           ['review', 'done'].includes(t.phase) && settings?.enabled !== false)
         this.onComplete?.(t, settings?.sound !== false)
     }
@@ -894,7 +920,7 @@ export class Engine {
     if (this.quitting) return
     // Dependencies only point to earlier assignments. Propagate failure before summarizing.
     for (const t of [...this.state.tasks].reverse()) {
-      if (t.phase !== 'queued' || !t.after) continue
+      if (t.archived || t.phase !== 'queued' || !t.after) continue
       const previous = this.task(t.after)
       if (!['failed', 'paused'].includes(previous.phase)) continue
       t.phase = 'failed'
@@ -953,7 +979,7 @@ export class Engine {
       t.messages.push({ role: 'system', text: '各项任务均已返回，正在汇总。' })
     }
     for (const t of [...this.state.tasks].reverse()) {
-      if (t.phase !== 'queued' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
+      if (t.archived || t.phase !== 'queued' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
       if (
         t.after &&
         (!['done', 'review'].includes(this.task(t.after).phase) || this.busy.has(t.after))
@@ -963,12 +989,12 @@ export class Engine {
       void this.run(t)
     }
   }
-  private archiveBlocker(t: Task, deleting: boolean) {
+  private deleteBlocker(t: Task) {
     if (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id) || this.cleaning.has(t.id))
       return '请等待当前任务结束。'
     if (t.parent && !this.state.tasks.find(p => p.id === t.parent)?.summary)
       return '请等协作任务结束。'
-    if (deleting && this.state.tasks.some(c => c.after === t.id || c.parent === t.id))
+    if (this.state.tasks.some(c => c.after === t.id || c.parent === t.id))
       return '仍有关联会话，请先处理关联会话。'
   }
   private deleteSessions(tasks: Task[]) {
@@ -1014,7 +1040,7 @@ export class Engine {
       const expiry = archiveExpiry(t, this.state.archiveRetention)
       return expiry !== undefined && now >= expiry && !t.pinned && !t.questions.length &&
         !t.teamInbox?.length && !t.outbox?.length && !activeDevServer(t.id) && !activeSidechat(this, t.id) &&
-        !this.archiveBlocker(t, true)
+        !this.deleteBlocker(t)
     })
     if (expired.length) this.deleteSessions(expired)
   }
@@ -1158,12 +1184,7 @@ export class Engine {
       else if (d.action === 'remove') {
         p.removed = true
         p.hidden = p.pinned = false
-        for (const task of this.state.tasks) {
-          if (task.project !== p.id || task.archived) continue
-          task.folded = true
-          task.archivedAt ??= Date.now()
-          task.pinned = false
-        }
+        for (const task of this.state.tasks) if (task.project === p.id) this.archive(task)
       } else throw Error('未知项目操作。')
       this.save()
       return true
@@ -1313,53 +1334,37 @@ export class Engine {
     const t = this.task(d.id)
     if (this.cleaning.has(t.id)) throw Error('工作区正在清理，请稍后重试。')
     if (op === 'session') {
-      const wasArchived = t.archived || t.folded
+      const archiving = d.action === 'archive' || d.action === 'fold'
       if (d.action === 'rename') {
         const title = typeof d.title === 'string' ? d.title.trim() : ''
         if (!title || title.length > 100) throw Error('会话名称应为 1 到 100 个字符。')
         t.title = title
       } else if (d.action === 'pin') {
+        if (t.archived) throw Error('请先恢复已归档的会话。')
         t.pinned = !t.pinned
-        if (t.pinned) t.folded = false
-      } else if (d.action === 'fold') {
-        t.folded = !t.folded
-        if (t.folded) t.pinned = false
+      } else if (archiving) {
+        this.archive(t)
       } else if (d.action === 'restore') {
         t.archived = false
-        t.folded = false
+        delete t.folded
+        delete t.archivedAt
         if (t.project !== 'chat') this.project(t.project).removed = false
-      } else if (d.action === 'archive' || d.action === 'delete') {
-        const blocker = this.archiveBlocker(t, d.action === 'delete')
+      } else if (d.action === 'delete') {
+        const blocker = this.deleteBlocker(t)
         if (blocker) throw Error(blocker)
-        if (d.action === 'delete') {
-          if (!t.archived || d.confirm !== t.id) throw Error('请先归档，再确认删除会话。')
-          this.deleteSessions([t])
-          return true
-        }
-        t.archived = true
-        closeDevServer(t.id)
-        closeSidechat(this, t.id)
-        this.release(t.id)
+        if (!t.archived || d.confirm !== t.id) throw Error('请先归档，再确认删除会话。')
+        this.deleteSessions([t])
+        return true
       } else throw Error('未知会话操作。')
-      if (!t.folded && !t.archived) delete t.archivedAt
-      else if (!wasArchived) t.archivedAt = Date.now()
       this.save()
+      if (archiving) this.pump()
       return true
     }
     if (op === 'refresh' && (t.archived || t.folded)) return
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
     if (desktop && op === 'stop') {
       if (!active(t.phase) && t.phase !== 'team') throw Error('任务当前未在执行。')
-      const now = Date.now()
-      const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
-      for (const task of [t, ...children]) {
-        if (!active(task.phase) && task.phase !== 'team') continue
-        this.interrupt(task, now)
-        this.links.get(task.id)?.cancel()
-        this.release(task.id)
-        task.updated = now
-        task.messages.push({ role: 'system', text: '任务已停止。' })
-      }
+      this.stop(t)
       this.save()
       this.pump()
       return true

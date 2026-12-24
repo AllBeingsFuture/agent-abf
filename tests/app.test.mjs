@@ -423,7 +423,7 @@ test('adapters without steering run follow-ups serially without replacing active
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 2)
 })
 
-test('manual stop interrupts the active prompt, cancels queued messages and permits a new turn', async ctx => {
+for (const action of ['stop', 'archive']) test(action + ' interrupts the active prompt and cancels queued messages', async ctx => {
   const { e, create } = await setup(ctx)
   const completed = []
   e.onComplete = task => completed.push(task.id)
@@ -431,9 +431,10 @@ test('manual stop interrupts the active prompt, cancels queued messages and perm
   await wait(() => !!t.session)
   const link = e.links.get(t.id)
   await e.command('send', { id: t.id, text: 'queued' })
-  await e.command('stop', { id: t.id }, true)
-  await wait(() => !e.jobs.has(t.id))
+  await e.command(action === 'stop' ? 'stop' : 'session', { id: t.id, action }, true)
   assert.equal(link.closed, true)
+  assert.equal(e.links.has(t.id), false)
+  await wait(() => !e.jobs.has(t.id))
   assert.equal(t.phase, 'paused')
   assert.equal(t.messages[0].turn.interrupted, true)
   assert.ok(t.messages[0].turn.finished)
@@ -441,12 +442,19 @@ test('manual stop interrupts the active prompt, cancels queued messages and perm
   assert.ok(t.messages.some(m => m.text === '未发送 · queued'))
   assert.deepEqual(completed, [])
   await assert.rejects(e.command('stop', { id: t.id }, true))
+  if (action === 'archive') {
+    assert.equal(t.archived, true)
+    await assert.rejects(e.command('send', { id: t.id, text: 'late' }), /恢复/)
+    await e.command('session', { id: t.id, action: 'restore' })
+    assert.equal(t.phase, 'paused')
+    assert.equal(e.jobs.size, 0)
+  }
   await e.command('send', { id: t.id, text: 'verify-load' })
   await wait(() => t.phase === 'review')
   assert.deepEqual(completed, [t.id])
 })
 
-test('manual stop on a team lead cancels pending questions and queued dependencies', async ctx => {
+for (const action of ['stop', 'archive', 'remove']) test(action + ' on a team cancels pending questions and queued dependencies', async ctx => {
   const { e, create } = await setup(ctx)
   const lead = await create('build', true, true)
   await wait(() => lead.phase === 'plan')
@@ -456,8 +464,12 @@ test('manual stop on a team lead cancels pending questions and queued dependenci
   const [second, first] = e.state.tasks
   await wait(() => first.phase === 'waiting')
   assert.equal(second.phase, 'queued')
-  await e.command('stop', { id: lead.id }, true)
+  if (action === 'remove') await e.command('manageProject', { id: lead.project, action })
+  else await e.command(action === 'stop' ? 'stop' : 'session', { id: lead.id, action }, true)
   await wait(() => !e.jobs.size)
   assert.deepEqual(first.questions, [])
   assert.ok([lead, first, second].every(t => t.phase === 'paused'))
+  assert.equal(!!lead.archived, action !== 'stop')
+  for (const member of [first, second]) assert.equal(!!member.archived, action === 'remove')
+  assert.equal(e.links.size, 0)
 })

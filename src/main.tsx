@@ -1186,7 +1186,7 @@ function SidebarSessions({ tasks, current, open, chat }: {
 
 function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
-  function change(action: 'pin' | 'fold') {
+  function change(action: 'pin' | 'archive') {
     menu.current?.hidePopover()
     void call('session', { id: task.id, action })
   }
@@ -1199,7 +1199,7 @@ function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
     <div className="projectMenu" id={'session-' + task.id} popover="auto" ref={menu}>
       <button onClick={() => change('pin')}><SessionPin />{task.pinned ? '取消置顶' : '置顶会话'}</button>
       <button onClick={() => { menu.current?.hidePopover(); rename() }}><Pencil />重命名</button>
-      <button onClick={() => change('fold')}>
+      <button title="停止当前任务并关闭会话" onClick={() => change('archive')}>
         <Archive />归档会话
       </button>
     </div>
@@ -1291,7 +1291,7 @@ function SidebarProject({
               <Archive />已归档会话<em>{archiveCount}</em>
             </button>}
             <button onClick={() => manage('hide')}><EyeOff />从侧栏隐藏</button>
-            <button title="归档所有会话，保留本地文件" onClick={() => manage('remove')}>
+            <button title="停止任务并归档所有会话，保留本地文件" onClick={() => manage('remove')}>
               <FolderMinus />移除项目
             </button>
           </div>

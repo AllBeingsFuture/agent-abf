@@ -28,10 +28,14 @@ function fixture(ctx) {
 }
 
 test('automatic deletion is opt-in, validates presets and gives existing archives a full period', async ctx => {
-  const { engine, session, set, change } = fixture(ctx)
-  const old = session()
-  old.folded = true // Archives saved before timestamps were introduced.
-  old.updated -= 90 * day
+  const { session, set, change, restart } = fixture(ctx)
+  const legacy = session()
+  legacy.folded = true // Archives saved before timestamps were introduced.
+  legacy.updated -= 90 * day
+  const engine = restart()
+  const old = engine.task(legacy.id)
+  assert.equal(old.archived, true)
+  assert.equal(old.folded, undefined)
   engine.expireArchives(Date.now() + day * 365)
   assert.equal(engine.task(old.id), old)
   for (const invalid of [-1, 31, 0.5, '7', null]) await assert.rejects(set(invalid))
@@ -116,14 +120,16 @@ test('expiry retries busy and dependent sessions and leaves restored sessions al
   const busy = session(), parent = session(), dependent = session(), running = session()
   dependent.after = parent.id
   running.phase = 'running'
+  engine.jobs.add(running.id)
   for (const t of [busy, parent, running]) await change(t, 'fold')
+  assert.equal(running.phase, 'paused')
   engine.busy.add(busy.id)
   const now = Date.now() + 2 * day
   engine.expireArchives(now)
   assert.equal(engine.state.tasks.length, 4)
   engine.busy.clear()
   await change(busy, 'restore')
-  running.phase = 'review'
+  engine.jobs.delete(running.id)
   delete dependent.after
   engine.expireArchives(now)
   assert.deepEqual(engine.state.tasks.map(t => t.id), [dependent.id, busy.id])

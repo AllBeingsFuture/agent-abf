@@ -80,14 +80,15 @@ function ArchivedSession({ t, call, open, state, project }: Props & { t: Task; p
   }
   return <div className="sessionRow">
     <div className="row">
-      <button className="sessionName" disabled={t.archived} onClick={async () => { if (await run('restore')) open({ ...t, folded: false }) }}>
+      <button className="sessionName" title="取消归档并打开会话" onClick={async () => {
+        if (await run('restore')) open({ ...t, archived: false, folded: false })
+      }}>
         <strong title={t.title}>{t.title}</strong>
         <span>{project && project + ' · '}AG-{t.seq} · {phases[t.phase]} · {new Date(t.archivedAt ?? t.updated).toLocaleDateString()}</span>
         {expiry && <span>{expiry <= Date.now() ? '已到期，等待清理' : '预计删除于 ' + expiryDate.format(expiry)}</span>}
       </button>
       <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
-      {t.archived ? <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
-        : <button title={t.branch ? '结束会话并允许清理工作区' : '结束会话'} onClick={() => run('archive')}><Archive size={16} />完成归档</button>}
+      <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
     </div>
     {deleting && <div className="row">
       <span className="spacer">永久删除本地会话和附件？{t.cwd && '工作目录及文件会保留。'}</span>
@@ -154,7 +155,7 @@ export function Sessions({ state, open, call, scope, close }: Props & { scope: s
       <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
     <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录和附件，取消归档可停止计时。'
-      : '当前永久保留，可在设置中开启自动删除。'}完成归档后可手动删除记录。</p>
+      : '当前永久保留，可在设置中开启自动删除。'}点击会话名称可取消归档并打开。</p>
     <Cleanup tasks={visible} call={call}/>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} open={task => { close(); open(task) }} call={call} />)}
     {!visible.length && <div className="blank">暂无归档</div>}
