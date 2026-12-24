@@ -54,7 +54,7 @@ export function SpeechPreferences({ call }: { call: (op: string, data?: any) => 
     }
   }
   return <fieldset className="form speechSettings" disabled={busy} onChange={() => setDone(false)}>
-    <p>听写结束或录满 2 分钟后，录音会发给所选服务，转写结果只插入草稿。朗读时会分段发送回复正文，由 AI 合成声音。服务商可能收费。</p>
+    <p>听写录音（最长 2 分钟）和朗读正文会发送至所选服务，可能收费。听写结果仅插入草稿。</p>
     <div className="speechFields">
       {provider('语音转文字', 'input')}
       {provider('文字转语音', 'output')}
@@ -86,7 +86,7 @@ export function SpeechPreferences({ call }: { call: (op: string, data?: any) => 
       </>}
     </>}
     {credential('compatible')}
-    <p>密钥以明文保存在当前用户的应用数据目录中，保存后不会在界面显示。</p>
+    <p>密钥以明文保存在本机应用数据目录，保存后不再显示。</p>
     <div className="row">
       <button className="primary" onClick={save}>保存语音设置</button>
       {done && <span role="status">已保存</span>}

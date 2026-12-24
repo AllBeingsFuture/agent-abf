@@ -60,7 +60,7 @@ try {
   await app.evaluate(() => { globalThis.delivery = 'show' })
   await page.getByLabel('通知提示音').uncheck()
   await button('测试通知').click()
-  await page.getByText('macOS 已接收测试通知', { exact: false }).waitFor()
+  await page.getByText('系统已接收测试通知', { exact: false }).waitFor()
   await chat('静音')
   const silent = await alerts()
   assert.equal(silent.banners.length, 4)
@@ -69,7 +69,7 @@ try {
   assert.equal(silent.beeps, 0)
 
   await page.getByLabel('任务完成通知').uncheck()
-  assert.ok(await button('测试通知').isDisabled())
+  assert.ok(await button('测试通知').isHidden())
   await assert.rejects(page.evaluate(() => window.relay.call('testNotification')), /请先开启/)
   await chat('关闭')
   assert.deepEqual(await alerts(), silent)

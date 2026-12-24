@@ -62,7 +62,7 @@ function accepting(port: number) {
 export function closeDevServer(id: string) {
   const run = runs.get(id)
   runs.delete(id)
-  stopGroup(run?.child?.pid)
+  stopGroup(run?.child)
 }
 
 export function closeDevServers() {
@@ -74,7 +74,7 @@ async function launch(t: Task, script: Script, run: Run) {
   const fail = (error: string) => {
     if (runs.get(t.id) !== run || run.status.error) return
     run.status = { script, error }
-    stopGroup(run.child?.pid)
+    stopGroup(run.child)
     run.child = undefined
   }
   try {
@@ -86,11 +86,21 @@ async function launch(t: Task, script: Script, run: Run) {
     run.port = port
     const [cli, ...args] = script.command.split(' ')
     args.push(...(cli === 'vite' ? ['--strictPort', '--host'] : ['--hostname']), host, '--port', String(port))
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: macPath(), BROWSER: 'none' }
+    const windows = process.platform === 'win32'
+    const env: NodeJS.ProcessEnv = { ...process.env, BROWSER: 'none' }
+    if (!windows) env.PATH = macPath()
     for (const key of Object.keys(env))
       if (/^(RELAY_|ELECTRON_|NODE_OPTIONS$)/.test(key)) delete env[key]
-    const child = run.child = spawn(join(t.cwd, 'node_modules', '.bin', cli), args, {
-      cwd: t.cwd, env, detached: true, stdio: ['ignore', 'ignore', 'pipe'],
+    // Windows .bin shims require a shell. Run the known JS entry directly instead.
+    const modules = join(t.cwd, 'node_modules')
+    if (windows) {
+      const entry = join(modules, cli === 'vite' ? 'vite/bin/vite.js' : 'next/dist/bin/next')
+      if (!lstatSync(entry).isFile()) throw Error('Missing CLI')
+      if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
+      args.unshift(entry)
+    }
+    const child = run.child = spawn(windows ? process.execPath : join(modules, '.bin', cli), args, {
+      cwd: t.cwd, env, detached: !windows, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
     })
     let detail = ''
     child.stderr.setEncoding('utf8').on('data', text => {

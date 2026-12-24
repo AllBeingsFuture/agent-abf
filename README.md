@@ -30,7 +30,7 @@ Type `@` in the task composer to find files and project skills. Selecting a resu
 
 ### Completion notifications
 
-Use **设置 → 通用 → 测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
+Enable **设置 → 通用 → 任务完成通知**, then use **测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
 
 On macOS, `npm start` applies an ad hoc signature to the local Electron development bundle if it only has a linker signature. Run `npm run build && node --test tests/notifications.test.mjs && node scripts/notifications-smoke.mjs` to check the completion and settings paths with simulated system alerts.
 
@@ -68,11 +68,17 @@ npm start
 | `npm test` | Builds the app and runs local tests with temporary repositories and mock ACP processes. |
 | `RELAY_SOAK_ROUNDS=100 npm test` | Runs six simulated tasks for 100 rounds to check concurrency, session recovery, and child process shutdown. RSS measures the test process at the end of each round and excludes adapter processes and the Electron UI. |
 | `npm run test:ui` | Opens isolated test windows and exercises the desktop workflows listed below. |
+| `npm run test:windows` | Builds the app and checks Windows window controls, themes, layout, platform actions, file saving and brand icons in an isolated offline profile. |
+| `npm run test:windows-shortcuts` | Compiles and runs the NSIS shortcut icon migration on Windows. Set `ABF_MAKENSIS` to the full path of electron-builder's cached `makensis.exe` first. |
+| `npm run test:windows-upgrade` | Runs isolated old and new NSIS installers on Windows to verify manual upgrades, shortcut preferences and the old uninstaller. |
 | `npm run build` | Compiles the desktop process, checks the renderer types and builds the UI. |
 | `npm run package` | Builds the app and creates `release/abf.pkg` for Apple Silicon without opening Installer. |
+| `npm run package:win` | Builds a Windows x64 NSIS installer at `release/abf-Setup.exe`, with a selectable installation directory. |
 | `npm run install:mac` | Builds the package and installs it in place with macOS administrator approval. |
 
 The UI suite uses temporary profiles, mock adapter packages, a local web server and a simulated GitHub CLI. It exercises the Electron window, IPC, agent settings, editor, teams, schedules, preview, archives, and shutdown. The packaging script includes compiled modules for the current desktop sources and excludes local test profiles.
+
+For the Windows desktop adaptation, icon generation and validation limits, see [Windows desktop adaptation](docs/windows-ui.md).
 
 ### Installing and upgrading on macOS
 

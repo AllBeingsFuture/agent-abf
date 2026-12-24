@@ -43,7 +43,8 @@ test('two real Vite workspaces run separately and release their ports on stop an
   const a = fixture(ctx, { dev: 'vite', predev: 'touch unsafe' })
   const b = fixture(ctx, { start: 'vite serve' })
   for (const [t, label] of [[a, 'first'], [b, 'second']]) {
-    symlinkSync(resolve('node_modules/.bin/vite'), join(t.cwd, 'node_modules/.bin/vite'))
+    if (process.platform === 'win32') symlinkSync(resolve('node_modules/vite'), join(t.cwd, 'node_modules/vite'), 'junction')
+    else symlinkSync(resolve('node_modules/.bin/vite'), join(t.cwd, 'node_modules/.bin/vite'))
     writeFileSync(join(t.cwd, 'index.html'), '<p>' + label + '</p>')
     assert.equal(state(t).starting, undefined)
     assert.equal(start(t).starting, true)
@@ -80,7 +81,9 @@ test('cleanup during allocation cancels the launch, missing dependencies can be 
 
 test('Next CLI receives explicit loopback hostname and port without a shell', async ctx => {
   const task = fixture(ctx, { dev: 'next dev --turbopack' })
-  writeFileSync(join(task.cwd, 'node_modules/.bin/next'), `#!/usr/bin/env node
+  const bin = join(task.cwd, 'node_modules', process.platform === 'win32' ? 'next/dist/bin' : '.bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'next'), `#!/usr/bin/env node
 const args = process.argv.slice(2)
 if (args.slice(0, 5).join(' ') !== 'dev --turbopack --hostname 127.0.0.1 --port') process.exit(1)
 require('node:http').createServer((req, res) => res.end('ok')).listen(Number(args[5]), args[3])

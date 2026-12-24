@@ -351,6 +351,6 @@ export class Link {
     this.closed = true
     this.conn.close()
     this.child.stdin.end()
-    stopGroup(this.child.pid)
+    stopGroup(this.child)
   }
 }

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, ArrowLeft, Blocks, Boxes, Minimize2, Mic, Router, Search, Settings2, Sparkles } from 'lucide-react'
+import { isWindows } from './platform'
+import { Sun, Moon, Archive, ArrowLeft, Blocks, Boxes, Minimize2, Mic, Router, Search, Settings2, Sparkles } from 'lucide-react'
 import { LiveCompactPreferences } from './LiveCompact'
 import { ModelEnhancementSettings } from './modelEnhancement/Settings'
 import { ChannelSettings } from './Channels'
@@ -43,7 +44,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
     const delivered = await call('testNotification')
     setTesting(false)
     if (delivered !== null) setTestResult(delivered
-      ? 'macOS 已接收测试通知。若未看到横幅，请检查通知样式和专注模式。'
+      ? '系统已接收测试通知。若未看到横幅，请检查系统通知设置和勿扰模式。'
       : '未能确认系统通知。请在系统设置中允许 abf 发送通知，开发版请选择 Electron。')
   }
   const matches = Object.values(sections).filter(item =>
@@ -77,18 +78,21 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
         <h1>{section.name}</h1>
         {section === sections.general && <>
           <div className="settingRow">
-            <div><h3>外观</h3><p>选择应用的浅色或深色主题。</p></div>
-            <select aria-label="外观" value={theme} onChange={e => setTheme(e.target.value)}>
+            <h3>外观</h3>
+            {isWindows ? <div role="group" aria-label="外观" className="themeChoice">
+              <button aria-pressed={theme === 'light'} onClick={() => setTheme('light')}><Sun size={15} />浅色</button>
+              <button aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}><Moon size={15} />深色</button>
+            </div> : <select aria-label="外观" value={theme} onChange={e => setTheme(e.target.value)}>
               <option value="light">浅色</option>
               <option value="dark">深色</option>
-            </select>
+            </select>}
           </div>
           <div className="settingRow">
             <div>
               <h3>任务完成通知</h3>
-              <p>回复完成时，在 macOS 通知中显示会话标题。</p>
+              {enabled && <p>系统通知会显示会话标题。</p>}
               <div className="notificationActions">
-                <button disabled={!enabled || testing} onClick={testNotification}>{testing ? '正在测试…' : '测试通知'}</button>
+                {enabled && <button disabled={testing} onClick={testNotification}>{testing ? '正在测试…' : '测试通知'}</button>}
                 <button onClick={() => call('openNotificationSettings')}>打开系统通知设置</button>
               </div>
               {enabled && testResult && <p role="status">{testResult}</p>}
@@ -96,14 +100,17 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
             <input type="checkbox" role="switch" aria-label="任务完成通知" checked={enabled}
               onChange={e => call('notifications', { key: 'enabled', value: e.target.checked })} />
           </div>
-          <div className="settingRow">
-            <div><h3>通知提示音</h3><p>由应用播放提示音，即使 macOS 未显示横幅也会响。</p></div>
-            <input type="checkbox" role="switch" aria-label="通知提示音" disabled={!enabled} checked={sound}
+          {enabled && <div className="settingRow">
+            <div><h3>通知提示音</h3><p>即使系统未显示横幅也会响。</p></div>
+            <input type="checkbox" role="switch" aria-label="通知提示音" checked={sound}
               onChange={e => call('notifications', { key: 'sound', value: e.target.checked })} />
-          </div>
+          </div>}
           <div className="settingRow">
-            <div><h3>GitHub CLI</h3><p>{state.gh ? '已检测到 gh，请确保已登录。'
-              : '未检测到 gh。安装并运行 gh auth login 后重启应用即可启用 PR。'}</p></div>
+            <h3>GitHub CLI</h3>
+            {state.gh ? <span className="muted">已检测到 gh</span> : <details className="cliHelp">
+              <summary>未检测到 · 如何启用 PR</summary>
+              <p>安装 GitHub CLI，运行 <code>gh auth login</code>，然后重启 abf。</p>
+            </details>}
           </div>
         </>}
         {section === sections.agents && agents}

@@ -1,6 +1,6 @@
 import { workspaceView } from './workspace-view.mjs'
 import { execFileSync } from 'node:child_process'
-import { launch } from './desktop-fixture.mjs'
+import { checkWindowSize, launch } from './desktop-fixture.mjs'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -11,11 +11,12 @@ mkdirSync(repo)
 const app = await launch(dir)
 try {
   const page = await app.firstWindow({ timeout: 18000 })
-  const startup = await app.evaluate(({ BrowserWindow }) => {
+  const startup = await app.evaluate(({ BrowserWindow, screen }) => {
     const win = BrowserWindow.getAllWindows()[0]
-    return { size: win.getSize(), fullscreen: win.isFullScreen() }
+    return { size: win.getSize(), fullscreen: win.isFullScreen(), area: screen.getPrimaryDisplay().workAreaSize }
   })
-  assert.deepEqual(startup, { size: [1030, 650], fullscreen: false })
+  assert.equal(startup.fullscreen, false)
+  checkWindowSize(startup)
   page.setDefaultTimeout(15000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -67,8 +68,15 @@ try {
   }
   const taskForm = page.locator('.taskForm')
   const prompt = taskForm.locator('.prompt')
+  async function expandRoles() {
+    if (process.platform === 'win32') {
+      assert.equal(await taskForm.locator('.roleGrid').isVisible(), false)
+      await taskForm.locator('.taskRoles summary').click()
+    }
+    await taskForm.locator('.roleGrid select').first().waitFor()
+  }
   await page.locator('.sidetitle').getByTitle('打开项目').click()
-  await taskForm.locator('.roleGrid select').first().waitFor()
+  await expandRoles()
   assert.ok(await taskForm.locator('.taskFooter .primary').isEnabled())
   await prompt.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
   await prompt.press('Shift+Enter')
@@ -97,7 +105,7 @@ try {
   assert.equal(await page.locator('.foot').getByText('打开项目').count(), 0)
   assert.equal(await page.locator('.projectGroup > .recent').count(), 0)
   await manage('sample', '新建任务')
-  await taskForm.locator('.roleGrid select').first().waitFor()
+  await expandRoles()
   assert.equal(await taskForm.locator('.modes .sel').textContent(), '自动编排')
   await page.getByRole('button', { name: '自定义团队', exact: true }).click()
   await page.getByLabel('团队模板').waitFor()
@@ -105,6 +113,7 @@ try {
   await page.getByRole('button', { name: '单 Agent 执行', exact: true }).click()
   assert.equal(await page.locator('.roleGrid select').count(), 1)
   await page.getByRole('button', { name: '自动编排', exact: true }).click()
+  await expandRoles()
   await page.getByLabel('分派前确认计划').check()
   await page.locator('.modal .aselect select').selectOption({ label: 'Claude Code' })
   await prompt.fill('permission-test')
@@ -232,7 +241,7 @@ try {
   assert.match(await draft.inputValue(), /^保留草稿\nList the implementation steps/)
   await add.click()
   await tools.getByText('文件和文件夹').click()
-  await page.waitForFunction((path) => document.querySelector('.composer textarea').value.includes(path), repo)
+  await page.waitForFunction((path) => document.querySelector('.composer textarea').value.includes(path), JSON.stringify(repo).slice(1, -1))
   const png = await page.evaluate(() => {
     const c = document.createElement('canvas')
     c.width = 400
@@ -288,13 +297,16 @@ try {
     assert.ok(usage.y + usage.height <= await page.evaluate(() => innerHeight))
     assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
-  await checkUsageBar()
-  assert.match(await bar.innerText(), /缓存命中 —/)
+  if (process.platform === 'win32') assert.equal(await bar.count(), 0, 'No empty counters before the agent reports usage')
+  else {
+    await checkUsageBar()
+    assert.match(await bar.innerText(), /缓存命中 —/)
+  }
   const copies = page.getByTitle('复制回复')
   const previousCopies = await copies.count()
   await page.locator('.composer textarea').fill('stream-ui-test')
   await Promise.all([page.waitForSelector('.thinking'), page.locator('.send').click()])
-  await checkUsageBar()
+  if (process.platform !== 'win32' || await bar.isVisible()) await checkUsageBar()
   await page.waitForSelector('.streaming')
   const log = page.locator('.messages')
   const work = log.locator('.turnWork').last()
@@ -375,6 +387,7 @@ try {
   await page.getByRole('button', { name:'打开文件夹', exact:true }).click()
   assert.equal(await page.locator('.modes .sel').textContent(), '自动编排')
   await page.getByLabel('起始分支').waitFor()
+  await expandRoles()
   const roles = page.locator('.roleGrid select')
   assert.equal(await roles.count(), 2)
   assert.doesNotMatch(await taskForm.innerText(), /自动审查|审查改动/)
