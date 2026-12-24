@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, ArrowLeft, Blocks, Boxes, Mic, Search, Settings2 } from 'lucide-react'
+import { Archive, ArrowLeft, Blocks, Boxes, Mic, Search, Settings2, Sparkles } from 'lucide-react'
+import { ModelEnhancementSettings } from './modelEnhancement/Settings'
 import { SpeechPreferences } from './speech/Preferences'
 import type { Project, State, Task } from '../desktop/shared'
 import { Extensions } from './Extensions'
@@ -9,6 +10,7 @@ import './settings.css'
 const sections = {
   general: { group: '应用', name: '通用', icon: Settings2, keywords: '外观 深色 浅色 主题 任务完成通知 提醒 声音 提示音 GitHub CLI' },
   agents: { group: '应用', name: 'Agent 管理', icon: Boxes, keywords: '助手 Codex Claude 登录 连接' },
+  enhancement: { group: '应用', name: '模型增强', icon: Sparkles, keywords: 'Codex GPT 模型 核验 增强 热更新 自动更新 自动检查更新 检查更新' },
   speech: { group: '应用', name: '语音', icon: Mic, keywords: '听写 转文字 朗读 文字转语音 麦克风 密钥 API Key DeepSeek OpenAI' },
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '归档管理 聊天 自动删除 保留时间 恢复' },
   extensions: { group: '集成', name: '技能与 MCP', icon: Blocks, keywords: '全局配置 项目配置 项目技能 全局技能 Skills' },
@@ -101,6 +103,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
           </div>
         </>}
         {section === sections.agents && agents}
+        {section === sections.enhancement && <ModelEnhancementSettings state={state} call={call} />}
         {section === sections.speech && <SpeechPreferences call={call} />}
         {section === sections.archive && <ArchiveSettings state={state} call={call} open={open} />}
         {section === sections.extensions && <Extensions projects={state.projects.filter(p => !p.removed)}

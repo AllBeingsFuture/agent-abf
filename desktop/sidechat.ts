@@ -1,3 +1,4 @@
+import { enhancementInstructions } from './modelEnhancement.js'
 import { validateQuotes } from './shared.js'
 import { prompts, withQuotes } from './prompts.js'
 import { browserReply } from './browserCompletion.js'
@@ -89,6 +90,7 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
   const cwd = mkdtempSync(join(tmpdir(), 'abf-sidechat-'))
   try {
     const link = job.link = new Link(agent, cwd, e.root, e.host, {
+      turnInstructions: model => enhancementInstructions(e.state, agent.id, model),
       update: u => {
         if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text')
           job.turn.reply = (job.turn.reply + u.content.text).slice(0, 64000)

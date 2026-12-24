@@ -135,7 +135,23 @@ export type Task = {
   pinned?: boolean
 }
 export const archiveDays = [1, 7, 15, 30] as const
+export type Snapshot<T> = { revision: string; data: T; checksum: string }
+export type ResourceState<T> = {
+  automatic?: boolean
+  current?: Snapshot<T>
+  previous?: Snapshot<T>
+  checkedAt?: number
+  result?: 'updated' | 'current' | 'failed' | 'incompatible' | 'recovered'
+}
+
+export type EnhancementResources = {
+  updated: string
+  models: Record<string, 'verify' | 'compatibility'>
+}
+
 export type State = {
+  enhancementUpdates?: ResourceState<EnhancementResources>
+  modelEnhancement?: import('./modelEnhancement.js').ModelEnhancement
   chatModelDefaults?: Record<string, string>
   reasoningDefaults?: Record<string, Pick<SessionControl, 'key' | 'value'>[]>
   notifications?: { enabled: boolean; sound: boolean }

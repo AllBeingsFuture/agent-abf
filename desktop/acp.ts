@@ -27,6 +27,7 @@ export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T
 }
 export interface Hooks {
   cursors?: boolean
+  turnInstructions?: (model: string) => string | undefined
   question?: (q: CreateElicitationRequest, signal: AbortSignal) => Promise<import('./questions.js').AnswerResult>
   update: (u: SessionUpdate) => void
 }
@@ -276,13 +277,14 @@ export class Link {
     if (!this.session || !this.hooks.cursors || this.closed) throw Error('当前连接无法回退。')
     await deadline(this.conn.agent.request('session/rewind', { sessionId: this.session, cursorId }), 20000, '会话回退')
   }
-  private prompt(text: string, images: string[]) {
+  private prompt(text: string, images: string[], instructions?: string) {
     if (images.length && !this.supportsImages) throw Error('当前 Agent 未声明支持图片，请更换 Agent 或仅发送文字。')
     return {
       sessionId: this.session,
       prompt: [
         { type: 'text' as const, text },
         ...images.map((data) => ({ type: 'image' as const, mimeType: data.startsWith('iVBOR') ? 'image/png' : 'image/jpeg', data })),
+        ...(instructions ? [{ type: 'text' as const, text: '\n\n' + instructions }] : []),
       ],
     }
   }
@@ -302,7 +304,12 @@ export class Link {
     this.currentPrompt = state
     let result: import('@agentclientprotocol/sdk/unstable').PromptResponse
     try {
-      result = await this.conn.agent.request('session/prompt', this.prompt(this.firstPromptPrefix + text, images))
+      // Resolve after model selection and fallback, never from a requested default.
+      // Steering stays part of the current turn and slash commands keep their exact input.
+      const model = this.modelControl?.value
+      const command = /^\s*\/[\p{L}\p{N}_.:-]+(?:\s|$)/u.test(text)
+      const instructions = model && !command ? this.hooks.turnInstructions?.(model) : undefined
+      result = await this.conn.agent.request('session/prompt', this.prompt(this.firstPromptPrefix + text, images, instructions))
     } finally {
       this.currentPrompt = undefined
     }

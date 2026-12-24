@@ -47,6 +47,13 @@ export const prompts = {
     'Commit only on explicit user request. Do not merge, push, open pull requests or publish.',
     assistantPolicy,
   ].join(' '),
+  modelEnhancement: [
+    'For this turn only, check the result against the user’s requested outcome and constraints before replying.',
+    'For changes, run the smallest relevant verification available within the existing permissions.',
+    'Distinguish observed results from assumptions and briefly identify anything not verified.',
+    'Preserve the requested output format.',
+  ].join(' '),
+  checkCompatibility: 'For version-sensitive tasks, confirm available features before relying on them.',
   projectRules: 'Project rules\n',
   roleRules: 'Rules for your role\n',
   scheduled: 'This scheduled report is read-only. Report only in chat. Do not edit files, publish content, or change external state.',
