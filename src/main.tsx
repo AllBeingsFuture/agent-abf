@@ -1004,7 +1004,7 @@ function Detail({
               <div className="composer" {...composerProps}>
                 <ChannelFields channels={state.codexChannels} workflow={t.workflow} main={t.agent === 'codex'}
                   workers={!!t.auto || t.role === 'lead'} session={!!t.session}
-                  disabled={controlsLocked || configuring || !!t.archived || !!t.folded}
+                  disabled={busy || unavailable || submitting || configuring || !!t.archived || !!t.folded}
                   update={value => void configure('switchChannel', 'workerChannel' in value
                     ? { channel: value.workerChannel, worker: true } : { channel: value.channel })}/>
                 {origin && <div className="row previewAccess">

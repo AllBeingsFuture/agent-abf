@@ -76,6 +76,7 @@ export function TeamTemplates({ project, agents, executor, steps, update, channe
         {saved.map(item => <option key={item.name} value={'saved-' + item.name}>我的 · {item.name}</option>)}
       </select>
     </label>
+    {!steps && <div className="hint">规划助手和各执行成员都会收到原始附图。</div>}
     {steps && <>
       <div className="hint">按角色直接并行分派，每位成员都将收到原始需求和附图。</div>
       {steps.map((s, i) => <div className="templateStep" key={i}>
