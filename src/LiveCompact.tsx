@@ -1,0 +1,63 @@
+import { useState } from 'react'
+import { Archive, Pause, Play } from 'lucide-react'
+import type { LiveCompactSettings, LiveCompactStatus } from '../desktop/shared'
+
+type Call = (op: string, data: unknown) => Promise<unknown>
+
+export function LiveCompactPreferences({ settings, call }: { settings?: LiveCompactSettings; call: Call }) {
+  const { enabled, preset } = settings ?? { enabled: false, preset: 'latest' }
+  return <>
+    <div className="settingRow">
+      <div>
+        <h3>启用 Codex Live Compact</h3>
+        <p>开启后，信任并加载 abf 内置的 Codex 钩子和 MCP 回读工具。设置在新建或重新连接的 Codex 会话中生效。</p>
+      </div>
+      <input type="checkbox" role="switch" aria-label="启用 Codex Live Compact" checked={enabled}
+        onChange={e => call('liveCompact', { enabled: e.target.checked, preset })} />
+    </div>
+    <div className="settingRow">
+      <div><h3>默认压缩策略</h3><p>决定何时归档较长的工具输出。建议从标准策略开始。</p></div>
+      <select aria-label="默认压缩策略" disabled={!enabled} value={preset}
+        onChange={e => call('liveCompact', { enabled, preset: e.target.value })}>
+        <option value="latest">标准</option>
+        <option value="paper-v1">论文版 v1</option>
+        <option value="experimental">实验版</option>
+      </select>
+    </div>
+    <div className="settingRow">
+      <div>
+        <h3>归档与回读</h3>
+        <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样，支持 MCP 结果归档和压缩后的回读。</p>
+        <p>会话下方显示归档次数和估算节省量。可单独暂停归档，仍可读取已有内容。</p>
+      </div>
+    </div>
+    <div className="settingRow">
+      <div>
+        <h3>本地存储</h3>
+        <p>工具原文和压缩前的会话记录可能包含敏感信息。归档保存在 Codex 主目录的 live-compact 下，容量上限为 256 MiB。关闭模块不会删除已有归档。</p>
+      </div>
+    </div>
+  </>
+}
+
+const format = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+
+export function LiveCompactUsage({ status, id, call }: { status: LiveCompactStatus; id: string; call: Call }) {
+  const [busy, setBusy] = useState(false)
+  if ('unavailable' in status) return <span title={status.unavailable}><Archive size={13} />Live Compact · 未就绪</span>
+  const label = status.frozen ? '恢复本会话的归档' : '暂停本会话的归档'
+  const tooltip = [
+    '回读 ' + status.recalls + ' 次，检查点 ' + status.checkpoints + ' 个，原生压缩 ' + status.compactions + ' 次',
+    '按预览与原文的字节差估算，实际用量以模型为准。',
+    label,
+  ].join('\n')
+  return <button className="compactUsage" title={tooltip} disabled={busy} aria-label={label} onClick={async () => {
+    setBusy(true)
+    try { await call('freezeCompact', { id, frozen: !status.frozen }) }
+    finally { setBusy(false) }
+  }}>
+    <Archive size={13} />{status.frozen ? '归档已暂停' : '归档 ' + status.archived}
+    {status.estimatedTokens > 0 && ' · 约省 ' + format.format(status.estimatedTokens) + ' tok'}
+    {status.frozen ? <Play size={12} /> : <Pause size={12} />}
+  </button>
+}

@@ -28,6 +28,7 @@ import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
 import { BrowserCompletions, CompletionTime, conversationTurns, TurnWork } from './TurnWork'
 import { ToolGroup } from './ToolGroup'
+import { LiveCompactUsage } from './LiveCompact'
 import { browserReply } from '../desktop/browserCompletion'
 import { Pin as SessionPin } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
@@ -546,6 +547,7 @@ function UsageBar({ t }: { t: Task }) {
         </svg>
         上下文 {percent(fraction)}
       </span>
+      {t.liveCompact && <LiveCompactUsage key={t.id} status={t.liveCompact} id={t.id} call={call} />}
     </div>
   )
 }

@@ -1080,7 +1080,13 @@ pre,
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
-.usageBar span {
+.usageBar .compactUsage {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+}
+.usageBar .compactUsage:hover { color: var(--blue); }
+.usageBar span, .usageBar .compactUsage {
   display: inline-flex;
   align-items: center;
   gap: 5px;

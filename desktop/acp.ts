@@ -14,7 +14,9 @@ import {
   type SessionConfigOption,
   type SessionModeState,
 } from '@agentclientprotocol/sdk/unstable'
-import type { Agent, SessionControl, Probe } from './shared.js'
+import type { Agent, SessionControl, Probe, LiveCompactSettings } from './shared.js'
+import { prepareCompact, type CompactRuntime } from './liveCompact.js'
+import { prompts } from './prompts.js'
 
 export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout
@@ -58,6 +60,7 @@ function legacyModels(raw: unknown): SessionControl | undefined {
 
 export class Link {
   child: ChildProcessWithoutNullStreams
+  readonly compact?: CompactRuntime
   conn: ClientConnection
   session = ''
   diagnostic = ''
@@ -77,6 +80,7 @@ export class Link {
     host: string,
     private hooks: Hooks,
     codexMode: import('./permissions.js').CodexMode = 'workspace-write',
+    compact?: LiveCompactSettings,
   ) {
     if (agent.id !== 'codex' && agent.id !== 'claude') throw Error('仅支持内置 Agent。')
     const adapter = agent.id === 'codex' ? 'codex-acp' : 'claude-agent-acp'
@@ -90,7 +94,13 @@ export class Link {
       env.PATH = dirname(file) + ':' + env.PATH
       env[agent.id === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH'] = file
     }
-    if (agent.id === 'codex') env.INITIAL_AGENT_MODE = codexMode
+    if (agent.id === 'codex') {
+      env.INITIAL_AGENT_MODE = codexMode
+      if (compact?.enabled === true) {
+        this.compact = prepareCompact(host, env, compact, cwd)
+        if (this.compact.config) env.CODEX_CONFIG = this.compact.config
+      }
+    }
     this.child = spawn(host, [entry], {
       cwd,
       env,
@@ -182,8 +192,10 @@ export class Link {
   async start(cwd: string, previous?: string, instructions = '') {
     if (previous && !this.restoreMethod)
       throw Error('此连接无法恢复。请新建会话或从之前的回复创建分支。')
+    const server = this.compact?.server
+    if (server) instructions = [instructions, prompts.liveCompact].filter(Boolean).join('\n\n')
     const p = {
-      cwd, mcpServers: [],
+      cwd, mcpServers: server ? [server] : [],
       ...(instructions && this.supportsSystemPrompt ? {
         systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: instructions }] },
       } : {}),
