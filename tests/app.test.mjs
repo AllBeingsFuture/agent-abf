@@ -374,6 +374,30 @@ test('a rejected live send leaves the original turn and its unsent draft intact'
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 1)
 })
 
+for (const action of ['stop', 'archive']) test(action + ' preserves a draft while delivery is unconfirmed', async ctx => {
+  const { e, create } = await setup(ctx)
+  e.root = offline(e.dir, ['--steering'])
+  const t = await create('steer-test')
+  await wait(() => t.messages.at(-1).text === 'awaiting follow-up')
+  const id = t.id
+  const ack = Promise.withResolvers()
+  e.links.get(id).steer = () => ack.promise
+  const draft = { text: 'pending', images: [png], quotes: ['example'], version: 'v1' }
+  await e.command('draft', { id, action: 'save', ...draft }, true)
+  const pending = e.command('send', { id, ...draft, draftVersion: draft.version }, true)
+  assert.equal(t.outbox[0].text, 'pending')
+  await e.command(action === 'stop' ? 'stop' : 'session', { id, action }, true)
+  if (action === 'stop') ack.reject(Error('disconnected'))
+  else ack.resolve(false)
+  await assert.rejects(pending, /未确认送达/)
+  await wait(() => !e.jobs.size)
+  if (t.archived) await e.command('session', { id, action: 'restore' }, true)
+  assert.deepEqual(await e.command('draft', { id, action: 'load' }, true), draft)
+  assert.equal(t.outbox, undefined)
+  assert.equal(t.phase, 'paused')
+  assert.equal(t.messages.filter(m => m.role === 'user').length, 1)
+})
+
 test('shutdown keeps unsent follow-ups visible without replaying them on restart', async ctx => {
   const { e, create, restart } = await setup(ctx)
   const t = await create('hold-test')

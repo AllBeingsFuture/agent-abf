@@ -32,37 +32,95 @@
 .sessionRow .deleteSession {
   color: var(--red);
 }
-main:has(.newChat) {
-  position: relative;
-}
 .newChat > .traffic {
   position: absolute;
   inset: 0 0 auto;
 }
-.newChat {
-  display: grid;
-  justify-items: center;
-  align-content: center;
+.page.newChat {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  padding: 54px 36px 74px;
+  background:
+    radial-gradient(ellipse at 50% 28%, color-mix(in srgb, var(--active) 60%, transparent), transparent 64%),
+    var(--white);
+}
+.newChat > * { flex: none; }
+.chatArt {
+  width: 104px;
+  margin-bottom: 16px;
+  color: color-mix(in srgb, var(--blue) 47%, var(--white));
+  filter: drop-shadow(0 5px 7px #3849c723);
+}
+.newChat h1 {
+  font-size: 27px;
+  font-weight: 650;
+}
+.page.newChat > p {
+  font-size: 13px;
+  margin: 8px 0 24px;
+  text-align: center;
+  color: var(--sub);
+}
+@media (max-height: 710px) {
+  .newChat:has(.draftImages) { padding-bottom: 28px; }
 }
 .newChat .composer {
-  width: min(520px, 100%);
-  background: var(--white);
+  width: min(640px, 100%);
+  margin: 0;
+  padding: 16px;
+}
+.newChat .composer > textarea {
+  min-height: 68px;
+  margin-bottom: 12px;
+}
+.newChat .composer > .row { flex-wrap: wrap; }
+.newChat .inline {
+  gap: 6px;
+  padding: 4px;
+  cursor: pointer;
+  color: var(--grey);
+}
+.newChat input[role="switch"] {
+  width: 30px;
+  height: 18px;
 }
 .newChat .aselect {
-  max-width: 70%;
+  min-width: 0;
+  max-width: 160px;
+  border-radius: 10px;
+  background: var(--bg);
+  border-color: transparent;
+  box-shadow: none;
 }
 .newChat .aselect select {
   min-width: 0;
+  font-size: 13px;
+  background: transparent;
+}
+.newChat .aselect:hover { background: var(--hover); }
+.chatKeys {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 18px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.chatKeys kbd {
+  font: inherit;
+  font-size: 11px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 1px 5px;
 }
 .recent .sessionPin {
   color: var(--blue);
   flex: none;
-}
-.sidebar .chatLabel {
-  display: block;
-  padding: 8px 11px 2px;
-  color: var(--sub);
-  font-size: 11px;
 }
 .sessionArchive {
   width: min(560px, 90vw);

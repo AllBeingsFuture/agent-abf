@@ -16,14 +16,20 @@ type Props = {
 
 function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
   const [rows, report] = useState<CleanupRow[]>()
-  const [selected, choose] = useState<string[]>([])
+  const [selection, choose] = useState<string[]>([])
   const [busy, wait] = useState(false)
   const [offset, page] = useState(0)
   const candidates = tasks.filter(t => t.cwd && t.branch)
   const start = offset < candidates.length ? offset : 0
   const batch = candidates.slice(start, start + 50)
-  const ready = rows?.filter(r => r.status === 'ready').map(r => r.id) ?? []
-  if (!candidates.length && !rows) return null
+  // A session can be restored or deleted while the preview is open.
+  const visible = rows?.flatMap(row => {
+    const task = tasks.find(t => t.id === row.id)
+    return task ? [{ row, task, eligible: row.status === 'ready' && !!task.cwd && !!task.branch }] : []
+  })
+  const ready = visible?.filter(item => item.eligible).map(item => item.row.id) ?? []
+  const selected = selection.filter(id => ready.includes(id))
+  if (!candidates.length && !visible?.length) return null
   async function check(action: 'release' | 'preview', ids: string[]) {
     if (busy || !ids.length) return
     wait(true)
@@ -46,20 +52,17 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
       {!!batch.length && <button className="secondary" disabled={busy}
         onClick={() => check('preview', batch.map(t => t.id))}>{busy ? '检查中…' : '清理预检'}</button>}
     </div>
-    {rows && <>
+    {visible && <>
       <div>仅移除选中的干净工作区，保留分支和会话。确认后会再次检查。</div>
-      {rows.map(row => {
-        const task = tasks.find(t => t.id === row.id)
-        if (!task) return null
-        const eligible = row.status === 'ready' && task.cwd
-        return <label className="row" key={row.id}>
+      {visible.map(({ row, task, eligible }) => (
+        <label className="row" key={row.id}>
           <input type="checkbox" disabled={!eligible || busy} checked={selected.includes(row.id)}
             onChange={e => choose(e.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))}/>
           <span>AG-{task.seq} · {task.title}<small className={row.status}>
             {row.status === 'released' ? '已清理' : eligible ? '可清理 · ' + task.branch : row.reason || '工作区已变化'}
           </small></span>
         </label>
-      })}
+      ))}
       {!!ready.length && <div className="row">
         <button disabled={busy} onClick={() => choose(selected.length === ready.length ? [] : ready)}>
           {selected.length === ready.length ? '取消全选' : '全选可清理项'}

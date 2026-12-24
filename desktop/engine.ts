@@ -841,23 +841,25 @@ export class Engine {
     while (t.outbox?.length && t.phase === 'running' && this.livePrompts.has(t.id)) {
       const item = t.outbox[0]
       const index = t.messages.length
+      let injected = false
       let failure: Error | undefined
       try {
-        const injected = await link.steer(withQuotes(item.text, item.quotes), this.attachments.load(t.id, item.images))
-        if (t.outbox?.[0] !== item) return
-        if (!injected) {
-          this.livePrompts.delete(t.id)
-          return
-        }
-        t.messages.splice(index, 0, item)
+        injected = await link.steer(withQuotes(item.text, item.quotes), this.attachments.load(t.id, item.images))
       } catch (error) {
-        if (t.outbox?.[0] !== item) return
         // Never replay an unacknowledged request, even if the connection recovers.
         failure = Error('未确认送达 · ' + message(error))
+      }
+      // Stop or archive can cancel the outbox while steer is pending. A late
+      // response must not acknowledge the cancelled send and clear its draft.
+      if (t.outbox?.[0] !== item) return submitted ? Error('未确认送达 · 任务已停止。') : undefined
+      if (failure) {
         if (item !== submitted)
           t.messages.push({ ...item, role: 'system', text: failure.message + '\n' + item.text })
-      }
-      if (failure) this.attachments.remove(t.id, item.images)
+        this.attachments.remove(t.id, item.images)
+      } else if (!injected) {
+        this.livePrompts.delete(t.id)
+        return
+      } else t.messages.splice(index, 0, item)
       t.outbox.shift()
       if (!t.outbox.length) delete t.outbox
       this.save()
