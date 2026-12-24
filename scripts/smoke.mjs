@@ -15,7 +15,7 @@ try {
     const win = BrowserWindow.getAllWindows()[0]
     return { size: win.getSize(), fullscreen: win.isFullScreen() }
   })
-  assert.deepEqual(startup, { size: [1030, 650], fullscreen: false })
+  assert.deepEqual(startup, { size: process.platform === 'win32' ? [1180, 780] : [1030, 650], fullscreen: false })
   page.setDefaultTimeout(15000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -227,7 +227,7 @@ try {
   assert.match(await draft.inputValue(), /^保留草稿\nList the implementation steps/)
   await add.click()
   await tools.getByText('文件和文件夹').click()
-  await page.waitForFunction((path) => document.querySelector('.composer textarea').value.includes(path), repo)
+  await page.waitForFunction((path) => document.querySelector('.composer textarea').value.includes(path), JSON.stringify(repo).slice(1, -1))
   const png = await page.evaluate(() => {
     const c = document.createElement('canvas')
     c.width = 400

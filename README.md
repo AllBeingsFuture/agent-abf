@@ -68,11 +68,15 @@ npm start
 | `npm test` | Builds the app and runs local tests with temporary repositories and mock ACP processes. |
 | `RELAY_SOAK_ROUNDS=100 npm test` | Runs six simulated tasks for 100 rounds to check concurrency, session recovery, and child process shutdown. RSS measures the test process at the end of each round and excludes adapter processes and the Electron UI. |
 | `npm run test:ui` | Opens isolated test windows and exercises the desktop workflows listed below. |
+| `npm run test:windows` | Builds the app and checks Windows window controls, themes, layout, platform actions, file saving and brand icons in an isolated offline profile. |
 | `npm run build` | Compiles the desktop process, checks the renderer types and builds the UI. |
 | `npm run package` | Builds the app and creates `release/abf.pkg` for Apple Silicon without opening Installer. |
+| `npm run package:win` | Builds a Windows x64 NSIS installer at `release/abf-Setup.exe`, with a selectable installation directory. |
 | `npm run install:mac` | Builds the package and installs it in place with macOS administrator approval. |
 
 The UI suite uses temporary profiles, mock adapter packages, a local web server and a simulated GitHub CLI. It exercises the Electron window, IPC, agent settings, editor, teams, schedules, preview, archives, and shutdown. The packaging script includes compiled modules for the current desktop sources and excludes local test profiles.
+
+For the Windows desktop adaptation, icon generation and validation limits, see [Windows desktop adaptation](docs/windows-ui.md).
 
 ### Installing and upgrading on macOS
 

@@ -1,6 +1,6 @@
 # Windows UI baseline
 
-记录日期：2026-12-24。本文保存改动前的检查结果，供 Windows UI 优化时对照；视觉方案尚未确定。
+记录日期：2026-12-24。本文保存改动前的检查结果；本次实现与验证见 [Windows desktop adaptation](windows-ui.md)。
 
 ## 源码与构建
 
@@ -14,6 +14,7 @@
 
 | 范围 | 观察结果 | 源码位置 |
 | --- | --- | --- |
+| 应用图标 | 用户反馈 Windows 桌面图标与应用 Logo 不一致。Windows 打包配置为 `win: {}`，构建日志显示 `default Electron icon is used`；应用界面及运行窗口使用 `abf.png`，仓库尚无 Windows `.ico` 资源。 | `scripts/package.mjs`、`public/abf.png`、`desktop/main.ts` |
 | 窗口外壳 | 窗口统一使用 `hiddenInset` 和 macOS 红绿灯坐标，尚未按 Windows 单独适配。本机运行时仍显示原生菜单栏。 | `desktop/main.ts` |
 | 内容空间 | 默认窗口为 1030 × 650，本机实际内容区域为 1014 × 585；侧栏仍保留 50px 的 macOS 红绿灯占位。 | `desktop/main.ts`、`src/style.css` |
 | 字体 | 字体栈优先使用 Apple 系统字体与苹方。本机实际导航文字使用 Microsoft YaHei，声明的 500 和 600 字重均映射到 Semibold。 | `src/style.css` |
@@ -33,4 +34,6 @@
 - 完整上游测试未通过且未完成：出现 Windows 临时目录清理 `EPERM`、等待断言失败及 `spawn gh ENOENT`，随后终止了持续未退出的本次测试进程。启动检查不能替代完整业务测试。
 - 没有 Mac 实机或同版本录屏，尚未完成两平台动效与性能的实测比较。
 
-后续讨论应确定视觉与交互方向，再在独立分支实施并验证窗口操作、字体、布局、快捷键及动效。
+后续在独立分支实施 Windows 窗口操作、字体、布局、快捷键及图标适配。动效由使用者另行实现，本次不新增动效。
+
+基线阶段确认的新增修复目标：从现有品牌 Logo 制作 Windows 多尺寸图标，统一安装程序与应用 EXE，并供桌面快捷方式、开始菜单、任务栏及窗口使用。实现后已检查 EXE 与安装包内嵌资源；未执行系统安装，因此实际安装后的快捷方式仍待验收。

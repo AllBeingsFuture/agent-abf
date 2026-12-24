@@ -60,7 +60,7 @@ try {
   await app.evaluate(() => { globalThis.delivery = 'show' })
   await page.getByLabel('通知提示音').uncheck()
   await button('测试通知').click()
-  await page.getByText('macOS 已接收测试通知', { exact: false }).waitFor()
+  await page.getByText('系统已接收测试通知', { exact: false }).waitFor()
   await chat('静音')
   const silent = await alerts()
   assert.equal(silent.banners.length, 4)

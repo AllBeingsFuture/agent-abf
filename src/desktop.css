@@ -1,0 +1,156 @@
+/* Keep platform adaptation separate so the macOS layout retains its native inset. */
+:root[data-platform='win32'] {
+  --bg: #fafafa;
+  --side: #f4f4f6;
+  --white: #fff;
+  --text: #24252a;
+  --grey: #555761;
+  --sub: #727580;
+  --line: #dcdde4;
+  --thin: #ebebf0;
+  --hover: #e9e9ef;
+  --active: #e8e8f8;
+  --blue: #5352c7;
+  --primary: #6261d1;
+  --note: #f1f1fb;
+  --code: #f1f1f5;
+  --shadow: 0 1px 2px #22233406, 0 2px 5px #22233403;
+  font: 13px/1.5 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  font-synthesis: none;
+}
+
+:root[data-platform='win32'][data-theme='dark'] {
+  --bg: #1c1d21;
+  --side: #202125;
+  --white: #25262b;
+  --text: #e8e8ed;
+  --grey: #bcbec9;
+  --sub: #a0a2af;
+  --line: #41424c;
+  --thin: #34353e;
+  --hover: #30313b;
+  --active: #36364f;
+  --blue: #b7b7ff;
+  --primary: #7776df;
+  --note: #303045;
+  --code: #2e2f37;
+  --shadow: 0 1px 2px #00000014;
+}
+
+.desktopApp {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--side);
+}
+.desktopTitlebar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  height: 40px;
+  padding: 0 150px 0 18px;
+  color: var(--grey);
+  font-size: 12px;
+  font-weight: 500;
+  user-select: none;
+}
+.desktopTitlebar img { object-fit: contain; }
+.desktopContent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.desktopContent > :is(.shell, .settingsView) { height: 100%; min-height: 0; }
+.desktopContent :is(.shell, .settingsView) > main {
+  min-height: 0;
+  margin: 0 8px 8px 0;
+  border: 1px solid var(--thin);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--white);
+  box-shadow: var(--shadow);
+}
+.desktopContent .shell { background: var(--side); }
+.desktopContent .sidebar { width: clamp(216px, 20vw, 254px); padding: 0 12px; }
+.desktopContent .traffic { height: 18px; }
+.desktopContent .brand { gap: 10px; font-weight: 650; letter-spacing: -.7px; margin: 0 10px 28px; }
+.desktopContent .brand img { width: 33px; height: 33px; }
+.desktopContent nav button { border-radius: 8px; font-weight: 400; }
+.desktopContent nav button.active { font-weight: 600; }
+.desktopContent .sidebar > nav:first-of-type { gap: 4px; }
+.desktopContent .sidebar > nav:first-of-type > button { height: 36px; }
+.desktopContent .sidetitle { margin: 28px 11px 10px; font-weight: 600; letter-spacing: 0; }
+.desktopContent .foot { border-color: var(--thin); padding: 10px 0; margin-top: 10px; }
+.desktopContent .recent button { font-weight: 400; }
+
+.desktopContent .newChat { padding: 36px clamp(24px, 4vw, 54px) 64px; }
+.desktopContent .newChat > .traffic { display: none; }
+.desktopContent .welcomeLogo { object-fit: contain; margin-bottom: 20px; }
+.desktopContent .newChat h1 { font-size: 28px; font-weight: 600; letter-spacing: -.7px; line-height: 1.3; }
+.desktopContent .newChat > p { max-width: 480px; margin: 12px 0 8px; text-align: center; line-height: 1.8; text-wrap: pretty; }
+.desktopContent .newChat .composer {
+  width: min(660px, 100%);
+  padding: 17px;
+  margin: 24px 0 0;
+  border-radius: 20px;
+  border-color: var(--line);
+  background: var(--white);
+  box-shadow: 0 2px 4px #20213404, 0 8px 32px #20213406;
+}
+.desktopContent .newChat .composer:focus-within {
+  border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 6%, transparent), 0 8px 32px #20213406;
+}
+.desktopContent .newChat textarea { min-height: 96px; padding: 0 3px 16px; font-size: 14px; line-height: 1.65; }
+.desktopContent .newChat .aselect { height: 30px; border: 0; box-shadow: none; background: transparent; padding: 0 5px; }
+.desktopContent .newChat .composer > .row { gap: 7px; flex-wrap: wrap; }
+.desktopContent .newChat .inline { color: var(--grey); font-size: 12px; }
+.desktopContent .newChat .send { width: 32px; height: 32px; }
+.desktopContent .detailhead { height: 48px; border-bottom: 1px solid var(--thin); }
+.desktopContent .thread > .composer { border-radius: 20px; }
+.desktopContent .mono, .desktopContent :is(pre, code, .workspaceFiles textarea) {
+  font-family: 'Cascadia Code', Consolas, 'Microsoft YaHei UI', monospace;
+}
+.desktopContent .primary { border-color: transparent; background: var(--primary); }
+.desktopContent .primary:enabled:hover { background: color-mix(in srgb, var(--primary) 90%, var(--text)); }
+.desktopContent .secondary { box-shadow: var(--shadow); }
+.desktopContent .search { box-shadow: none; }
+.desktopContent :is(.form input:not([type='checkbox']), .form textarea, .search):focus-within {
+  border-color: color-mix(in srgb, var(--blue) 65%, var(--line));
+}
+.desktopContent :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.desktopContent :is(.projects, nav) button:focus-visible { outline-offset: -2px; }
+.desktopContent :is(.composer, .search, .renameProject) :is(input, textarea):focus-visible { outline: none; }
+.desktopContent .search:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent); }
+.desktopContent .veil { top: 40px; }
+
+.desktopContent .settingsView { background: var(--side); }
+.desktopContent .settingsView aside { width: clamp(236px, 22vw, 262px); padding: 0 14px 16px; }
+.desktopContent .settingsView .traffic { height: 12px; }
+.desktopContent .settingsView .backToApp { font-size: 14px; font-weight: 500; }
+.desktopContent .settingsView .search { border: 1px solid var(--line); border-radius: 8px; margin: 16px 0 6px; height: 33px; font-size: 13px; background: var(--white); }
+.desktopContent .settingsView nav { gap: 2px; }
+.desktopContent .settingsView nav h3 { margin: 18px 10px 7px; font-size: 11px; font-weight: 600; }
+.desktopContent .settingsView nav button { height: 35px; font-size: 13px; }
+.desktopContent .settingsView nav button[aria-current] { color: var(--blue); background: var(--active); font-weight: 600; }
+.desktopContent .settingsView main > .drag { display: none; }
+.desktopContent .settingsView .page { padding: 30px clamp(28px, 4vw, 52px) 48px; width: min(850px, 100%); min-height: 0; }
+.desktopContent .settingsView h1 { font-size: 24px; line-height: 1.4; font-weight: 600; letter-spacing: -.5px; margin-bottom: 26px; }
+.desktopContent .settingsView .settingRow { padding: 22px 0; gap: 24px; }
+.desktopContent .settingsView .settingRow h3 { font-size: 14px; font-weight: 600; }
+.desktopContent .settingsView .settingRow p { font-size: 13px; line-height: 1.7; margin-top: 5px; }
+.desktopContent .settingsView .settingRow select { height: 34px; font-size: 13px; border-radius: 8px; }
+.desktopContent .settingsView .notificationActions { gap: 18px; margin-top: 12px; font-size: 12px; }
+.desktopContent .ghHub { padding: 8px 24px 24px; }
+.desktopContent .ghTop { padding-top: 14px; padding-bottom: 4px; }
+.desktopContent .ghHub .ghEmpty { text-align: center; padding: 24px; }
+.desktopContent .blank { border-color: var(--line); border-style: solid; background: color-mix(in srgb, var(--bg) 60%, var(--white)); padding: 38px 20px; }
+
+@media (max-height: 700px) {
+  .desktopContent .brand { margin-bottom: 20px; }
+  .desktopContent .sidetitle { margin-top: 22px; }
+  .desktopContent .newChat { padding-block: 22px; }
+  .desktopContent .welcomeLogo { width: 44px; height: 44px; margin-bottom: 14px; }
+  .desktopContent .newChat .composer { margin-top: 18px; }
+}

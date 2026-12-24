@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type
 import type { DraftImage } from '../desktop/shared'
 import { useImages } from './images'
 import { drafts } from './prompts'
+import { fileManager } from './platform'
 
 export type LocalDraft = { quotes?: string[]; version: string; text: string; images: DraftImage[] }
 
@@ -56,7 +57,7 @@ export function useComposer(initial: Pick<LocalDraft, 'text' | 'images'>, toast:
         }
         const path = file && window.relay.getPathForFile(file)
         if (path) paths.push(path)
-        else toast('无法获取本地路径，请从访达拖入文件或文件夹。')
+        else toast('无法获取本地路径，请从' + fileManager + '拖入文件或文件夹。')
       }
       if (paths.length) append(drafts.paths(paths))
       if (images.length) void attachments.add(images)

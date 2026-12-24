@@ -43,7 +43,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
     const delivered = await call('testNotification')
     setTesting(false)
     if (delivered !== null) setTestResult(delivered
-      ? 'macOS 已接收测试通知。若未看到横幅，请检查通知样式和专注模式。'
+      ? '系统已接收测试通知。若未看到横幅，请检查系统通知设置和勿扰模式。'
       : '未能确认系统通知。请在系统设置中允许 abf 发送通知，开发版请选择 Electron。')
   }
   const matches = Object.values(sections).filter(item =>
@@ -86,7 +86,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
           <div className="settingRow">
             <div>
               <h3>任务完成通知</h3>
-              <p>回复完成时，在 macOS 通知中显示会话标题。</p>
+              <p>回复完成时，在系统通知中显示会话标题。</p>
               <div className="notificationActions">
                 <button disabled={!enabled || testing} onClick={testNotification}>{testing ? '正在测试…' : '测试通知'}</button>
                 <button onClick={() => call('openNotificationSettings')}>打开系统通知设置</button>
@@ -97,7 +97,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
               onChange={e => call('notifications', { key: 'enabled', value: e.target.checked })} />
           </div>
           <div className="settingRow">
-            <div><h3>通知提示音</h3><p>由应用播放提示音，即使 macOS 未显示横幅也会响。</p></div>
+            <div><h3>通知提示音</h3><p>由应用播放提示音，即使系统未显示横幅也会响。</p></div>
             <input type="checkbox" role="switch" aria-label="通知提示音" disabled={!enabled} checked={sound}
               onChange={e => call('notifications', { key: 'sound', value: e.target.checked })} />
           </div>

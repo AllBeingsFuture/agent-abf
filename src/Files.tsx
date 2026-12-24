@@ -4,6 +4,7 @@ import type { Task } from '../desktop/shared'
 import { GitHubArtifact } from './GitHubArtifact'
 import { pathMention, quotedText, type TextSelection } from './References'
 import './files.css'
+import { fileManager, isMac } from './platform'
 
 type Listing = { rows: { path: string; folder: boolean }[]; truncated: boolean; skipped: number }
 type Content =
@@ -92,7 +93,7 @@ export function Files({ t, action, artifacts, quote }: {
         <strong title={title}>{title}</strong>
         <span className="spacer" />
         {file ? <>
-          <button title="在访达中显示" onClick={() => action('revealFile', { path: file })}>
+          <button title={'在' + fileManager + '中显示'} onClick={() => action('revealFile', { path: file })}>
             <FolderOpen size={16} />
           </button>
           {artifacts && t.cwd && t.branch && t.project !== 'chat' && !t.archived &&
@@ -134,13 +135,13 @@ export function Files({ t, action, artifacts, quote }: {
             else drafts.set(key, { original: content.text, text, version: content.version })
           }}
           onKeyDown={(e) => {
-            if (e.metaKey && e.key === 's') {
+            if ((isMac ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
               e.preventDefault()
               void save()
             }
           }} />
         <div className="row quoteFile">
-          <span className="hint">{dirty ? '未保存 · 退出应用后草稿会丢失 · ⌘S 保存' : 'UTF-8 · ⌘S 保存'}</span>
+          <span className="hint">{dirty ? '未保存 · 退出应用后草稿会丢失' : 'UTF-8'} · {isMac ? '⌘S' : 'Ctrl+S'} 保存</span>
           <button className="secondary" disabled={loading} title="将相对路径加入对话草稿"
             onClick={() => quote(pathMention(file))}>引用路径</button>
           <button className="secondary" disabled={loading || tooLong || !excerpt}
@@ -152,8 +153,8 @@ export function Files({ t, action, artifacts, quote }: {
         <img src={content.src} alt={file} />
       ) : content?.type === 'external' ? (
         <div className="blank">
-          大于 1 MB 或不支持预览的文件，请在访达中查看。
-          <button className="secondary" onClick={() => action('revealFile', { path: file })}>在访达中显示</button>
+          大于 1 MB 或不支持预览的文件，请在{fileManager}中查看。
+          <button className="secondary" onClick={() => action('revealFile', { path: file })}>在{fileManager}中显示</button>
         </div>
       ) : (
         <div className="scroll">

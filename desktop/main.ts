@@ -19,6 +19,7 @@ process.umask(0o077)
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
+const windows = process.platform === 'win32'
 const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
@@ -32,6 +33,7 @@ let previews: Previews
 let lock: DatabaseSync
 let quitting = false
 app.setName('abf')
+if (windows) app.setAppUserModelId('local.abf.relay')
 if (!app.isPackaged && process.env.RELAY_DATA) app.setPath('userData', process.env.RELAY_DATA)
 else if (!app.commandLine.hasSwitch('user-data-dir')) {
   // Reuse existing installations without moving their databases or workspaces.
@@ -47,13 +49,15 @@ function show() {
   }
   win = new BrowserWindow({
     icon: appIcon,
-    width: 1030,
-    height: 650,
+    width: windows ? 1180 : 1030,
+    height: windows ? 780 : 650,
     center: true,
     minWidth: 1030,
     minHeight: 650,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 19, y: 20 },
+    titleBarStyle: windows ? 'hidden' : 'hiddenInset',
+    ...(windows
+      ? { titleBarOverlay: { color: '#f4f4f6', symbolColor: '#24252a', height: 40 }, autoHideMenuBar: true }
+      : { trafficLightPosition: { x: 19, y: 20 } }),
     backgroundColor: '#f7f8fa',
     show: false,
     webPreferences: {
@@ -64,6 +68,7 @@ function show() {
       webviewTag: false,
     },
   })
+  if (windows) win.setMenuBarVisibility(false)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   const appUrl = pathToFileURL(index).href
@@ -109,13 +114,24 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (op === 'windowTheme') {
+    if (d?.theme !== 'light' && d?.theme !== 'dark') throw Error('无效的窗口主题。')
+    if (windows) win.setTitleBarOverlay(d.theme === 'dark'
+      ? { color: '#202125', symbolColor: '#e8e8ed' }
+      : { color: '#f4f4f6', symbolColor: '#24252a' })
+    return
+  }
   if (op === 'testNotification') {
     const settings = engine.state.notifications
     if (settings?.enabled === false) throw Error('请先开启任务完成通知。')
     return sendNotification('测试通知', '任务完成时会在这里显示会话标题。', settings?.sound !== false, activateNotification)
   }
-  if (op === 'openNotificationSettings')
-    return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+  if (op === 'openNotificationSettings') {
+    if (windows) return shell.openExternal('ms-settings:notifications')
+    if (process.platform === 'darwin')
+      return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+    throw Error('请在系统设置中打开通知设置。')
+  }
   if (op === 'preview') return previews.command(win, d)
   if (op === 'speech') return speech.command(d, frame => e.senderFrame?.send('relay:speech', d.id, frame))
   if (op === 'openReplyLink') {

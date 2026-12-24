@@ -13,7 +13,7 @@ export async function launch(dir, env = {}, args = [], { notifications = false }
     const output = file.replace(/\.(c?)ts$/, '.$1js')
     cpSync(join('build', output), join(root, 'build', output))
   }
-  for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', '@agentclientprotocol/sdk', 'codex-live-compact'])
+  for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'diff', '@agentclientprotocol/sdk', 'codex-live-compact'])
     if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), 'dir')
   const app = await _electron.launch({
     executablePath: electron,

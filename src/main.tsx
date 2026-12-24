@@ -86,6 +86,8 @@ import {
 } from '../desktop/shared'
 import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quotes'
 import './style.css'
+import { DesktopFrame } from './DesktopFrame'
+import { isWindows } from './platform'
 declare global {
   interface Window {
     relay: Bridge
@@ -1094,6 +1096,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   return (
     <div className="page newChat">
       <div className="traffic drag" aria-hidden="true" />
+      {isWindows && <img className="welcomeLogo" src="./abf.png" width="56" height="56" alt="" draggable={false} />}
       <h1>新聊天</h1>
       <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
         ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
@@ -1345,6 +1348,7 @@ function App() {
   useEffect(() => {
     localStorage.theme = theme
     document.documentElement.setAttribute('data-theme', theme)
+    if (isWindows) void call('windowTheme', { theme })
   }, [theme])
   const projects = state.projects.filter(p => !p.removed)
   const group = state.projectGroups?.find(g => g.id === groupId)
@@ -1532,4 +1536,4 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<DesktopFrame><App /></DesktopFrame>)
