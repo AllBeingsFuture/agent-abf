@@ -21,6 +21,14 @@ const snap = async name => {
 const call = (op, d) => page.evaluate(([op,d]) => window.relay.call(op,d), [op,d])
 const button = name => page.getByRole('button', { name, exact: true })
 async function form(name) {
+  // At the wider Windows default even a split chat can still fit two columns.
+  if (process.platform === 'win32') {
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      win.setSize(...win.getMinimumSize())
+    })
+    await page.waitForFunction(() => innerWidth <= 1038)
+  }
   const panel = page.getByLabel('Agent 提问', { exact: true })
   await panel.waitFor()
   assert.equal((await panel.innerText()).match(/请选择布局/g)?.length, 1)
@@ -60,7 +68,8 @@ try {
   await input.fill('只保留草稿')
   await input.press('Enter')
   await input.press('Meta+Enter')
-  assert.ok(await page.locator('.composer .send').isDisabled())
+  assert.ok(await page.getByRole('button', { name: '停止任务' }).isVisible())
+  assert.equal(await page.locator('.composer .send:enabled').count(), 0)
   assert.equal((await activeTask()).messages.length, 1)
   assert.equal(await input.inputValue(), '只保留草稿')
   await form('acp-question')
@@ -186,23 +195,24 @@ try {
   await page.keyboard.press('Escape')
   await movie.click()
   await media.getByText('demo clip.mp4').waitFor()
-  await media.getByText('在访达中显示').click()
-  await media.getByText('用系统快速查看打开').click()
+  await media.getByText(process.platform === 'win32' ? '在资源管理器中显示' : process.platform === 'darwin' ? '在访达中显示' : '在文件管理器中显示').click()
+  await media.getByText(process.platform === 'darwin' ? '用系统快速查看打开' : '用默认应用打开').click()
   await close.click()
   await page.getByRole('link', { name: 'https://example.invalid/docs' }).press('Enter')
   await page.getByRole('link', { name: '运行 启动 工具.command' }).click()
   for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length < 4); i++) await delay(20)
   assert.deepEqual(await app.evaluate(() => globalThis.opened), [
-    ['reveal', realpathSync(clip)], realpathSync(clip), 'https://example.invalid/docs', ['open', realpathSync(command)],
+    ['reveal', realpathSync(clip)], process.platform === 'darwin' ? realpathSync(clip) : ['open', realpathSync(clip)], 'https://example.invalid/docs', ['open', realpathSync(command)],
   ])
   for (const href of ['../outside', join(dir, 'relay.db'), 'javascript:alert(1)', 'file://remote/file'])
     await assert.rejects(call('openReplyLink', { id: task, href }))
-  console.log('Reply links preview local media inline and open Finder, Quick Look and web links on request')
+  console.log('Reply links preview local media inline and open the file manager, system preview and web links on request')
 
   // Exercise a dev server that ignores a graceful stop. Bound its life even if the test fails.
-  mkdirSync(join(cwd, 'node_modules/.bin'), { recursive: true })
+  const bin = join(cwd, 'node_modules', process.platform === 'win32' ? 'vite/bin' : '.bin')
+  mkdirSync(bin, { recursive: true })
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }))
-  writeFileSync(join(cwd, 'node_modules/.bin/vite'), `#!/usr/bin/env node
+  writeFileSync(join(bin, process.platform === 'win32' ? 'vite.js' : 'vite'), `#!/usr/bin/env node
 process.on('SIGTERM', () => {})
 setTimeout(() => process.exit(), 15000)
 require('node:http').createServer((req, res) => res.end('alive')).listen(Number(process.argv.at(-1)), '127.0.0.1')

@@ -1,3 +1,4 @@
+import { windowSize } from './windowSize.js'
 import { Engine } from './engine.js'
 import { pendingStops } from './children.js'
 import { PreviewAgent } from './previewAgent.js'
@@ -8,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { replyFileAction, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
@@ -49,11 +50,8 @@ function show() {
   }
   win = new BrowserWindow({
     icon: appIcon,
-    width: windows ? 1180 : 1030,
-    height: windows ? 780 : 650,
+    ...windowSize(windows ? screen.getPrimaryDisplay().workAreaSize : undefined),
     center: true,
-    minWidth: 1030,
-    minHeight: 650,
     titleBarStyle: windows ? 'hidden' : 'hiddenInset',
     ...(windows
       ? { titleBarOverlay: { color: '#f4f4f6', symbolColor: '#24252a', height: 40 }, autoHideMenuBar: true }
@@ -114,6 +112,10 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (windows && op === 'windowMenu') {
+    Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 40 })
+    return
+  }
   if (op === 'windowTheme') {
     if (d?.theme !== 'light' && d?.theme !== 'dark') throw Error('无效的窗口主题。')
     if (windows) win.setTitleBarOverlay(d.theme === 'dark'
@@ -144,7 +146,9 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     const { full, directory } = await send('replyPath', { id: task.id, path }).catch(() => {
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
-    const action = d.quickLook ? 'quickLook' : replyFileAction(path, directory)
+    const kind = replyFileAction(path, directory)
+    const openMedia = process.platform !== 'darwin' && (kind === 'image' || kind === 'video')
+    const action = d.quickLook ? (openMedia ? 'open' : 'quickLook') : kind
     if (action === 'image' || action === 'video')
       return { kind: action, path, src: pathToFileURL(full).href } satisfies ReplyMedia
     if (action === 'open' || action === 'run') {
@@ -152,7 +156,8 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       if (error) throw Error('无法打开 ' + basename(full) + '：' + error)
       return
     }
-    if (!win.isDestroyed()) win.previewFile(full, basename(full))
+    if (process.platform !== 'darwin') shell.showItemInFolder(full)
+    else if (!win.isDestroyed()) win.previewFile(full, basename(full))
     return
   }
   if (op === 'fileReferences') return send(op, { id: d.id })

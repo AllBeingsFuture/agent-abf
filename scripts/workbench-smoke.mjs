@@ -1,7 +1,7 @@
 import { workspaceView } from './workspace-view.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch, waitForPhase } from './desktop-fixture.mjs'
@@ -120,9 +120,15 @@ try {
   await page.locator('.fileRow', { hasText: 'example.txt' }).click()
   const editor = page.locator('.workspaceFiles textarea')
   await editor.focus()
-  await editor.press('Meta+ArrowUp')
+  const saveKey = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await editor.fill('keep this as a draft')
+  await editor.press(saveKey + '+Shift+s')
+  await call('state')
+  assert.equal(readFileSync(join(t.cwd, 'example.txt'), 'utf8'), 'first\nupdated\nthird\n')
+  await editor.fill('first\nupdated\nthird\n')
+  await editor.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
   await editor.press('ArrowDown')
-  await editor.press('Shift+Meta+ArrowRight')
+  await editor.press(process.platform === 'darwin' ? 'Shift+Meta+ArrowRight' : 'Shift+End')
   await page.getByRole('button', { name: '引用选区' }).click()
   assert.equal(await draft.inputValue(), '参考 @example.txt 再检查\nReference "example.txt" · line 2\n> updated\n')
   assert.equal((await call('state')).tasks.find(v => v.id === task).messages.length, t.messages.length)

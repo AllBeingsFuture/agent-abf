@@ -69,7 +69,7 @@ try {
   assert.equal(silent.beeps, 0)
 
   await page.getByLabel('任务完成通知').uncheck()
-  assert.ok(await button('测试通知').isDisabled())
+  assert.ok(await button('测试通知').isHidden())
   await assert.rejects(page.evaluate(() => window.relay.call('testNotification')), /请先开启/)
   await chat('关闭')
   assert.deepEqual(await alerts(), silent)

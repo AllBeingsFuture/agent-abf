@@ -9,6 +9,7 @@ import './schedules.css'
 type Props = {
   state: State
   call: (op: string, data: object) => Promise<unknown>
+  openHere: () => void
   open?: (task: Task) => void
 }
 type Draft = Pick<Schedule, 'project' | 'agent' | 'day' | 'weekdays' | 'time' | 'title' | 'text' |
@@ -31,10 +32,10 @@ function upcoming(draft: Draft) {
   if (!draft.time) return '请选择时间'
   if (draft.day === -3 && !draft.weekdays?.length) return '请至少选择一天'
   const next = nextRun({ ...draft, zone: draft.fixedZone ? draft.zone : localZone() }, Date.now())
-  return '下次预计 ' + when(next) + '（Mac 本地时间）'
+  return '下次预计 ' + when(next) + '（本地时间）'
 }
 
-export function Schedules({ state, call, open }: Props) {
+export function Schedules({ state, call, open, openHere }: Props) {
   const projects = state.projects.filter(p => p.id !== 'sample' && !p.removed)
   const [draft, setDraft] = useState<Draft>()
   const [deleting, setDeleting] = useState('')
@@ -70,6 +71,14 @@ export function Schedules({ state, call, open }: Props) {
       setBusy(false)
     }
   }
+  if (!projects.length && !schedules.length && !draft) return (
+    <div className="page schedules projectStart">
+      <CalendarClock aria-hidden="true" />
+      <h1>自动化</h1>
+      <p>选择项目，定时运行测试、检查代码或生成周报。</p>
+      <button className="primary" onClick={openHere}>打开项目</button>
+    </div>
+  )
   return (
     <div className="page schedules">
       <div className="row">
@@ -79,7 +88,10 @@ export function Schedules({ state, call, open }: Props) {
           <Plus size={16} />新建定时任务
         </button>}
       </div>
-      <p>请保持 abf 运行和电脑唤醒。错过的任务不会补跑，上次任务仍在执行时会跳过本次。上次执行已中断时会新建会话。</p>
+      <details className="scheduleHelp">
+        <summary>定时任务需要电脑唤醒且 abf 正在运行</summary>
+        <p>错过的任务不会补跑。上次仍在运行时跳过本次，已中断时新建会话。</p>
+      </details>
       {!draft && projects.length > 0 && <div className="scheduleStarters">
         {templates.map(t => <button key={t.title} disabled={busy} onClick={() => start(undefined, t)}>
           <t.icon size={16} /><strong>{t.title}</strong><span>{days[t.day + 2]} {t.time} · 使用模板</span>
@@ -126,7 +138,7 @@ export function Schedules({ state, call, open }: Props) {
           <label>时区
             <select aria-label="时区" value={draft.fixedZone ? draft.zone : ''} onChange={e =>
               setDraft({ ...draft, zone: e.target.value || localZone(), fixedZone: !!e.target.value })}>
-              <option value="">跟随 Mac · {localZone()}</option>
+              <option value="">跟随系统 · {localZone()}</option>
               {[...new Set([...zones, draft.zone])].map(zone => <option key={zone}>{zone}</option>)}
             </select>
           </label>
@@ -155,10 +167,6 @@ export function Schedules({ state, call, open }: Props) {
             (draft.day === -3 && !draft.weekdays?.length)}>{draft.id ? '保存修改' : '创建并启用'}</button>
         </div>
       </form>}
-      {!draft && !schedules.length && <div className="setup">
-        <div className="row"><CalendarClock size={18} /><strong>还没有定时任务</strong></div>
-        <p>{projects.length ? '可以定期运行测试、检查项目或生成周报。' : '请先在侧栏打开一个本地项目。'}</p>
-      </div>}
       {schedules.map(item => {
         const last = state.tasks.find(t => t.id === item.lastTask)
         const agent = state.agents.find(a => a.id === item.agent)

@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { launch, waitForPhase } from './desktop-fixture.mjs'
+import { windowSize } from '../build/windowSize.js'
+import { checkWindowSize, launch, waitForPhase } from './desktop-fixture.mjs'
 import { workspaceView } from './workspace-view.mjs'
 
 if (process.platform !== 'win32') {
@@ -17,10 +18,11 @@ const report = { checks: [], errors: [] }
 let app
 let passed = false
 try {
+  const scaleFactor = Number(process.env.ABF_WINDOWS_SCALE) || undefined
   app = await launch(dir, {
     USERPROFILE: dir, HOME: dir, APPDATA: join(dir, 'Roaming'), LOCALAPPDATA: join(dir, 'Local'),
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(dir, '.gitconfig'),
-  })
+  }, [], { scaleFactor })
   const page = await app.firstWindow()
   page.setDefaultTimeout(12000)
   page.on('pageerror', error => report.errors.push(error.message))
@@ -32,19 +34,41 @@ try {
   }
   await page.locator('.newChat').waitFor()
   assert.equal(await page.evaluate(() => window.relay.platform), 'win32')
-  report.window = await app.evaluate(({ BrowserWindow }) => {
+  report.window = await app.evaluate(({ BrowserWindow, screen }) => {
     const win = BrowserWindow.getAllWindows()[0]
-    return { size: win.getSize(), menu: win.isMenuBarVisible(), minimizable: win.isMinimizable(), maximizable: win.isMaximizable() }
+    return { area: screen.getPrimaryDisplay().workAreaSize, size: win.getSize(), menu: win.isMenuBarVisible(), minimizable: win.isMinimizable(), maximizable: win.isMaximizable() }
   })
-  assert.deepEqual(report.window, { size: [1180, 780], menu: false, minimizable: true, maximizable: true })
+  const { area, size, menu, minimizable, maximizable } = report.window
+  checkWindowSize(report.window)
+  assert.ok(!menu && minimizable && maximizable)
+  report.scale = await page.evaluate(() => devicePixelRatio)
+  if (scaleFactor) assert.equal(report.scale, scaleFactor)
   report.controls = await page.evaluate(() => {
     const overlay = navigator.windowControlsOverlay
     return { visible: overlay?.visible, width: overlay?.getTitlebarAreaRect().width, height: overlay?.getTitlebarAreaRect().height }
   })
   assert.equal(report.controls.visible, true)
-  assert.ok(report.controls.width > 0 && report.controls.width < 1180)
-  assert.equal(report.controls.height, 40)
-  report.checks.push('Native Windows controls and hidden menu')
+  assert.ok(report.controls.width > 0 && report.controls.width < size[0])
+  assert.ok(Math.abs(report.controls.height - 40) <= 1)
+  await app.evaluate(({ Menu }) => {
+    const menu = Menu.getApplicationMenu()
+    globalThis.menuShows = 0
+    menu.on('menu-will-show', () => {
+      globalThis.menuShows++
+      setTimeout(() => menu.closePopup(), 100)
+    })
+  })
+  const menuShows = () => app.evaluate(() => globalThis.menuShows)
+  await page.keyboard.press('Alt+x')
+  await page.keyboard.press('Control+Alt')
+  assert.equal(await menuShows(), 0)
+  await page.keyboard.press('Alt')
+  await page.waitForTimeout(250)
+  assert.equal(await menuShows(), 1, 'Alt alone should open the native application menu')
+  await page.getByRole('button', { name: '应用菜单' }).click()
+  await page.waitForTimeout(250)
+  assert.equal(await menuShows(), 2)
+  report.checks.push('Native Windows controls, Alt and menu button; no menu on modified Alt')
   await snap('home-light')
 
   await page.getByRole('button', { name: '设置', exact: true }).click()
@@ -54,7 +78,7 @@ try {
     win.setTitleBarOverlay = options => { globalThis.lastOverlay = options; original(options) }
     shell.openExternal = async url => { globalThis.openedSettings = url }
   })
-  await page.getByLabel('外观', { exact: true }).selectOption('dark')
+  await page.getByRole('button', { name: '深色', exact: true }).click()
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
   await snap('settings-dark')
   assert.equal(await app.evaluate(() => globalThis.lastOverlay.symbolColor), '#e8e8ed')
@@ -62,19 +86,25 @@ try {
   assert.equal(await app.evaluate(() => globalThis.openedSettings), 'ms-settings:notifications')
   await assert.rejects(call('windowTheme', { theme: 'invalid' }), /无效的窗口主题/)
   const toggle = page.getByRole('switch', { name: '任务完成通知', exact: true })
+  assert.equal(await page.getByLabel('通知提示音').count(), 0)
   await toggle.check()
+  await page.getByLabel('通知提示音').waitFor()
   assert.equal((await call('state')).notifications.enabled, true)
   await toggle.uncheck()
-  await page.getByLabel('外观', { exact: true }).selectOption('light')
+  await page.getByRole('button', { name: '浅色', exact: true }).click()
   await snap('settings-light')
   assert.equal(await app.evaluate(() => globalThis.lastOverlay.symbolColor), '#24252a')
   report.checks.push('Theme synchronization, Windows notification settings and switch persistence')
 
-  for (const size of [[1030, 650], [1440, 900]]) {
-    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), size)
-    await page.waitForFunction(width => innerWidth === width, size[0])
+  async function resize([width, height]) {
+    const target = [Math.min(area.width, width), Math.min(area.height, height)]
+    await app.evaluate(({ BrowserWindow }, dims) => BrowserWindow.getAllWindows()[0].setSize(...dims), target)
+    await page.waitForFunction(([w, h]) => Math.abs(innerWidth - w) <= 4 && Math.abs(innerHeight - h) <= 4, target)
+  }
+  for (const dims of [[1030, 650], [1366, 728], [1440, 900]]) {
+    await resize(dims)
     const geometry = await page.locator('.settingsView aside').evaluate(el => ({ height: el.clientHeight, content: el.scrollHeight }))
-    assert.ok(geometry.content <= geometry.height + 1, 'Settings categories should fit without scrolling at ' + size)
+    if (area.height >= 650) assert.ok(geometry.content <= geometry.height + 1, 'Settings categories should fit at ' + dims)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   }
   await app.evaluate(({ BrowserWindow }) => new Promise(resolve => {
@@ -84,12 +114,36 @@ try {
     win.maximize()
   }))
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false)
-  await app.evaluate(({ BrowserWindow }) => {
+  await app.evaluate(({ BrowserWindow }) => new Promise(resolve => {
     const win = BrowserWindow.getAllWindows()[0]
+    if (!win.isMaximized()) return resolve()
+    win.once('unmaximize', resolve)
     win.unmaximize()
-    win.setSize(1180, 780)
-  })
-  await page.waitForFunction(() => innerWidth === 1180)
+  }))
+  const small = { width: Math.floor(1366 / report.scale), height: Math.floor(728 / report.scale) }
+  const compact = windowSize(small)
+  assert.ok(compact.width <= small.width && compact.height <= small.height)
+  assert.ok(compact.minWidth <= compact.width && compact.minHeight <= compact.height)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(1, 1))
+  await resize([compact.width, compact.height])
+  await snap('settings-compact')
+  if (compact.height >= 469) assert.ok(await page.locator('.settingsView aside').evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'Settings categories clipped at compact size')
+  const help = page.locator('.cliHelp summary')
+  if (await help.count()) {
+    await help.click()
+    await page.getByText('gh auth login', { exact: true }).waitFor()
+  }
+  await page.getByRole('button', { name: '模型增强', exact: true }).click()
+  assert.equal(await page.getByLabel('启用模型增强').isChecked(), false)
+  assert.equal(await page.locator('.page .settingRow').count(), 2)
+  await page.getByRole('button', { name: '上下文压缩', exact: true }).click()
+  assert.equal(await page.getByLabel('默认压缩策略').count(), 0)
+  await page.getByText('归档与回读如何工作').click()
+  await page.getByText('完全访问模式下', { exact: false }).waitFor()
+  assert.ok(await page.locator('.settingsView .page').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await resize(size)
+  const normal = windowSize(area)
+  await app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setMinimumSize(bounds.minWidth, bounds.minHeight), normal)
   await page.getByLabel('搜索设置').fill('语音')
   assert.equal(await page.locator('.settingsView nav button').count(), 1)
   await page.getByLabel('搜索设置').press('Enter')
@@ -98,6 +152,42 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.newChat').waitFor()
   report.checks.push('Minimum-size layout, maximize/restore and keyboard settings navigation')
+
+  // Use pointer coordinates, not a DOM click(), to exercise the visible buttons.
+  async function clickTool(button) {
+    await button.waitFor()
+    const box = await button.boundingBox()
+    assert.ok(box && box.y >= report.controls.height, 'Image toolbar overlaps native window controls')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  }
+  await page.locator('.composer input[type=file]').setInputFiles(resolve('public/abf.png'))
+  await page.getByLabel('编辑图片 1').click()
+  const dialog = page.locator('.imageEditor[open]')
+  await dialog.locator('.imageDone:enabled').waitFor()
+  await snap('image-editor')
+  const download = join(dir, 'edited.png')
+  await app.evaluate(({ BrowserWindow }, path) => {
+    BrowserWindow.getAllWindows()[0].webContents.session.once('will-download', (_, item) => {
+      item.setSavePath(path)
+      item.once('done', (_, status) => { globalThis.downloadStatus = status })
+    })
+  }, download)
+  await clickTool(dialog.getByTitle('下载 PNG'))
+  for (let i = 0; i < 80 && !await app.evaluate(() => globalThis.downloadStatus); i++) await page.waitForTimeout(50)
+  assert.equal(await app.evaluate(() => globalThis.downloadStatus), 'completed')
+  assert.equal(readFileSync(download).readUInt32BE(0), 0x89504e47)
+  await clickTool(dialog.getByText('完成', { exact: true }))
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator('.newChat textarea').fill('Image preview')
+  await page.locator('.newChat .send').click()
+  await waitForPhase(page)
+  await page.locator('.sentImages button').first().click()
+  await clickTool(dialog.getByText('100%'))
+  await dialog.locator('.actualSize').waitFor()
+  await snap('image-viewer')
+  await clickTool(dialog.getByTitle('关闭'))
+  await dialog.waitFor({ state: 'hidden' })
+  report.checks.push('Image editor PNG download, Done, viewer zoom and close below native controls')
 
   const repo = join(dir, 'sample')
   mkdirSync(repo)
@@ -110,7 +200,14 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, repo)
-  const project = await call('add')
+  await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+  await page.getByRole('button', { name: '打开本地仓库' }).waitFor()
+  await page.getByRole('button', { name: '自动化', exact: true }).click()
+  await page.locator('.schedules').getByRole('button', { name: '打开项目' }).click()
+  await page.locator('.scheduleStarters').waitFor()
+  assert.equal(await page.locator('.taskForm').count(), 0)
+  const project = (await call('state')).projects.find(item => item.name === 'sample').id
+  report.checks.push('Open project directly in automation without entering task creation')
   const taskId = await call('create', { project, agent: 'codex', title: 'Windows UI verification', text: 'offline UI verification' })
   await waitForPhase(page)
   await page.locator('.projectName').getByText('sample', { exact: true }).click()
@@ -119,9 +216,14 @@ try {
   await page.locator('.fileRow', { hasText: 'example.txt' }).click()
   const editor = page.locator('.workspaceFiles textarea')
   await editor.fill('Saved using Ctrl+S\n')
+  const task = (await call('state')).tasks.find(t => t.id === taskId)
+  for (const key of ['Control+Shift+s', 'Control+Alt+s', 'Meta+Shift+s']) await editor.press(key)
+  await editor.dispatchEvent('keydown', { key: 's', ctrlKey: true, isComposing: true })
+  await call('state')
+  assert.equal(readFileSync(join(task.cwd, 'example.txt'), 'utf8'), 'Original Windows text\r\n')
+  assert.ok(await page.getByText('未保存', { exact: false }).first().isVisible())
   await editor.press('Control+s')
   await page.getByText('UTF-8 · Ctrl+S 保存', { exact: true }).waitFor()
-  const task = (await call('state')).tasks.find(t => t.id === taskId)
   assert.equal(readFileSync(join(task.cwd, 'example.txt'), 'utf8'), 'Saved using Ctrl+S\r\n')
   await page.getByTitle('在资源管理器中显示').waitFor()
   await snap('workspace-files')

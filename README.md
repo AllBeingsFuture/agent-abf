@@ -30,7 +30,7 @@ Type `@` in the task composer to find files and project skills. Selecting a resu
 
 ### Completion notifications
 
-Use **设置 → 通用 → 测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
+Enable **设置 → 通用 → 任务完成通知**, then use **测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
 
 On macOS, `npm start` applies an ad hoc signature to the local Electron development bundle if it only has a linker signature. Run `npm run build && node --test tests/notifications.test.mjs && node scripts/notifications-smoke.mjs` to check the completion and settings paths with simulated system alerts.
 
@@ -70,6 +70,7 @@ npm start
 | `npm run test:ui` | Opens isolated test windows and exercises the desktop workflows listed below. |
 | `npm run test:windows` | Builds the app and checks Windows window controls, themes, layout, platform actions, file saving and brand icons in an isolated offline profile. |
 | `npm run test:windows-shortcuts` | Compiles and runs the NSIS shortcut icon migration on Windows. Set `ABF_MAKENSIS` to the full path of electron-builder's cached `makensis.exe` first. |
+| `npm run test:windows-upgrade` | Runs isolated old and new NSIS installers on Windows to verify manual upgrades, shortcut preferences and the old uninstaller. |
 | `npm run build` | Compiles the desktop process, checks the renderer types and builds the UI. |
 | `npm run package` | Builds the app and creates `release/abf.pkg` for Apple Silicon without opening Installer. |
 | `npm run package:win` | Builds a Windows x64 NSIS installer at `release/abf-Setup.exe`, with a selectable installation directory. |

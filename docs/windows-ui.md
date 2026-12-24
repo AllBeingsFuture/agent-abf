@@ -1,54 +1,49 @@
 # Windows desktop adaptation
 
-The Windows renderer follows the existing macOS layout with a separate title bar, quieter surfaces, platform fonts and more space for content. Platform styles live in `src/desktop.css`; macOS keeps its existing window inset and renderer layout. No new motion is included.
+## Window and interaction
 
-## Window and platform behavior
+Windows uses a 40 DIP draggable title bar with native minimize, maximize and close buttons. The application menu opens from the title bar button or a single press and release of Alt. A shortcut such as Alt+X cancels the pending menu. The title bar follows the selected theme. Full-screen image dialogs, including portals outside the app root, leave room for the native controls.
 
-- Windows starts at 1180 × 780, with a minimum of 1030 × 650.
-- A 40px draggable title bar uses Electron's native Window Controls Overlay. Native minimize, maximize/restore and close controls remain available. Their colors follow the selected light/dark theme.
-- The menu bar starts hidden on Windows and remains available with Alt.
-- Settings categories fit the minimum window height; content scrolls within its own pane.
-- File editing uses Ctrl+S on Windows and Command+S on macOS. Windows labels refer to File Explorer, and the notification settings action opens `ms-settings:notifications`.
+The preferred window is 1180 × 780 DIP. The initial and minimum sizes are capped to the primary work area, allowing 16 DIP for the frame and fractional scaling. The usual minimum is 1030 × 650 DIP. Short windows use more compact settings navigation. The Windows layout in `src/desktop.css` keeps the macOS window inset separate.
 
-## Brand icon
+- The Windows task form shows the active automatic delegation as a summary. Expand **助手分工** to change the lead or executor. Permissions and warnings stay visible.
+- Empty GitHub and automation views offer a project action. Notification, model and compression settings only show dependent controls when applicable. Some of these changes use shared renderer components on all platforms.
+- The Windows chat hides empty usage counters. A running task which accepts a follow-up offers a Send button alongside Stop when a draft is present. A pending structured question keeps the draft until answered.
+- Save uses Ctrl+S on Windows or Command+S on macOS. Extra modifiers and composition events do not overwrite the file. Windows reveals files in Explorer. If an image or video cannot be previewed, opening the default app requires an explicit action.
+- Relative file and skill identifiers use `/` on every platform. On Windows, local Vite and Next previews run the supported JavaScript entry using the Node runtime without invoking shell shims. Cleanup targets the running child tree.
 
-`assets/abf.ico` is generated from the existing `public/abf.png`, with 16, 24, 32, 48, 64, 128 and 256px images. Windows packaging explicitly assigns it to the app executable, installer, uninstaller and installer header. The runtime AppUserModelID matches the package appId.
+## Installer and brand icon
 
-Explorer can keep displaying an old cached icon when an upgrade replaces the executable at the same path, even though shortcut Properties shows the new artwork. The installer also places a content-hashed `abf-<hash>.ico` in the application's `resources` directory. Its `customInstall` hook updates the icon location of existing desktop and Start menu shortcuts and sends a per-shortcut Shell change notification. A later artwork change produces a new icon path.
+Run `npm run icon:win` after changing `public/abf.png`. The ICO contains 16, 24, 32, 48, 64, 128 and 256 px images. The executable, installer, uninstaller and installer header use this artwork. The runtime AppUserModelID matches the package appId.
 
-The hook preserves the shortcut target, arguments, working directory and AppUserModelID. It skips missing shortcuts, does not restart Explorer and does not clear the system icon cache.
+Explorer may reuse a cached EXE icon even if Properties shows the latest artwork. Packaging places `abf-<hash>.ico` under `resources`. `customInstall` updates only the icon location of existing desktop and Start menu links targeting the installed executable, and sends a Shell change notification for each updated link. It respects desktop opt-out and skips unrelated targets. It never clears the global icon cache or restarts Explorer.
 
-Regenerate after changing the brand PNG:
+For a same-directory manual reinstall without `--updated`, electron-builder would otherwise replace shortcuts **before** this hook. In the pinned 26.18.0 templates, `customHeader` runs after the assisted directory page is defined but before `installUtil.nsh` is included. Undefining `allowToChangeInstallationDirectory` at this point retains the page and enables builder's normal shortcut preservation checks (old installer supports `KeepShortcuts` and the selected directory contains the app). Recheck this order and run the upgrade fixture whenever the builder version changes.
 
-```sh
-npm run icon:win
-```
+## Reproducing the checks
 
-## Validation
+From a Windows checkout with dependencies installed, run:
 
-Run on Windows after installing dependencies:
-
-```sh
+```powershell
 npm run test:windows
+$env:ABF_WINDOWS_SCALE = '1.25'
+node scripts/windows-smoke.mjs
+$env:ABF_WINDOWS_SCALE = '1.5'
+node scripts/windows-smoke.mjs
+Remove-Item Env:ABF_WINDOWS_SCALE
 node scripts/smoke.mjs
-node --test tests/notifications.test.mjs
+node scripts/workbench-smoke.mjs
+node scripts/drop-smoke.mjs
+node scripts/integrations-smoke.mjs
+node --test tests/devserver.test.mjs tests/notifications.test.mjs tests/replyLinks.test.mjs
 npm run package:win
+npm run test:windows-upgrade
 ```
 
-For the installer hook regression test, set `ABF_MAKENSIS` to the full path of `makensis.exe` in electron-builder's NSIS cache (downloaded during Windows packaging), then run:
+Set `ABF_MAKENSIS` to the absolute path of the cached electron-builder `makensis.exe`, then run `npm run test:windows-shortcuts` for the standalone NSIS hook check (including Unicode, spaces and repeated updates).
 
-```sh
-npm run test:windows-shortcuts
-```
+`test:windows-upgrade` builds and runs two NSIS installers with a minimal payload and the old uninstaller. A private template copy redirects installer settings to INI files and Shell folders to a temporary tree. The test runs `/S /currentuser` without `--updated`, verifies removal of the old payload, and checks the icon, target, arguments, working directory, description, AppUserModelID, deleted links, same-name unrelated links and `--no-desktop-shortcut`.
 
-This test compiles and executes the actual NSIS hook against isolated desktop/Start menu links. It checks repeated upgrades, Unicode and spaces in paths, preservation of shortcut properties, and that deleted shortcuts stay deleted.
+The desktop checks use isolated profiles and offline agents. Keyboard events are sent through Playwright; menu opening is observed in Electron. Mouse coordinates, control bounds, an actual downloaded PNG and viewer state are checked. Scaling uses Electron device scale factors and a simulated 1366 × 728 work area, not a change to the OS display configuration. Notification routing and system media actions are mocked.
 
-The Windows smoke test uses an isolated offline profile and fake agents. It checks native overlay geometry, theme synchronization, notification settings routing, preference persistence, minimum/large window sizes, maximize/restore, keyboard settings navigation, a real Ctrl+S write preserving CRLF, and the ICO artwork. System settings and notification delivery are mocked.
-
-The shared desktop test fixture now includes the production `diff` dependency. Without it, temporary Electron test apps fail during module loading. The shared smoke test also accounts for escaped Windows paths in draft references.
-
-Validated on Windows 10 Pro 19045 at 100% scaling. The source build, Windows smoke test, shared UI smoke test and notification preference unit tests passed. The NSIS installer was extracted inside the workspace; packaged backend/frontend files were compared to the build outputs and the extracted executable was launched with a separate profile. The executable and installer icon resources were compared with all seven ICO images.
-
-The NSIS shortcut regression test passed. The same hook was also applied to the existing desktop and Start menu links on the Windows test machine, after backing them up. Reading both links back confirmed the new icon path and unchanged remaining properties. The final package contains the matching hashed ICO and passed the packaged launch checks again.
-
-The complete upstream backend suite has existing Windows failures and was not established as passing. No macOS runtime test, additional display scaling, live provider request or full system installer run was performed. A visual check of Explorer's refreshed desktop remains an acceptance step. Native overlay visibility and size were checked through the browser API; OS-level screenshot capture timed out on this machine.
+A packaged x64 build was also extracted on Windows 10 (19045), matched to the build outputs and launched in an isolated profile. This does not exercise a real user's installation, physical input, live providers or macOS. Explorer's final rendering on an upgraded desktop still requires a visual check.

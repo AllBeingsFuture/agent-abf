@@ -15,21 +15,21 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
       <input type="checkbox" role="switch" aria-label="启用 Codex Live Compact" checked={enabled}
         onChange={e => call('liveCompact', { enabled: e.target.checked, preset })} />
     </div>
-    <div className="settingRow">
-      <div><h3>默认压缩策略</h3><p>决定何时归档较长的工具输出。建议从标准策略开始。</p></div>
-      <select aria-label="默认压缩策略" disabled={!enabled} value={preset}
+    {enabled && <div className="settingRow">
+      <div><h3>默认压缩策略</h3><p>决定何时归档较长的工具输出。</p></div>
+      <select aria-label="默认压缩策略" value={preset}
         onChange={e => call('liveCompact', { enabled, preset: e.target.value })}>
         <option value="latest">标准</option>
         <option value="paper-v1">论文版 v1</option>
         <option value="experimental">实验版</option>
       </select>
-    </div>
+    </div>}
     <div className="settingRow">
-      <div>
-        <h3>归档与回读</h3>
+      <details className="cliHelp">
+        <summary>归档与回读如何工作</summary>
         <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样，支持 MCP 结果归档和压缩后的回读。</p>
         <p>会话下方显示归档次数和估算节省量。可单独暂停归档，仍可读取已有内容。</p>
-      </div>
+      </details>
     </div>
     <div className="settingRow">
       <div>

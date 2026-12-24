@@ -44,11 +44,20 @@ function useRepository(project?: Project) {
   return { repo, error, retry: () => update(v => v + 1) }
 }
 
-export function GitHub(props: Props & { allTasks: Task[] }) {
+export function GitHub(props: Props & { allTasks: Task[]; openHere: () => void }) {
   const { project, projects, onOpen } = props
   const { repo, error, retry } = useRepository(project)
   const [kind, select] = useState<Kind>('pull')
   const [tracked, setTracked] = useState(false)
+  if (!project && !projects.length) return <div className="page projectStart">
+    <Github aria-hidden="true" />
+    <h1>GitHub</h1>
+    <p>打开仓库，查看 PR、Issues 和构建结果。</p>
+    <div className="row">
+      <button className="primary" onClick={props.openHere}>打开本地仓库</button>
+      <GitHubRepos onOpen={onOpen} />
+    </div>
+  </div>
   return <div className="ghHub">
     <div className="row ghTop">
       <Github size={21} />

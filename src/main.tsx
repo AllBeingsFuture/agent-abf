@@ -90,7 +90,7 @@ import {
 import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quotes'
 import './style.css'
 import { DesktopFrame } from './DesktopFrame'
-import { isWindows } from './platform'
+import { fileManager, isWindows } from './platform'
 declare global {
   interface Window {
     relay: Bridge
@@ -347,6 +347,18 @@ function NewTask({
     if (task) open(task, id)
     s(false)
   }
+  const agentName = (id: string) => agents.find(a => a.id === id)?.name ?? id
+  const roles = repo && <div className="roleGrid">
+    {multi && <label>{auto ? '主助手' : template ? '协调与汇总' : '制定计划'}
+      <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
+    </label>}
+    {!template && <label>{auto ? '子任务执行者' : '执行任务'}
+      {multi ? <select value={workflow.executor || ''} onChange={e => update({ executor: e.target.value, model: '' })}>
+        <option value="">由主助手分配</option>
+        {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+      </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
+    </label>}
+  </div>
   return (
     <div className="veil">
       <div className="modal form taskForm" role="dialog" aria-modal="true" aria-labelledby="taskHeading" {...composerProps}>
@@ -386,7 +398,7 @@ function NewTask({
         </label>
         {repo?.base ? <BranchPicker key={repo.id} project={repo} workflow={workflow} update={update}/> : repo ? (
           <div className="hint">
-            普通文件夹 · 并行任务共用同一目录，请避免同时修改同一文件。
+            普通文件夹中的任务共用目录，请勿同时修改同一文件。
           </div>
         ) : (
           <div className="hint">请选择可信的本地项目。普通文件夹也支持多 Agent 协作。</div>
@@ -397,6 +409,7 @@ function NewTask({
             ['custom', Users, '自定义团队'],
           ] as const).map(([key, Icon, label]) => (
             <button key={key} disabled={key === 'custom' && !repo} aria-pressed={mode === key}
+              title={key === 'auto' ? '主助手按需分派子任务并验收' : undefined}
               className={mode === key ? 'sel' : ''} onClick={() => {
                 setMode(key)
                 setSteps(undefined)
@@ -406,7 +419,7 @@ function NewTask({
             </button>
           ))}
         </div>
-        {auto && <div className="hint">主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。</div>}</>}
+        {!isWindows && auto && <div className="hint">主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。</div>}</>}
         <textarea
           ref={prompt}
           autoFocus
@@ -414,7 +427,7 @@ function NewTask({
           readOnly={busy}
           value={text}
           onChange={(e) => x(e.target.value)}
-          placeholder="描述你希望完成的工作（可留空，Shift + 回车换行）"
+          aria-label="任务描述" placeholder="描述任务，或留空后进入工作区"
           onKeyDown={e => sendOnEnter(e, submit)}
         />
         {media.thumbnails}
@@ -427,17 +440,10 @@ function NewTask({
         {multi && mode === 'custom' && <TeamTemplates key={id} project={id} agents={agents}
           channels={channels} workerChannel={workflow.workerChannel}
           executor={workflow.executor || agent} steps={steps} update={setSteps}/>}
-        {repo && <div className="roleGrid">
-          {multi && <label>{auto ? '主助手' : template ? '协调与汇总' : '制定计划'}
-            <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
-          </label>}
-          {!template && <label>{auto ? '子任务执行者' : '执行任务'}
-            {multi ? <select value={workflow.executor || ''} onChange={e => update({ executor: e.target.value, model: '' })}>
-              <option value="">由主助手分配</option>
-              {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
-          </label>}
-        </div>}
+        {isWindows && auto && repo ? <details className="taskRoles">
+          <summary>助手分工<span>{agentName(agent)} 主导 · {workflow.executor ? agentName(workflow.executor) + ' 执行' : '自动分配'}</span></summary>
+          {roles}
+        </details> : roles}
         {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
           workers={multi && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
           disabled={busy} update={update} />}
@@ -539,24 +545,25 @@ function UsageBar({ t }: { t: Task }) {
   const { cacheHit, tokensPerSecond } = t.turnUsage ?? {}
   const fraction = ctx && ctx.size > 0 ? ctx.used / ctx.size : undefined
   const percent = (value?: number) => value == null ? '—' : Math.round(value * 100) + '%'
+  if (isWindows && !ctx && cacheHit == null && tokensPerSecond == null && !t.liveCompact) return null
   return (
     <div className="row wrap usageBar" role="group" aria-label="会话用量">
-      <span title="本轮平均输出速度，含工具执行和等待时间">
+      {(!isWindows || tokensPerSecond != null) && <span title="本轮平均输出速度，含工具执行和等待时间">
         <Activity size={13} /> {tokensPerSecond?.toFixed(1) ?? '—'} tok/s
-      </span>
-      <span title={ctx ? `上下文已用 ${ctx.used} / ${ctx.size || '—'} tokens` : '等待 Agent 上报上下文用量'}>
+      </span>}
+      {(!isWindows || ctx) && <span title={ctx ? `上下文已用 ${ctx.used} / ${ctx.size || '—'} tokens` : '等待 Agent 上报上下文用量'}>
         <Database size={13} />
         {ctx ? tokenCount.format(ctx.used) : '—'} / {ctx?.size ? tokenCount.format(ctx.size) : '—'} tok
-      </span>
-      <span title="本轮从缓存读取的输入 token 占全部输入的比例">缓存命中 {percent(cacheHit)}</span>
-      <span title="上下文窗口使用率">
+      </span>}
+      {(!isWindows || cacheHit != null) && <span title="本轮从缓存读取的输入 token 占全部输入的比例">缓存命中 {percent(cacheHit)}</span>}
+      {(!isWindows || fraction != null) && <span title="上下文窗口使用率">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
           <circle cx="8" cy="8" r="6" opacity=".3" />
           <circle cx="8" cy="8" r="6" pathLength="1"
             strokeDasharray={`${Math.min(1, fraction ?? 0)} 1`} transform="rotate(-90 8 8)" />
         </svg>
         上下文 {percent(fraction)}
-      </span>
+      </span>}
       {t.liveCompact && <LiveCompactUsage key={t.id} status={t.liveCompact} id={t.id} call={call} />}
     </div>
   )
@@ -941,7 +948,7 @@ function Detail({
             <button key={key} aria-pressed={tab === key} onClick={() => change(key)}>
               <Icon />{label}{tab === key && <Check />}
             </button>)}
-          {t.cwd && <><hr /><button onClick={() => action('reveal')}><FolderOpen />在访达中显示</button></>}
+          {t.cwd && <><hr /><button onClick={() => action('reveal')}><FolderOpen />在{fileManager}中显示</button></>}
         </ActionMenu>}
         <button title={sideChat ? '收起侧聊' : '打开侧聊'} aria-expanded={!!sideChat}
           onClick={() => showSideChat(!sideChat)}><PanelRight size={16} /></button>
@@ -1051,8 +1058,9 @@ function Detail({
                   <div className="spacer" />
                   <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
-                  {busy ? <button className="stopTask" title="停止任务" aria-label="停止任务"
-                    onClick={() => void action('stop')} /> : <button className="primary send" title="发送" disabled={!canSend}
+                  {busy && <button className="stopTask" title="停止任务" aria-label="停止任务"
+                    onClick={() => void action('stop')} />}
+                  {(!busy || (hasDraft && !sendLocked)) && <button className="primary send" title={busy ? '发送补充消息' : '发送'} disabled={!canSend}
                     onClick={() => void send()}>
                     <ArrowUp />
                   </button>}
@@ -1115,15 +1123,15 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         </g>
       </svg>
       <h1>新聊天</h1>
-      <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
+      <p>{isWindows ? '本次聊天不创建工作区。' : '不创建工作区。'}{usesCodex && mode === 'agent-full-access'
         ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
         : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail
-        : '可直接拖入文件、文件夹或图片。'}</p>
+        : isWindows ? '' : '可直接拖入文件、文件夹或图片。'}</p>
       <div className="composer" {...composerProps}>
         <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'} workers={auto}
           disabled={sending} update={value => configure({ ...workflow, ...value })}/>
         {attachments.thumbnails}
-        <textarea ref={input} autoFocus aria-label="输入消息" placeholder="输入消息…" value={draft}
+        <textarea ref={input} autoFocus aria-label="输入消息" placeholder={isWindows ? '输入消息，或拖入文件、文件夹和图片' : '输入消息…'} value={draft}
           onChange={e => setDraft(e.target.value)} onKeyDown={e => sendOnEnter(e, send)} />
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
@@ -1154,7 +1162,7 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
     const below = rect.bottom + 4
     const top = below + popup.offsetHeight <= window.innerHeight - 8
       ? below : rect.top - popup.offsetHeight - 4
-    popup.style.top = Math.max(8, top) + 'px'
+    popup.style.top = Math.max((document.querySelector('.desktopTitlebar')?.clientHeight ?? 0) + 8, top) + 'px'
     popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + 'px'
   }
   place()
@@ -1416,6 +1424,12 @@ function App() {
     if (id && !modal) choose(id)
     return id
   }
+  async function openHere() {
+    const id = await call('add')
+    if (!id) return
+    select(id)
+    if (group && !group.projects.includes(id)) selectGroup('')
+  }
   const side = [
     ['chat', '新聊天', SquarePen],
     ['github', 'GitHub', Github],
@@ -1434,22 +1448,22 @@ function App() {
   const notification = notice && <button className="toast" onClick={() => store.setState({ toast: '' })}>
     {notice}<X size={16} />
   </button>
-  if (settings) return <>
+  if (settings) return <DesktopFrame>
     <Settings state={state} project={project} theme={theme} setTheme={mode} agents={<Agents />} call={call}
       close={() => showSettings(false)} open={t => { showSettings(false); open(t) }} />
     {notification}
-  </>
+  </DesktopFrame>
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   const hiddenProjects = projects.filter(p => p.hidden)
   return (
-    <div className="shell">
+    <DesktopFrame modal={!!modal}><div className="shell">
       <div className="sidebar" inert={!!modal}>
         <div className="traffic drag" />
-        <div className="brand">
+        {!isWindows && <div className="brand">
           <img src="./abf.png" alt="" width="35" height="35" draggable={false} />
           abf
-        </div>
+        </div>}
         <nav aria-label="主导航">
           {side.map(([id, label, I]) => (
             <button
@@ -1536,9 +1550,9 @@ function App() {
           </DraftGate>
         ) : page === 'github' ? (
           <React.Suspense><GitHub key={project?.id} project={project} projects={projects} tasks={tasks} allTasks={projectTasks} open={open}
-            onOpen={select} onDraft={draft => project && show({ project: project.id, draft })} /></React.Suspense>
+            onOpen={select} openHere={openHere} onDraft={draft => project && show({ project: project.id, draft })} /></React.Suspense>
         ) : (
-          <Schedules state={state} call={call} open={open} />
+          <Schedules state={state} call={call} open={open} openHere={openHere} />
         )}
       </main>
       {groupDialog && <GroupDialog projects={projects} group={groupDialog === 'edit' ? group : undefined}
@@ -1556,7 +1570,7 @@ function App() {
         />
       )}
       {notification}
-    </div>
+    </div></DesktopFrame>
   )
 }
-createRoot(document.getElementById('root')!).render(<DesktopFrame><App /></DesktopFrame>)
+createRoot(document.getElementById('root')!).render(<App />)

@@ -135,7 +135,8 @@ export function Files({ t, action, artifacts, quote }: {
             else drafts.set(key, { original: content.text, text, version: content.version })
           }}
           onKeyDown={(e) => {
-            if ((isMac ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
+            if ((isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+                !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing && e.key.toLowerCase() === 's') {
               e.preventDefault()
               void save()
             }
