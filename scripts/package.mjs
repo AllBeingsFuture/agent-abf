@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
 import {
   globSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  renameSync, rmSync, writeFileSync,
+  renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 
 // Use an already verified Mac runtime offline. Fall back to Packager's normal download.
@@ -31,8 +31,15 @@ const allowed = expected.map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const bundleId = 'local.abf.relay'
 
 async function buildApp(stage) {
+  // Node rejects copying the project into its own release/ directory, even
+  // with ignore rules. Keep the input and Electron's staging tree as siblings.
+  const input = join(stage, 'input')
+  mkdirSync(input)
+  for (const name of ['package.json', 'node_modules', 'build', 'dist'])
+    symlinkSync(resolve(name), join(input, name))
   const [dir] = await packager({
-    dir: process.cwd(),
+    dir: input,
+    derefSymlinks: true,
     name: 'abf',
     appBundleId: bundleId,
     extendInfo: { NSMicrophoneUsageDescription: 'abf 使用麦克风录制语音，录音结束后交给所选语音服务转写为草稿。' },

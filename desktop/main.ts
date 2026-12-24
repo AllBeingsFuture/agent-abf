@@ -23,7 +23,7 @@ const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
    'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications ' +
-   'liveCompact freezeCompact').split(' '),
+   'liveCompact freezeCompact modelEnhancement enhancementUpdates').split(' '),
 )
 let win: BrowserWindow | null = null
 let engine: Engine
@@ -291,6 +291,7 @@ app.whenReady().then(() => {
   expireArchives()
   setInterval(expireArchives, 60000)
   show()
+  engine.enhancementUpdates.start()
   void engine.detectRepositories().catch(() => {})
   const schedules = () => void tickSchedules(engine).catch(() => {})
   const repositories = () => {

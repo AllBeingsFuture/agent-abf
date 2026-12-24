@@ -1,4 +1,7 @@
 import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, teamMessage, workerPolicy, worktreePolicy } from './prompts.js'
+import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
+import { ResourceUpdater } from './resourceUpdates.js'
+import { enhancementSource } from './enhancementResources.js'
 import { projectGroup } from './projectGroups.js'
 import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
 import { AgentActivity, updateToolEdits } from './activity.js'
@@ -60,6 +63,15 @@ export class Engine {
   private drafts: Drafts
   private commands = new WorkspaceCommands()
   state: State
+  readonly enhancementUpdates = new ResourceUpdater(enhancementSource,
+    () => this.state.enhancementUpdates ?? {},
+    enhancementUpdates => {
+      // Publish only after SQLite accepts both slots in the same state write.
+      this.writeState({ ...this.state, enhancementUpdates })
+      this.state.enhancementUpdates = enhancementUpdates
+      this.emit(this.state)
+    },
+    () => this.state.modelEnhancement?.enabled === true)
   links = new Map<string, Link>()
   private livePrompts = new Map<string, LivePrompt>()
   private timelines = new WeakMap<Link, Timeline>()
@@ -124,6 +136,7 @@ export class Engine {
       delete t.liveCompact
       this.interrupt(t)
     }
+    this.enhancementUpdates.recover()
     this.db.exec('DROP TABLE IF EXISTS usage_daily')
     this.save()
   }
@@ -282,6 +295,7 @@ export class Engine {
       this.host,
       {
         cursors: !!timeline,
+        turnInstructions: model => enhancementInstructions(this.state, t.agent, model),
         update: (u) => {
           if (this.links.get(t.id) !== link) return
           if (link.compact?.home && link.session && Date.now() - lastCompactRead > 1000 &&
@@ -989,6 +1003,20 @@ export class Engine {
     }
     if (op === 'state') return this.state
     if (desktop && op === 'projectGroup') return projectGroup(this, d)
+    if (desktop && op === 'enhancementUpdates') {
+      if (d.action === 'check') await this.enhancementUpdates.check()
+      else if (d.action === 'automatic') this.enhancementUpdates.setAutomatic(d.enabled)
+      else throw Error('未知的资源更新操作。')
+      return true
+    }
+    if (desktop && op === 'modelEnhancement') {
+      const modelEnhancement = updateEnhancement(this.state, d)
+      this.writeState({ ...this.state, modelEnhancement })
+      this.state.modelEnhancement = modelEnhancement
+      this.emit(this.state)
+      this.enhancementUpdates.poll()
+      return true
+    }
     if (desktop && op === 'liveCompact') {
       const liveCompact = compactSettings(d)
       this.writeState({ ...this.state, liveCompact })
@@ -1449,6 +1477,7 @@ export class Engine {
   }
   shutdown() {
     this.quitting = true
+    this.enhancementUpdates.stop()
     this.preview?.detach()
     closeDevServers()
     closeSidechats(this)

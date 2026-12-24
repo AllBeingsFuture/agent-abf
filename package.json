@@ -1,7 +1,7 @@
 {
   "name": "abf",
   "productName": "abf",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "A local multi-agent workbench for macOS",
   "private": true,
   "type": "module",
