@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Engine } from '../build/engine.js'
 import { planPrompt, prompts, repairPrompt, teamMessage } from '../build/prompts.js'
+import { drafts } from '../src/prompts.ts'
 
 test('built-in prompt catalogs contain no Chinese text', () => {
   for (const dir of ['desktop', 'src']) {
@@ -81,39 +82,42 @@ test('worktree delivery instructions are scoped to branch workers and preserve c
   const task = { role: 'worker', branch: 'abf/task', base: 'main', workflow: { rules: '保留我的规则' } }
   const policy = instructions(task)
   assert.match(policy, /保留我的规则/)
-  assert.match(policy, /Never push directly from this worktree/)
-  assert.match(policy, /only when the user explicitly requests that operation/)
-  assert.match(policy, /A merge request alone does not authorize a push/)
   assert.match(policy, /"branch":"abf\/task","base":"main"/)
-  assert.match(policy, /commit on the task branch if needed, merge into the local target branch, then push from that local branch/)
-  assert.match(policy, /uncommitted changes or conflicts, stop delivery/)
+  assert.match(policy, /For a new PR, default to these branches as head and base/)
+  assert.match(policy, /outgoing commits against the remote base, reuse a matching PR and return its URL/)
   for (const other of [{ role: 'lead' }, { branch: '' }, { base: '' },
     { scheduleId: 'daily' }, { github: { sha: 'pin' } }, { workflow: { codexMode: 'read-only' } },
     { session: 'restored', controls: [{ kind: 'mode', value: 'read-only' }] }])
-    assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree|also authorizes committing|You may push the assigned task branch/)
+    assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree|default to these branches|clean target checkout/)
 })
 
 test('a local task merge includes the necessary commit without a second approval or push', () => {
   const policy = Engine.prototype.sessionInstructions({ role: 'worker', branch: 'abf/task', base: 'main' })
-  assert.doesNotMatch(policy, /Commit only when the user explicitly requests it\./)
-  assert.match(policy, /explicit request to merge this task.*also authorizes committing pending changes for this task/)
-  assert.match(policy, /commit those changes on the assigned task branch if needed and merge without asking for separate confirmation/)
-  assert.match(policy, /Respect requests to merge only existing commits/)
-  assert.match(policy, /Commit only the requested task changes/)
-  assert.match(policy, /A commit request does not authorize a push/)
-  assert.match(policy, /A merge request alone does not authorize a push/)
+  assert.match(policy, /For a local merge, commit pending task changes unless asked to merge existing commits only/)
+  assert.match(policy, /Merge into the clean target checkout and push from there if requested/)
+  assert.match(policy, /Preserve unrelated work/)
+  assert.match(policy, /A commit or local merge alone does not imply a push/)
 })
 
-test('explicit PR requests allow the required task branch push while keeping target delivery separate', () => {
-  const task = { role: 'worker', branch: 'relay/task', base: 'release' }
+test('updating PR code targets the verified head, even from an imported snapshot or unrelated task branch', () => {
+  const repo = { project: 'repo', branch: 'abf/task', base: 'main' }
+  for (const scope of [{ project: 'chat' }, { project: 'folder' }, repo, { ...repo, github: { kind: 'pull', sha: 'pin' } }]) {
+    const policy = Engine.prototype.sessionInstructions({ role: 'worker', ...scope })
+    assert.match(policy, /existing PR, verify its current head repository, branch, commit and write access, including for forks/)
+    assert.match(policy, /commit the requested changes and push to the same head without separate confirmation/)
+    assert.match(policy, /Opening a new PR includes pushing its head branch/)
+    assert.match(policy, /Merge a PR or push its base only when requested/)
+    assert.doesNotMatch(policy, /For a PR, use the assigned task branch|Never push directly from this worktree|Commit only on explicit user request|push the assigned task branch only on explicit request/)
+  }
+})
+
+test('GitHub review drafts limit the review without barring later PR changes in the same session', () => {
+  assert.match(drafts.prReview, /For this review, use read-only access/)
+  assert.match(drafts.githubLimits, /For this request only, do not commit, push, post comments, or change remote state/)
+  const task = { role: 'worker', github: { kind: 'pull', sha: 'pin' }, workflow: { codexMode: 'read-only' } }
   const policy = Engine.prototype.sessionInstructions(task)
-  assert.doesNotMatch(policy, /Do not publish or create a PR/)
-  assert.ok(policy.includes('Create a pull request (PR) only when the user explicitly requests it in this conversation'))
-  assert.match(policy, /push the assigned task branch only on explicit request or when needed to open the requested PR/)
-  assert.match(policy, /A PR request alone does not authorize a new commit, a merge, or a push to the target branch/)
-  assert.match(policy, /remote base even after a local merge/)
-  assert.match(policy, /assigned task branch as head and the target branch as base/)
-  assert.match(policy, /Reuse a matching open PR.*return its URL/)
+  assert.match(policy, /A review alone is read-only\. Earlier GitHub draft limits apply only to that request/)
+  assert.match(policy, /When asked to change code in an existing PR/)
 })
 
 test('English prompts preserve non-English requirements, team messages and diagnostics', () => {
