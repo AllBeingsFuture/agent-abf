@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Brain, FileUp, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
-import type { MemoryEntry, MemoryPage, Project, State } from '../desktop/shared'
+import { memoryScope, type MemoryEntry, type MemoryPage, type MemoryScope, type Project, type State } from '../desktop/shared'
 import { MemoryGraph } from './MemoryGraph'
 import { MemoryMining } from './MemoryMining'
 import { MemoryTeam } from './MemoryTeam'
@@ -19,6 +19,11 @@ type Related = MemoryEntry & MemoryPage['links'][number]
 const panels = { library: '记忆库', graph: '知识图谱', mine: '批量挖掘', team: '分布式协作' }
 type Panel = keyof typeof panels
 const kinds = { note: '笔记', fact: '事实', diary: '日记', checkpoint: '会话记录', file: '文档' }
+
+export const memoryLabels = { global: '全局记忆', project: '项目记忆', chat: '独立聊天记忆' }
+export function memoryReceipt(scope: MemoryScope, duplicate: boolean) {
+  return duplicate ? memoryLabels[scope] + '中已有这条内容' : '已保存至' + memoryLabels[scope]
+}
 
 export function MemPalacePreferences({ state, project, call, onTask }: Props) {
   const { enabled, autoSave } = state.memPalace ?? { enabled: true, autoSave: false }
@@ -102,7 +107,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
       const result = await action(op, data)
       if (!result) return
       reset()
-      report(result.duplicate ? '该分类中已有相同内容' : op === 'save' ? '已保存' : '')
+      report(op === 'save' && draft ? memoryReceipt(memoryScope(draft.wing), result.duplicate) : '')
       if (op === 'save' && draft) {
         scope(draft.wing)
         category('')
@@ -122,9 +127,12 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
       <div className="settingRow">
         <div>
           <h3>启用本地记忆</h3>
-          {isWindows ? <p>{enabled ? '对话和侧聊会将相关的项目记忆与共享记忆发给当前模型' : '已暂停引用与共享连接，原有记忆仍保存在本机'}</p> : <>
-            <p>发送消息时，abf 会把本项目和共享范围的相关记忆提供给当前模型。侧聊也可检索。关闭后保留数据。</p>
-            <p>在主会话中发送“记住：…”可保存原文，也可从消息旁或回复菜单保存。向量检索在本机运行。</p>
+          {isWindows ? <p>{enabled
+            ? '“记住：”保存为全局记忆。“项目记住：”或消息旁的保存按钮只保存到当前项目或独立聊天'
+            : '已暂停引用和共享连接，原有记忆仍保存在本机'}</p> : <>
+            <p>发送“记住：…”保存到全局记忆，所有项目和独立聊天都可引用。个人偏好可用这个口令。</p>
+            <p>发送“项目记住：…”或点击消息旁的保存按钮，只存到当前项目。在独立聊天中使用时，只在独立聊天之间共享。</p>
+            <p>abf 优先将当前范围的相关记忆提供给模型，再补充全局记忆。向量检索在本机运行，关闭后保留数据。</p>
           </>}
         </div>
         <input
@@ -138,8 +146,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
       <div className="settingRow">
         <div>
           <h3>自动保存问答</h3>
-          <p>{isWindows ? '仅保存主会话的提问和最终回复，可能含隐私。删除会话后仍保留记忆'
-            : '将主会话的用户消息和最终回复保存在本地，可能包含敏感信息。不会保存工具输出。删除会话不会删除已存记忆。'}</p>
+          <p>按当前项目或独立聊天分别保存用户消息和最终回复，可能包含敏感信息。不会保存工具输出。删除会话不会删除已存记忆。</p>
         </div>
         <input
           type="checkbox"

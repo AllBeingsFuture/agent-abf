@@ -36,7 +36,7 @@ async function buildApp(stage) {
   // with ignore rules. Keep the input and Electron's staging tree as siblings.
   const input = join(stage, 'input')
   mkdirSync(input)
-  for (const name of ['package.json', 'node_modules', 'build', 'dist'])
+  for (const name of ['package.json', 'LICENSE', 'node_modules', 'build', 'dist'])
     symlinkSync(resolve(name), join(input, name))
   const [dir] = await packager({
     dir: input,
@@ -54,7 +54,7 @@ async function buildApp(stage) {
     electronZipDir: process.env.ELECTRON_ZIP_DIR || await cachedElectron(),
     icon: resolve('assets/abf.icns'),
     ignore: [
-      /^\/(?!(?:(?:node_modules|dist|build)(?:\/|$)|package\.json$))/,
+      /^\/(?!(?:(?:node_modules|dist|build)(?:\/|$)|package\.json$|LICENSE$))/,
       new RegExp('^/build/(?!(?:' + allowed + ')$)'),
     ],
   })
@@ -131,7 +131,7 @@ async function buildWindowsInstaller(stage, filename) {
   const installerInclude = join(input, 'assets', 'installer.nsh')
   writeFileSync(installerInclude, '!define ABF_SHORTCUT_ICON "' + shortcutIcon + '"\n' +
     readFileSync('scripts/windows-installer.nsh', 'utf8'))
-  for (const file of ['package.json', 'package-lock.json']) copyFileSync(file, join(input, file))
+  for (const file of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(file, join(input, file))
   // The bundled agents need Windows binaries even when packaging on macOS.
   execSync('npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --prefer-offline --no-audit --no-fund', {
     cwd: input, stdio: 'inherit',

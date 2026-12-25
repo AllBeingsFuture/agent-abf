@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { MemPalaceSettings, MemoryEntry, MemoryPage, Task } from './shared.js'
+import { memoryScope, type MemPalaceSettings, type MemoryEntry, type MemoryPage, type MemoryScope, type Message, type Task } from './shared.js'
 import { atomic, clean } from './memoryCommon.js'
 import { MemoryGraph } from './memoryGraph.js'
 import { MemoryMiner } from './memoryMiner.js'
 import { MemoryTeam } from './memoryTeam.js'
 import { MemoryVectors } from './memoryVectors.js'
-import { memoryPrompt, savedMemoryPrompt } from './prompts.js'
+import { memoryPrompt, savedMemoryPrompt, withQuotes } from './prompts.js'
 
 type MemoryLink = MemoryEntry & MemoryPage['links'][number]
 type Draft = Pick<MemoryEntry, 'wing' | 'room' | 'content' | 'kind'> & Partial<Pick<MemoryEntry, 'id' | 'source'>>
-const explicit = /^(?:请?记住|remember)\s*[:：]\s*(\S[\s\S]*)$/iu
+const explicit = /^\s*(?:(?<local>请?本?项目记住|project\s+remember|remember\s+for\s+this\s+project)|请?记住|remember)\s*[:：]\s*(?<content>\S[\s\S]*)$/iu
 const fields = 'id, wing, room, content, kind, source, created, updated, ended'
 const types = ['note', 'checkpoint', 'diary', 'file', 'fact']
 function terms(text: string) {
@@ -156,9 +156,9 @@ export class MemPalace {
     return row as MemoryEntry
   }
 
-  async save(draft: Draft, automatic = false) {
+  async save(draft: Draft, canWrite?: () => boolean) {
     const embedding = await this.vectors.encode(clean(draft.content, 32000))
-    if (this.closed || (automatic && (!this.settings()?.enabled || !this.settings()?.autoSave))) return
+    if (this.closed || (canWrite && !canWrite())) return
     return this.write(draft, embedding)
   }
 
@@ -232,8 +232,8 @@ export class MemPalace {
       for (const hit of this.db.prepare('SELECT id, rank FROM memory_index WHERE words MATCH ?').iterate(fts))
         matches.set(String(hit.id), -Number(hit.rank))
     }
-    const hits: { id: string; score: number }[] = []
-    const candidates = this.db.prepare('SELECT id, vector, instr(lower(content), lower(?)) AS exact' + table + sort)
+    const hits: { id: string; score: number; local: boolean }[] = []
+    const candidates = this.db.prepare('SELECT id, wing, vector, instr(lower(content), lower(?)) AS exact' + table + sort)
     const minimum = /\p{Script=Han}/u.test(query) ? 0.68 : 0.46
     for (const row of candidates.iterate(query, ...values)) {
       const id = String(row.id)
@@ -247,10 +247,17 @@ export class MemPalace {
         if (keys.filter(term => content.includes(term)).length < 2) continue
       }
       const score = (row.exact ? 2 : 0) + Math.log1p(lexical * 1e6) / 20 + Math.max(0, semantic)
-      hits.push({ id, score })
+      hits.push({ id, score, local: recall && row.wing === wing })
     }
     hits.sort((a, b) => b.score - a.score)
-    const rows = hits.slice(offset, offset + (recall ? 4 : 30)).map(hit => this.drawer(hit.id))
+    let page = hits.slice(offset, offset + (recall ? 4 : 30))
+    if (recall) {
+      // Keep the strongest direct match in each scope before adding links or graph facts.
+      const local = hits.find(hit => hit.local)
+      const global = hits.find(hit => !hit.local)
+      if (local && global) page = [...new Set([local, global, ...page])].slice(0, 4)
+    }
+    const rows = page.map(hit => this.drawer(hit.id))
     return { rows, matches: hits.length, semantic: !!vector }
   }
 
@@ -324,26 +331,30 @@ export class MemPalace {
     this.db.prepare('UPDATE memory_drawers SET ended=? WHERE id=? AND ended IS NULL').run(Date.now(), id)
   }
 
+  // Parse only the user's own text, never quoted material, history or an agent-generated prompt.
+  async capture(task: Task, message: Message, text: string, current: () => boolean) {
+    if (message.role !== 'user' || !this.settings()?.enabled || task.parent || task.github || task.scheduleId) return
+    const command = explicit.exec(message.text)?.groups
+    if (!command || command.content.length > 32000) return
+    // An unacknowledged live follow-up can become a regular turn.
+    if (message.memorySaved) return savedMemoryPrompt(text, message.memorySaved.scope)
+    const wing = command.local ? task.project : 'global'
+    const result = await this.save(
+      { wing, kind: 'note', source: task.title, room: 'chat', content: command.content },
+      () => !!this.settings()?.enabled && current(),
+    )
+    if (result) {
+      const scope = memoryScope(wing)
+      message.memorySaved = { scope, duplicate: result.duplicate }
+      return savedMemoryPrompt(text, scope)
+    }
+  }
+
   async prepare(task: Task, text: string, question?: string) {
-    const value = question && explicit.exec(question)?.[1]
-    if (
-      value &&
-      value.length <= 32000 &&
-      this.settings()?.enabled &&
-      !task.parent &&
-      !task.github &&
-      !task.scheduleId &&
-      task.pending === question &&
-      task.messages.at(-1)?.role === 'user'
-    ) {
-      const result = await this.save({
-        wing: task.project,
-        kind: 'note',
-        source: task.title,
-        room: 'chat',
-        content: value,
-      })
-      if (result) return savedMemoryPrompt(text)
+    const message = task.messages.at(-1)
+    if (question && message?.text === question && task.pending === withQuotes(question, message.quotes)) {
+      const saved = await this.capture(task, message, text, () => task.messages.at(-1) === message && !task.archived)
+      if (saved) return saved
     }
     return this.recall(task, text, question || task.pending)
   }
@@ -366,7 +377,7 @@ export class MemPalace {
       if (!lower.includes(query.toLowerCase()) && lexical < Math.min(2, keys.length || 1) && semantic < 0.7) continue
       if (lexical + semantic + 1 > score) {
         score = lexical + semantic + 1
-        match = { room: 'team/' + row.label, content: snippet(content, query) }
+        match = { scope: memoryScope(wing), room: 'team/' + row.label, content: snippet(content, query) }
       }
     }
     return match
@@ -382,25 +393,26 @@ export class MemPalace {
       if (this.closed) return request
       const snapshot = await this.sharedSnapshot(task.project, prompt)
       if (!this.settings()?.enabled || this.closed) return request
-      const context: { room: string; content: string; relation?: string }[] = []
-      const seen = new Set<string>()
-      for (const row of rows) {
-        if (seen.has(row.id)) continue
-        context.push({ room: row.room, content: snippet(row.content, query) })
-        seen.add(row.id)
-        if (context.length >= 4) break
-        const neighbor = this.related(row.id).find(
-          item => !item.ended && !seen.has(item.id) && (item.wing === task.project || item.wing === 'global'),
-        )
+      const direct = rows.map(row => ({ scope: memoryScope(row.wing), room: row.room, content: snippet(row.content, query) }))
+      const context: { scope: MemoryScope; room: string; content: string; relation?: string }[] = direct.slice(0, 2)
+      const seen = new Set(rows.map(row => row.id))
+      for (const row of rows.slice(0, 2)) {
+        const related = this.related(row.id).filter(item => !item.ended && !seen.has(item.id))
+        const neighbor = related.find(item => item.wing === task.project) ?? related.find(item => item.wing === 'global')
         if (neighbor) {
-          context.push({ room: neighbor.room, content: snippet(neighbor.content, query), relation: neighbor.label })
+          context.push({
+            scope: memoryScope(neighbor.wing), room: neighbor.room,
+            content: snippet(neighbor.content, query), relation: neighbor.label,
+          })
           seen.add(neighbor.id)
         }
-        if (context.length >= 4) break
       }
+      context.push(...direct.slice(2))
       const extra = this.graph.recall(task.project, prompt)
       if (snapshot) extra.unshift(snapshot)
-      return memoryPrompt([...context.slice(0, 4 - Math.min(2, extra.length)), ...extra].slice(0, 4), request)
+      const selected = [...context.slice(0, 2), ...extra, ...context.slice(2)].slice(0, 4)
+      selected.sort((a, b) => Number(a.scope === 'global') - Number(b.scope === 'global'))
+      return memoryPrompt(selected, request)
     } catch {
       return request
     }
@@ -430,7 +442,7 @@ export class MemPalace {
         source: task.title,
         content: question.slice(0, 8000) + '\n\n' + answer.slice(0, 22000),
       },
-      true,
+      () => !!this.settings()?.enabled && !!this.settings()?.autoSave,
     )
   }
 }

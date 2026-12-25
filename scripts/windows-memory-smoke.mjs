@@ -34,16 +34,16 @@ try {
   await waitForPhase(page)
   await page.locator('.projectName').first().click()
   await page.locator('.replyActions').last().waitFor()
-  for (const type of ['消息', '消息', '回复']) {
+  for (const [type, receipt] of [['消息', '已保存至项目记忆'], ['消息', '项目记忆中已有这条内容'], ['回复', '已保存至项目记忆']]) {
     if (type === '消息') {
       const turn = page.locator('.userTurn').first()
       await turn.hover()
-      await turn.getByTitle('保存到记忆库').click()
+      await turn.getByTitle('保存至项目记忆').click()
     } else {
       await button('更多回复操作').click()
-      await page.locator('.actionMenu:popover-open').getByText('保存到记忆库').click()
+      await page.locator('.actionMenu:popover-open').getByText('保存至项目记忆').click()
     }
-    await page.locator('.toast', { hasText: /已保存到 MemPalace|记忆库中已有这条内容/ }).click()
+    await page.locator('.toast', { hasText: receipt }).click()
   }
   await button('设置').click()
   await label('搜索设置').fill('MemPalace')

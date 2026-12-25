@@ -4,6 +4,7 @@
   "version": "0.1.2",
   "description": "A local multi-agent workbench",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "main": "build/main.js",
   "scripts": {

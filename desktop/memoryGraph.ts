@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import type { Entity, Fact, GraphPage } from './memoryTypes.js'
 import { atomic, clean } from './memoryCommon.js'
+import { memoryScope } from './shared.js'
 
 type Temporal = string | number | null
 type Assertion = Pick<Fact, 'subject' | 'predicate' | 'object'> &
@@ -23,7 +24,7 @@ type Query = {
 const key = (name: string) => clean(name, 256).normalize('NFKC').replace(/\s+/gu, ' ').toLowerCase()
 const relation = (name: string) => key(name).replaceAll(' ', '_')
 const optional = (s?: string, size = 2000) => (s ? clean(s, size) : '')
-const facts = `SELECT f.id, s.name subject, f.predicate, o.name object, f.validFrom, f.validTo,
+const facts = `SELECT f.id, f.wing, s.name subject, f.predicate, o.name object, f.validFrom, f.validTo,
   f.confidence, f.source, f.drawer, f.adapter, f.closet, f.extracted
   FROM memory_facts f JOIN memory_entities s ON s.wing=f.wing AND s.key=f.subject
   JOIN memory_entities o ON o.wing=f.wing AND o.key=f.object`
@@ -290,8 +291,9 @@ export class MemoryGraph {
       AND ((length(f.subject)>=2 AND instr(?,f.subject)) OR (length(f.object)>=2 AND instr(?,f.object)))
       ORDER BY f.wing=? DESC,f.confidence DESC,f.extracted DESC LIMIT 3`,
       )
-      .all(wing, at, at, text, text, wing) as Fact[]
+      .all(wing, at, at, text, text, wing) as (Fact & { wing: string })[]
     return entries.map(f => ({
+      scope: memoryScope(f.wing),
       room: 'graph',
       content: JSON.stringify([f.subject, f.predicate, f.object, f.confidence]),
     }))
