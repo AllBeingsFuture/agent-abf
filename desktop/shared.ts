@@ -1,5 +1,16 @@
 export type Agent = { id: string; name: string }
 export type CodexChannel = { id: string; name: string; baseUrl: string }
+export type MemPalaceSettings = { enabled: boolean; autoSave: boolean }
+export type MemoryEntry = {
+  id: string; wing: string; room: string; content: string; source: string
+  kind: 'note' | 'diary' | 'checkpoint' | 'file' | 'fact'
+  created: number; updated: number; ended: number | null
+}
+export type MemoryPage = {
+  rows: MemoryEntry[]; total: number; matches: number; rooms: string[]
+  links: { a: string; b: string; label: string }[]
+  indexed: number; semantic: boolean
+}
 export type LiveCompactSettings = { enabled: boolean; preset: 'latest' | 'paper-v1' | 'experimental' }
 export type LiveCompactStatus = { unavailable: string } | {
   archived: number; recalls: number; estimatedTokens: number; checkpoints: number; compactions: number; frozen: boolean
@@ -167,6 +178,7 @@ export type State = {
   reasoningDefaults?: Record<string, Pick<SessionControl, 'key' | 'value'>[]>
   notifications?: { enabled: boolean; sound: boolean }
   liveCompact?: LiveCompactSettings
+  memPalace?: MemPalaceSettings
   archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
   schedules?: import('./schedules.js').Schedule[]
   lastSeq?: number; agents: Agent[]; projects: Project[]; projectGroups?: ProjectGroup[]; tasks: Task[]; gh: boolean

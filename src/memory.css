@@ -1,0 +1,68 @@
+.memoryLibrary { margin: 22px 0; }
+.memoryLibrary .memoryBar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.memoryLibrary h3 { font-size: 15px; }
+.memoryLibrary form { padding: 16px; border: 1px solid var(--line); border-radius: 12px; gap: 12px; margin: 15px 0; }
+.memoryLibrary form textarea { height: 140px; resize: vertical; }
+.memoryBar span, .memoryLibrary [role='status'] { color: var(--sub); font-size: 12px; overflow-wrap: anywhere; }
+.memoryBar span { margin-right: auto; min-width: 0; }
+.memoryLibrary [role='status']:not(:empty) { margin: 10px 0; }
+.memoryBar .search { flex: 1; min-width: 100px; margin: 16px 0; }
+.memoryBar input:not([type='checkbox']) { min-width: 0; flex: 1; }
+.memoryBar select { max-width: 32%; min-width: 0; text-overflow: ellipsis; }
+.memoryBar button { flex: none; gap: 5px; }
+.memoryBar button svg { width: 15px; height: 15px; }
+.memorySelect { padding: 12px; border-radius: 10px; margin-bottom: 8px; background: var(--note); }
+.memorySelect .memoryRemove { color: var(--red); }
+.memoryLibrary article { border-top: 1px solid var(--thin); padding: 15px 0; }
+.memoryLibrary .memoryContent {
+  margin-top: 8px; padding: 0; line-height: 1.6; white-space: pre-wrap;
+  text-align: left; overflow-wrap: anywhere; width: 100%; display: block;
+}
+.memoryLibrary .memoryContent[aria-expanded=false] {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.memoryLibrary .memoryRelation { padding: 10px; margin: 8px 0; border-left: 2px solid var(--blue); background: var(--bg); }
+.memoryRelation strong { font-size: 12px; overflow-wrap: anywhere; }
+.memoryExpire { color: var(--blue); margin-top: 10px; font-size: 12px; }
+
+.memoryLibrary .mpTabs {
+  gap: 4px; flex-wrap: wrap; margin-bottom: 20px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--thin);
+}
+.mpTabs button { padding: 8px 11px; border-radius: 8px; color: var(--sub); font-size: 13px; }
+.mpTabs button[aria-pressed=true], .mpChips button:hover { color: var(--blue); background: var(--note); }
+.mpTabs select { margin-left: auto; }
+.memoryModule { overflow-wrap: anywhere; font-size: 13px; }
+.memoryModule .memoryBar { flex-wrap: wrap; }
+.memoryModule .memoryBar input:not([type='checkbox']) { flex: 1 1 120px; }
+.memoryModule p, .memoryModule details, .memoryModule .inline, .mpSamples {
+  margin: 9px 0; color: var(--sub); font-size: 12px; line-height: 1.65;
+}
+.memoryModule .mpSnippet { white-space: pre-wrap; color: var(--text); max-height: 200px; overflow: auto; user-select: text; }
+.mpSamples { padding-left: 14px; border-left: 2px solid var(--line); max-height: 164px; overflow: auto; }
+.memoryModule progress { width: 100%; margin: 12px 0 4px; accent-color: var(--blue); }
+.memoryModule summary { cursor: pointer; }
+.mpGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 10px; }
+.memoryModule label { min-width: 0; }
+.memoryModule .mpGrid input { width: 100%; min-width: 0; }
+.memoryModule .mpFilter, .mpInvite { background: var(--bg); padding: 14px; margin: 16px 0; border-radius: 12px; gap: 10px; }
+.mpInvite .memoryBar + .memoryBar { margin-top: 6px; }
+.memoryModule .mpEnd { flex-direction: row; margin: 12px 0; }
+.mpChips, .mpEdge { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mpChips button, .mpEdge button { padding: 5px 10px; border-radius: 7px; max-width: 100%; }
+.mpChips button { font-size: 12px; border: 1px solid var(--thin); }
+.mpChips:not(:empty), .mpEdge, .mpEntity { margin-bottom: 12px; }
+.mpEdge button { color: var(--blue); background: var(--note); font-weight: 550; }
+.mpEdge span { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.mpEdge span svg { flex-shrink: 0; }
+.memoryModule .mpFact { padding-bottom: 5px; }
+.memoryModule article button:not(.primary,.secondary), .memoryModule .mpEntity button { color: var(--blue); font-size: 12px; }
+.mpMap { position: relative; max-height: 310px; overflow: auto; border-radius: 10px; background: var(--bg); margin-bottom: 15px; }
+.mpMap svg { display: block; }
+.mpMap text { fill: var(--sub); text-anchor: middle; font-size: 11px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.mpMap button {
+  position: absolute; transform: translate(-50%,-50%); width: 110px; height: 32px;
+  border-radius: 8px; background: var(--white); color: var(--blue); border: 1px solid var(--line);
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; padding: 0 7px;
+}
+.mpMap button:hover { background: var(--note); }

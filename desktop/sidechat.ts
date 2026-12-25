@@ -111,7 +111,9 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
       if (mode.value !== safe) await link.setControl(mode, safe)
     }
     if (active.get(e)?.get(t.id) !== job) return
-    await deadline(link.send(context), 300000, '侧聊')
+    const request = await e.memPalace.recall(t, context, job.turn.question)
+    if (active.get(e)?.get(t.id) !== job) return
+    await deadline(link.send(request), 300000, '侧聊')
     if (!job.turn.reply.trim()) throw Error('未收到侧聊回复。')
   } finally {
     job.link?.close()

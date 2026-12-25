@@ -39,6 +39,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bot,
+  Brain,
   Boxes,
   Check,
   Copy,
@@ -291,12 +292,14 @@ const RewindHistory = React.lazy(() => import('./RewindHistory'))
 
 function NewTask({
   current,
+  initial,
   draft,
   close,
   open,
   add,
 }: {
   current: string
+  initial?: string
   draft?: GitHubDraft
   close: () => void
   open: (id: string, p: string) => void
@@ -319,7 +322,7 @@ function NewTask({
     p(value)
   }
   const { text, set: x, input: prompt, attachments: media, composerProps } =
-    useComposer({ text: draft?.text ?? '', images: [] }, toast)
+    useComposer({ text: draft?.text ?? initial ?? '', images: [] }, toast)
   const voice = useDictation(prompt, x, toast, busy)
   const configured = options[id] ?? (draft ? {
     rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
@@ -576,6 +579,13 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
   fork?: (index: number) => void
   rewind?: (point: { index: number; token: string }) => void
 }) {
+  const memory = store(s => s.state.memPalace?.enabled ?? true)
+  async function remember(text: string) {
+    const saved = await call('memPalace', {
+      action: 'save', wing: t.project, kind: 'note', source: t.title, room: 'chat', content: text,
+    })
+    if (saved) toast(saved.duplicate ? '记忆库中已有这条内容' : '已保存到 MemPalace')
+  }
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -666,6 +676,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
               <button onClick={() => quote(reply)}>
                 <Quote />引用回复
               </button>
+              {memory && <button onClick={() => remember(reply)}><Brain />保存到记忆库</button>}
               {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
             </ActionMenu>
             {finished != null && <CompletionTime at={finished} />}
@@ -687,6 +698,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
             {bubble}
             {(m.text || point) && <div className="userActions">
               {m.text && <CopyMessage text={m.text} label="消息" />}
+              {memory && m.text && <button title="保存到记忆库" onClick={() => remember(m.text)}><Brain size={13} /></button>}
               {rewind && point && <ActionMenu label="更多消息操作" trigger={<Ellipsis size={16} />}>
                 <button title="回到此轮之前，不撤销文件修改" onClick={() => rewind(point)}>
                   <Undo2 />回退到此轮之前
@@ -1333,7 +1345,7 @@ function App() {
   useEffect(() => { localStorage.project = selected }, [selected])
   const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
-  const [modal, show] = useState<{ project: string; draft?: GitHubDraft }>()
+  const [modal, show] = useState<{ project: string; draft?: GitHubDraft; initial?: string }>()
   const [theme, mode] = useState(localStorage.theme || 'light')
   const [archiveProject, setArchiveProject] = useState('')
   const archiveDialog = useRef<HTMLDialogElement>(null)
@@ -1433,6 +1445,7 @@ function App() {
   </button>
   if (settings) return <>
     <Settings state={state} project={project} theme={theme} setTheme={mode} agents={<Agents />} call={call}
+      onTask={(project, initial) => { showSettings(false); show({ project, initial }) }}
       close={() => showSettings(false)} open={t => { showSettings(false); open(t) }} />
     {notification}
   </>
@@ -1543,6 +1556,7 @@ function App() {
       {modal && (
         <NewTask
           current={modal.project}
+          initial={modal.initial}
           draft={modal.draft}
           close={() => show(undefined)}
           add={add}
