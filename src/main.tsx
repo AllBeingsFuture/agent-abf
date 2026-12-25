@@ -1498,7 +1498,7 @@ function App() {
               ))}
             </details>
           )}
-          {(chats.length > 0 || counts.has('chat')) && (
+          {chats.some(t => !t.folded) && (
             <div>
               <div className="row chatLabel"><span className="spacer">独立聊天</span>
                 {counts.has('chat') && <button title="独立聊天的已归档会话" aria-label={`独立聊天的已归档会话，共 ${counts.get('chat')} 条`}

@@ -64,9 +64,12 @@ try {
   await page.locator('.sessionMore').click()
   await page.locator('.projectMenu:popover-open').getByText('归档会话').click()
   await page.locator('.newChat').waitFor()
-  await page.getByTitle('独立聊天的已归档会话').click()
+  assert.equal(await page.locator('.chatLabel').count(), 0)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '已归档的会话' }).click()
   await page.getByTitle('取消归档并打开会话').click()
   await page.locator('.detailhead').waitFor()
+  assert.equal(await page.locator('.chatLabel').count(), 1)
   assert.equal(await input.inputValue(), '@')
 
   const nested = join(folder, 'images.png')
