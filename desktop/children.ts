@@ -1,51 +1,47 @@
-import { execFile, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// A detached adapter or preview server can leave children after its own exit.
 const stopping = new Set<Promise<void>>()
+export const windowsJob = join(import.meta.dirname, 'abf-job.exe')
 
-type Lifetime = { started: number; exited?: number }
-
-// taskkill /T cannot start from a dead launcher. Only target direct children
-// born during its lifetime; never kill the old (possibly recycled) PID.
-function stopOrphans(pid: number, { started, exited = Date.now() }: Lifetime) {
-  const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  const script = `
-    Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object {
-      $child = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
-      if ($child) {
-        try {
-          $null = $child.Handle
-          $born = ([DateTimeOffset]$child.StartTime).ToUnixTimeMilliseconds()
-          if ($born -ge ${started} -and $born -le ${exited} -and !$child.HasExited) {
-            & "$env:SystemRoot\\System32\\taskkill.exe" /PID $child.Id /T /F
-          }
-        } finally { $child.Dispose() }
-      }
-    }`
-  return new Promise<void>(resolve => {
-    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 5000 }, () => resolve())
-  })
+// Keep argv and stdio intact. The launcher joins a kill-on-close job before
+// spawning the target; no PID lookup or post-exit process snapshot is needed.
+export function groupFile(file: string, env: NodeJS.ProcessEnv, workspace = false) {
+  if (process.platform !== 'win32') return file
+  env.RELAY_JOB_FILE = file
+  env.RELAY_JOB_PARENT = String(process.pid)
+  if (workspace) env.RELAY_JOB_WORKSPACE = '1'
+  return windowsJob
 }
 
-async function terminate(child: ChildProcess, lifetime?: Lifetime) {
+async function stopJob(child: ChildProcess) {
+  const exited = () => child.exitCode !== null || child.signalCode !== null
+  for (let attempt = 0; attempt < 2 && !exited(); attempt++) {
+    let reason: string
+    try {
+      const sent = child.kill('SIGKILL')
+      // A false return can also mean the OS exited just before Node's event.
+      if (!exited()) await new Promise<void>(resolve => {
+        const done = () => {
+          clearTimeout(timer)
+          child.off('exit', done)
+          resolve()
+        }
+        const timer = setTimeout(done, sent ? 2000 : 100)
+        child.once('exit', done)
+      })
+      if (exited()) return
+      reason = sent ? 'termination timed out' : 'termination failed'
+    } catch (error) { reason = String(error) }
+    console.warn(`Windows job ${child.pid}: ${reason}; ${attempt ? 'cleanup not confirmed' : 'retrying'}`)
+  }
+}
+
+async function terminate(child: ChildProcess) {
   const pid = child.pid
   if (!pid) return
-  if (process.platform === 'win32') {
-    if (child.exitCode === null && child.signalCode === null) {
-      const taskkill = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
-      const killed = await new Promise<boolean>(resolve => {
-        execFile(taskkill, ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, error => resolve(!error))
-      })
-      if (killed) return
-      if (child.exitCode === null && child.signalCode === null) child.kill()
-    }
-    // The launcher can also disappear before taskkill runs, ahead of Node's exit event.
-    if (lifetime) await stopOrphans(pid, lifetime)
-    return
-  }
+  if (process.platform === 'win32') return stopJob(child)
   try {
     process.kill(-pid, 'SIGTERM')
     for (let n = 0; n < 18; n++) {
@@ -56,9 +52,9 @@ async function terminate(child: ChildProcess, lifetime?: Lifetime) {
   } catch { /* The process group has exited. */ }
 }
 
-export function stopGroup(child?: ChildProcess, lifetime?: Lifetime) {
+export function stopGroup(child?: ChildProcess) {
   if (!child?.pid) return
-  const stop = terminate(child, lifetime)
+  const stop = terminate(child)
   stopping.add(stop)
   void stop.finally(() => stopping.delete(stop))
   return stop

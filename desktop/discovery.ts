@@ -123,11 +123,15 @@ function unverified(spec: Spec, file: string) {
   return !!spec.pathOnly || !!spec.alias && basename(file, process.platform === 'win32' ? '.exe' : '') === spec.alias
 }
 
+export function windowsCodexScript(file: string) {
+  return process.platform === 'win32' && basename(file).toLowerCase() === 'codex.js'
+}
+
 function query(file: string, args: string[], path: string, cwd: string) {
   return new Promise<string>((resolve) => {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + delimiter + path }
     delete env.NODE_OPTIONS
-    if (process.platform === 'win32' && basename(file).toLowerCase() === 'codex.js') {
+    if (windowsCodexScript(file)) {
       env.ELECTRON_RUN_AS_NODE = '1'
       args = [file, ...args]
       file = process.execPath

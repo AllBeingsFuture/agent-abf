@@ -5,7 +5,7 @@ import { createConnection, createServer } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { macPath } from './discovery.js'
-import { stopGroup } from './children.js'
+import { groupFile, stopGroup } from './children.js'
 import type { Task, DevServerState } from './shared.js'
 
 const host = '127.0.0.1'
@@ -99,7 +99,7 @@ async function launch(t: Task, script: Script, run: Run) {
       if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
       args.unshift(entry)
     }
-    const child = run.child = spawn(windows ? process.execPath : join(modules, '.bin', cli), args, {
+    const child = run.child = spawn(windows ? groupFile(process.execPath, env) : join(modules, '.bin', cli), args, {
       cwd: t.cwd, env, detached: !windows, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
     })
     let detail = ''

@@ -2,7 +2,7 @@ import { repairPrompt, type RepairKind } from './prompts.js'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
-import { stopGroup } from './children.js'
+import { groupFile, stopGroup } from './children.js'
 import { createHash } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { macPath } from './discovery.js'
@@ -104,7 +104,12 @@ export async function routeFeedback(t: Task, quitting: () => boolean) {
 // Windows cannot spawn npm.cmd directly. Use the installed Node/npm pair,
 // never a project shim or cmd.exe interpolation of the user's arguments.
 function workspaceCommand(file: string, args: string[], path: string, cwd: string) {
-  if (process.platform !== 'win32' || !/^npm(?:\.cmd)?$/i.test(file)) return { file, args }
+  if (process.platform !== 'win32') return { file, args }
+  if (!/^npm(?:\.cmd)?$/i.test(file)) {
+    // Preserve Node's no-batch restriction when launching through CreateProcess.
+    if (/\.(cmd|bat)[.\s]*$/i.test(file)) throw Error('EINVAL: 请使用可执行文件，而不是批处理脚本。')
+    return { file, args }
+  }
   const root = resolve(cwd).toLowerCase()
   const dirs = path.split(delimiter).filter(dir => dir && resolve(dir).toLowerCase() !== root)
   const pathNode = dirs.map(dir => join(dir, 'node.exe')).find(existsSync)
@@ -151,16 +156,19 @@ export class WorkspaceCommands {
     let timer: NodeJS.Timeout | undefined
     try {
       const { file, args } = workspaceCommand(program, params, path, t.cwd)
-      const lifetime: { started: number; exited?: number } = { started: Date.now() }
-      const child = spawn(file, args, {
+      const child = spawn(groupFile(file, env, true), args, {
         cwd: t.cwd, env, detached: process.platform !== 'win32', windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
       })
+      let finish!: (code: number | null) => void
+      const closed = new Promise<number | null>(resolve => {
+        finish = resolve
+        child.once('close', resolve)
+      })
       let stopping: Promise<void> | undefined
-      if (process.platform === 'win32') child.once('exit', () => { lifetime.exited = Date.now() })
       const kill = () => {
         if (process.platform === 'win32') {
-          // A launcher can exit before its descendants close the inherited pipes.
-          stopping ??= stopGroup(child, lifetime)
+          // Settle even if Windows does not confirm termination after the retry.
+          stopping ??= stopGroup(child)?.then(() => finish(null))
           child.stdout.destroy()
           child.stderr.destroy()
           return
@@ -179,8 +187,8 @@ export class WorkspaceCommands {
       }
       child.stdout.setEncoding('utf8').on('data', collect)
       child.stderr.setEncoding('utf8').on('data', collect)
-      child.once('error', e => { error = e.message })
-      code = await new Promise<number | null>(resolve => child.once('close', resolve))
+      child.on('error', e => { error ||= e.message })
+      code = await closed
       if (stopping) await stopping
     } catch (e) {
       // spawn may throw synchronously (e.g. unsupported .cmd files on Windows).

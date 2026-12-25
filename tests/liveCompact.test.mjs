@@ -84,6 +84,23 @@ if (windows) test('PowerShell using declarations work identically before and aft
     assert.throws(() => execute(command, options), { status: 1 })
 })
 
+if (windows) test('Live Compact respects the last PowerShell result after a native command', ctx => {
+  const { home, hook } = fixture(ctx)
+  for (const [original, status] of [
+    ["cmd.exe /d /c exit 0\nWrite-Error 'failed' -ErrorAction SilentlyContinue", 1],
+    ["cmd.exe /d /c exit 7\nWrite-Output 'recovered'", 0],
+    ["Write-Output 'start'\ncmd.exe /d /c exit 7", 1],
+  ]) {
+    const wrapped = hook('PreToolUse', {
+      tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command: original },
+    }).hookSpecificOutput.updatedInput.command
+    for (const command of [original, wrapped]) {
+      if (status) assert.throws(() => execute(command, { cwd: home }), { status })
+      else assert.equal(execute(command, { cwd: home, encoding: 'utf8' }).trim(), 'recovered')
+    }
+  }
+})
+
 test('native compaction retains evidence and presents the checkpoint once', ctx => {
   const { home, hook, recall, runtime } = fixture(ctx)
   mkdirSync(join(home, 'sessions'))

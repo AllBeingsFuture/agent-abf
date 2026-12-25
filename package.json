@@ -8,7 +8,7 @@
   "type": "module",
   "main": "build/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.desktop.json && tsc --noEmit -p tsconfig.json && vite build --base=./",
+    "build": "node scripts/build-windows-job.mjs && tsc -p tsconfig.desktop.json && tsc --noEmit -p tsconfig.json && vite build --base=./",
     "start": "npm run build && node scripts/bundle-mempalace.mjs && node scripts/prepare-electron.mjs && electron .",
     "test": "npm run build && node --test tests/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs",

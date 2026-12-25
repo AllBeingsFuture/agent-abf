@@ -76,6 +76,8 @@ The UI suite uses temporary profiles, mock adapter packages, a local web server 
 
 ### Windows x64
 
+The Windows build uses the .NET Framework 4.x compiler included with Windows to build a small process launcher. It keeps each adapter, preview and workspace command in its own Windows job. Cross-packaging the Windows installer on macOS requires Mono (`mcs`); normal Mac builds do not.
+
 The offline CLI tests use Git for Windows and Windows PowerShell to launch mock commands. Some file tests require permission to create symbolic links. Run `node scripts/bundle-mempalace.mjs` before `npm test` to include the local semantic search test.
 
 Run `npm run test:windows` to check the window, workspaces, teams, usage and memory with isolated profiles. Set `ABF_WINDOWS_SCALE` to `1`, `1.25` or `1.5` to test a specific display scale.

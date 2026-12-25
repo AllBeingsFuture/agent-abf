@@ -1,8 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { configureChannel, type ChannelConnection } from './channels.js'
-import { stopGroup } from './children.js'
+import { groupFile, stopGroup, windowsJob } from './children.js'
 import { delimiter, dirname, join } from 'node:path'
-import { cliPath, macPath } from './discovery.js'
+import { cliPath, macPath, windowsCodexScript } from './discovery.js'
 export { macPath } from './discovery.js'
 import { Readable, Writable } from 'node:stream'
 import {
@@ -95,7 +95,13 @@ export class Link {
     const file = cliPath(agent.id, env.PATH)
     if (file) {
       env.PATH = dirname(file) + delimiter + env.PATH
-      env[agent.id === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH'] = file
+      if (agent.id === 'claude') env.CLAUDE_CODE_EXECUTABLE = file
+      else if (windowsCodexScript(file)) {
+        // The adapter starts CODEX_PATH directly. Its JS shebang would need a PATH node.exe.
+        env.CODEX_PATH = windowsJob
+        env.RELAY_CODEX_HOST = host
+        env.RELAY_CODEX_JS = file
+      } else env.CODEX_PATH = file
     }
     if (agent.id === 'codex') {
       if (channel) configureChannel(env, channel)
@@ -105,7 +111,7 @@ export class Link {
         if (this.compact.config) env.CODEX_CONFIG = this.compact.config
       }
     }
-    this.child = spawn(host, [entry], {
+    this.child = spawn(groupFile(host, env), [entry], {
       cwd,
       env,
       stdio: 'pipe',

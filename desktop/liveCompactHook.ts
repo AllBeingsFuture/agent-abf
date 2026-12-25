@@ -38,7 +38,8 @@ if (operation === 'freeze') {
 function powershellScript(value: string) {
   // Parse the original script separately: using and param must precede any
   // statements. Check $? inside the block, before dot-sourcing resets it.
-  const source = Buffer.from(value, 'base64').toString() + '\nif (!$? -and $null -eq $LASTEXITCODE) { exit 1 }'
+  // A previous native command can leave a stale exit code in either direction.
+  const source = Buffer.from(value, 'base64').toString() + '\nif ($?) { exit 0 }; if (!$LASTEXITCODE) { exit 1 }'
   const encoded = Buffer.from(source).toString('base64')
   // CLIXML progress records would change the line numbers used by archive recall.
   return "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" +
