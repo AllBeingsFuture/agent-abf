@@ -361,7 +361,7 @@ function NewTask({
           </button>
         </div>
         {draft ? <div className="ghImport">
-          {draft.source.repo} · {draft.source.sha ? '检出提交 ' + draft.source.sha.slice(0, 10) + ' 的独立快照，仅供本地处理' : '从项目本地分支创建工作区'}。
+          {draft.source.repo} · {draft.source.sha ? '从提交 ' + draft.source.sha.slice(0, 10) + ' 创建独立工作区' : '从项目本地分支创建工作区'}。
           请先核对外部代码、描述及日志，确认可信后再启动 Agent。
         </div> : <><label>
           本地项目
