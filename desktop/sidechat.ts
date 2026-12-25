@@ -2,7 +2,8 @@ import { enhancementInstructions } from './modelEnhancement.js'
 import { validateQuotes } from './shared.js'
 import { prompts, withQuotes } from './prompts.js'
 import { browserReply } from './browserCompletion.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Link, deadline } from './acp.js'
@@ -117,7 +118,8 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
     if (!job.turn.reply.trim()) throw Error('未收到侧聊回复。')
   } finally {
     job.link?.close()
-    rmSync(cwd, { recursive: true, force: true })
+    // Windows can keep the session directory locked until the adapter exits.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 6 })
   }
 }
 

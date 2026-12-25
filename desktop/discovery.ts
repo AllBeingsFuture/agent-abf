@@ -2,7 +2,7 @@ import { parse } from 'smol-toml'
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, normalize } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import type { LocalCli } from './shared.js'
 
 type Spec = { id: string; name: string; override?: string; alias?: string; pathOnly?: boolean }
@@ -50,6 +50,12 @@ function versions(root: string, preferred = '') {
 }
 
 export function macPath(home = homedir(), env = process.env) {
+  if (process.platform === 'win32') {
+    const dirs = [...(env.PATH || '').split(delimiter), join(home, '.local', 'bin')]
+    return [...new Set(dirs.filter(isAbsolute).map(normalize).filter(dir =>
+      !dir.toLowerCase().includes(sep + 'node_modules' + sep + '.bin') && dir.toLowerCase() !== process.cwd().toLowerCase()
+    ))].join(delimiter)
+  }
   const nvm = env.NVM_DIR || join(home, '.nvm')
   let preferred = ''
   try {
@@ -85,22 +91,22 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   if (!spec) return
   const override = spec.override && env[spec.override]
   if (override && isAbsolute(override)) return executable(override) ? override : undefined
-  const dirs = path.split(':').filter(isAbsolute)
+  const dirs = path.split(delimiter).filter(isAbsolute)
   if (id === 'claude') dirs.push(join(home, '.claude/local'))
   if (id === 'opencode') dirs.push(join(home, '.opencode/bin'))
-  return dirs.map((dir) => join(dir, id)).find(executable) ??
-    (spec.alias ? dirs.map(dir => join(dir, spec.alias!)).find(executable) : undefined)
+  const find = (name: string) => dirs.map(dir => join(dir, process.platform === 'win32' ? name + '.exe' : name)).find(executable)
+  return find(id) ?? (spec.alias ? find(spec.alias) : undefined)
 }
 
 function unverified(spec: Spec, file: string) {
-  return !!spec.pathOnly || !!spec.alias && file.endsWith('/' + spec.alias)
+  return !!spec.pathOnly || !!spec.alias && basename(file, process.platform === 'win32' ? '.exe' : '') === spec.alias
 }
 
 function query(file: string, args: string[], path: string, cwd: string) {
   return new Promise<string>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + ':' + path }
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + delimiter + path }
     delete env.NODE_OPTIONS
-    execFile(file, args, { cwd, env, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32768 },
+    execFile(file, args, { cwd, env, windowsHide: true, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32768 },
       (err, stdout, stderr) => {
         if (err && err.code !== 1) return resolve('')
         resolve(stdout.trim() || stderr.trim())

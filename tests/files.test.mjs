@@ -20,6 +20,7 @@ test('browse, preview, edit and detect conflicting changes', async (ctx) => {
   const path = 'docs/start.md'
   const target = join(t.cwd, path)
   await writeFile(target, 'Hello', { mode: 0o755 })
+  const originalMode = (await stat(target)).mode & 0o777
   await writeFile(join(t.cwd, 'file.bin'), Buffer.from([0]))
   assert.equal((await files('fileList', t, {})).rows[0].path, 'docs')
   assert.equal((await files('fileRead', t, { path: 'file.bin' })).type, 'external')
@@ -27,7 +28,7 @@ test('browse, preview, edit and detect conflicting changes', async (ctx) => {
   const first = await files('fileRead', t, { path })
   assert.equal(first.text, 'Hello')
   const next = await files('fileSave', t, { path, version: first.version, text: '世界' })
-  assert.equal((await stat(target)).mode & 0o777, 0o755)
+  assert.equal((await stat(target)).mode & 0o777, originalMode)
   assert.equal((await files('fileRead', t, { path })).version, next.version)
   await assert.rejects(files('fileSave', t, { path, version: first.version, text: 'stale' }))
   assert.equal(await readFile(target, 'utf8'), '世界')
@@ -62,7 +63,7 @@ test('workspace mentions enumerate local names and skill entry points without re
   const t = await fixture(ctx)
   for (const path of ['src/Order Page.tsx', 'README.md', '.agents/skills/check/SKILL.md', '.codex/skills/demo/SKILL.md',
     '.claude/skills/nested/data.json', '.codex/config.toml', '.git/config', 'src/.env', 'node_modules/ignored.js',
-    'build/private.txt', 'bad\nname.txt']) {
+    'build/private.txt', ...(process.platform === 'win32' ? [] : ['bad\nname.txt'])]) {
     await mkdir(join(t.cwd, path, '..'), { recursive: true })
     await writeFile(join(t.cwd, path), 'private file content')
   }

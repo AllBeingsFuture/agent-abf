@@ -1,3 +1,4 @@
+import { windowSize } from './windowSize.js'
 import { Engine } from './engine.js'
 import { pendingStops } from './children.js'
 import { PreviewAgent } from './previewAgent.js'
@@ -8,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { replyFileAction, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
@@ -19,6 +20,7 @@ process.umask(0o077)
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
+const windows = process.platform === 'win32'
 const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
@@ -32,6 +34,7 @@ let previews: Previews
 let lock: DatabaseSync
 let quitting = false
 app.setName('abf')
+if (windows) app.setAppUserModelId('local.abf.relay')
 if (!app.isPackaged && process.env.RELAY_DATA) app.setPath('userData', process.env.RELAY_DATA)
 else if (!app.commandLine.hasSwitch('user-data-dir')) {
   // Reuse existing installations without moving their databases or workspaces.
@@ -47,13 +50,12 @@ function show() {
   }
   win = new BrowserWindow({
     icon: appIcon,
-    width: 1030,
-    height: 650,
+    ...windowSize(windows ? screen.getPrimaryDisplay().workAreaSize : undefined),
     center: true,
-    minWidth: 1030,
-    minHeight: 650,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 19, y: 20 },
+    titleBarStyle: windows ? 'hidden' : 'hiddenInset',
+    ...(windows
+      ? { titleBarOverlay: { color: '#f3f5fa', symbolColor: '#24252a', height: 40 }, autoHideMenuBar: true }
+      : { trafficLightPosition: { x: 19, y: 20 } }),
     backgroundColor: '#f7f8fa',
     show: false,
     webPreferences: {
@@ -64,6 +66,7 @@ function show() {
       webviewTag: false,
     },
   })
+  if (windows) win.setMenuBarVisibility(false)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   const appUrl = pathToFileURL(index).href
@@ -109,6 +112,17 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (windows && op === 'windowMenu') {
+    Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 40 })
+    return
+  }
+  if (op === 'windowTheme') {
+    if (d?.theme !== 'light' && d?.theme !== 'dark') throw Error('无效的窗口主题。')
+    if (windows) win.setTitleBarOverlay(d.theme === 'dark'
+      ? { color: '#191c23', symbolColor: '#e8e8ed' }
+      : { color: '#f3f5fa', symbolColor: '#24252a' })
+    return
+  }
   if (op === 'memPalace' && ((d.action === 'mine' && d.op === 'directory') || (d.action === 'graph' && d.op === 'import'))) {
     const result = await dialog.showOpenDialog(win, d.action === 'mine'
       ? { title: '预览要挖掘的目录', properties: ['openDirectory'] }
@@ -120,8 +134,12 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     if (settings?.enabled === false) throw Error('请先开启任务完成通知。')
     return sendNotification('测试通知', '任务完成时会在这里显示会话标题。', settings?.sound !== false, activateNotification)
   }
-  if (op === 'openNotificationSettings')
-    return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+  if (op === 'openNotificationSettings') {
+    if (windows) return shell.openExternal('ms-settings:notifications')
+    if (process.platform === 'darwin')
+      return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+    throw Error('请在系统设置中打开通知设置。')
+  }
   if (op === 'preview') return previews.command(win, d)
   if (op === 'speech') return speech.command(d, frame => e.senderFrame?.send('relay:speech', d.id, frame))
   if (op === 'openReplyLink') {
@@ -134,7 +152,9 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     const { full, directory } = await send('replyPath', { id: task.id, path }).catch(() => {
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
-    const action = d.quickLook ? 'quickLook' : replyFileAction(path, directory)
+    const kind = replyFileAction(path, directory)
+    const openMedia = process.platform !== 'darwin' && (kind === 'image' || kind === 'video')
+    const action = d.quickLook ? (openMedia ? 'open' : 'quickLook') : kind
     if (action === 'image' || action === 'video')
       return { kind: action, path, src: pathToFileURL(full).href } satisfies ReplyMedia
     if (action === 'open' || action === 'run') {
@@ -142,7 +162,8 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       if (error) throw Error('无法打开 ' + basename(full) + '：' + error)
       return
     }
-    if (!win.isDestroyed()) win.previewFile(full, basename(full))
+    if (process.platform !== 'darwin') shell.showItemInFolder(full)
+    else if (!win.isDestroyed()) win.previewFile(full, basename(full))
     return
   }
   if (op === 'fileReferences') return send(op, { id: d.id })

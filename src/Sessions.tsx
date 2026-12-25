@@ -1,3 +1,4 @@
+import { isWindows, metaGap } from './platform'
 import { useState } from 'react'
 import { Archive, ArchiveRestore, Trash2, X } from 'lucide-react'
 import type { CleanupRow, State, Task } from '../desktop/shared'
@@ -42,7 +43,7 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
   }
   return <div className="archiveCleanup">
     <div className="row">
-      <span className="spacer">归档工作区 · {candidates.length}</span>
+      <span className="spacer">归档工作区{metaGap}{candidates.length}</span>
       {candidates.length > 50 && <>
         <button disabled={!start || busy} onClick={() => { page(start - 50); report(undefined) }}>上一批</button>
         <span>{start + 1}–{start + batch.length}</span>
@@ -58,8 +59,8 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
         <label className="row" key={row.id}>
           <input type="checkbox" disabled={!eligible || busy} checked={selected.includes(row.id)}
             onChange={e => choose(e.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))}/>
-          <span>AG-{task.seq} · {task.title}<small className={row.status}>
-            {row.status === 'released' ? '已清理' : eligible ? '可清理 · ' + task.branch : row.reason || '工作区已变化'}
+          <span>AG-{task.seq}{metaGap}{task.title}<small className={row.status}>
+            {row.status === 'released' ? '已清理' : eligible ? (isWindows ? '可清理 ' : '可清理 · ') + task.branch : row.reason || '工作区已变化'}
           </small></span>
         </label>
       ))}
@@ -87,7 +88,10 @@ function ArchivedSession({ t, call, open, state, project }: Props & { t: Task; p
         if (await run('restore')) open({ ...t, archived: false, folded: false })
       }}>
         <strong title={t.title}>{t.title}</strong>
-        <span>{project && project + ' · '}AG-{t.seq} · {phases[t.phase]} · {new Date(t.archivedAt ?? t.updated).toLocaleDateString()}</span>
+        {isWindows ? <span className="archiveMeta" title={'AG-' + t.seq}>
+          {project && <span>{project}</span>}<span>AG-{t.seq}</span><span>{phases[t.phase]}</span>
+          <time>{new Date(t.archivedAt ?? t.updated).toLocaleDateString()}</time>
+        </span> : <span>{project && project + ' · '}AG-{t.seq} · {phases[t.phase]} · {new Date(t.archivedAt ?? t.updated).toLocaleDateString()}</span>}
         {expiry && <span>{expiry <= Date.now() ? '已到期，等待清理' : '预计删除于 ' + expiryDate.format(expiry)}</span>}
       </button>
       <button title="取消归档" onClick={() => run('restore')}><ArchiveRestore size={16} />取消归档</button>
@@ -145,7 +149,7 @@ export function ArchiveSettings({ state, call, open }: Props) {
     </div>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} project={projects.get(t.project)} call={call} open={open} />)}
     {!visible.length && <div className="emptyArchive"><Archive size={28} /><h3>暂无归档会话</h3>
-      <p>归档的项目会话和独立聊天会显示在这里。</p></div>}
+      {!isWindows && <p>归档的项目会话和独立聊天会显示在这里。</p>}</div>}
   </>
 }
 
@@ -154,11 +158,11 @@ export function Sessions({ state, open, call, scope, close }: Props & { scope: s
   const visible = state.tasks.filter(t => t.project === scope && (t.archived || t.folded)).sort(recentFirst)
   return <div className="page sessions">
     <div className="row">
-      <h2 className="spacer">已归档会话 · {name}</h2>
+      <h2 className="spacer">已归档会话{metaGap}{name}</h2>
       <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
-    <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录和附件，取消归档可停止计时。'
-      : '当前永久保留，可在设置中开启自动删除。'}点击会话名称可取消归档并打开。</p>
+    {(!isWindows || state.archiveRetention) && <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录和附件，取消归档可停止计时。'
+      : '当前永久保留，可在设置中开启自动删除。'}{!isWindows && '点击会话名称可取消归档并打开。'}</p>}
     <Cleanup tasks={visible} call={call}/>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} open={task => { close(); open(task) }} call={call} />)}
     {!visible.length && <div className="blank">暂无归档</div>}

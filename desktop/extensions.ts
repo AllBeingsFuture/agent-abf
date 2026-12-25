@@ -4,7 +4,7 @@ import {
   readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, parse as parsePath, posix, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { applyEdits, modify } from 'jsonc-parser'
 import { parse } from 'smol-toml'
@@ -132,9 +132,10 @@ export function extensions(project: Project | undefined, d: any) {
     const custom = global && (path.startsWith('.codex/') ? process.env.CODEX_HOME
       : path.startsWith('.claude') ? process.env.CLAUDE_CONFIG_DIR : undefined)
     if (!custom) return { root, path, label: (global ? '~/' : '') + path }
-    if (!isAbsolute(custom) || custom === '/') throw Error('Agent 配置目录必须是有效的绝对路径。')
+    if (!isAbsolute(custom) || custom === parsePath(custom).root) throw Error('Agent 配置目录必须是有效的绝对路径。')
     const label = join(custom, path.replace(/^\.(codex|claude)\//, ''))
-    return { root: '/', path: label.slice(1), label }
+    const volume = parsePath(label).root
+    return { root: volume, path: label.slice(volume.length).split(sep).join('/'), label }
   }
   if (d.action === 'list') {
     const skills: string[] = []
@@ -148,7 +149,7 @@ export function extensions(project: Project | undefined, d: any) {
         if (!dir) continue
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
           if (!entry.isDirectory() || !skillName.test(entry.name)) continue
-          const path = join(base, entry.name, 'SKILL.md')
+          const path = posix.join(base, entry.name, 'SKILL.md')
           if (lstatSync(join(dir, entry.name, 'SKILL.md'), { throwIfNoEntry: false })?.isFile()) {
             labels[path] = join(dirPath.label, entry.name, 'SKILL.md')
             skills.push(path)
@@ -182,7 +183,7 @@ export function extensions(project: Project | undefined, d: any) {
   const target = join(file.root, file.path)
   const shared = global && !skill
   const max = shared ? sharedLimit : limit
-  folder(file.root, dirname(file.path))
+  folder(file.root, posix.dirname(file.path))
   const before = read(target, max)
   if (d.action === 'read') {
     const text = shared && before.version ? globalMcp(path, before.text) : before.text
@@ -202,7 +203,7 @@ export function extensions(project: Project | undefined, d: any) {
     const previous = before.version ? config(path, before.text).other : {}
     if (!isDeepStrictEqual(previous, next.other)) throw Error('此处仅允许更改 MCP 服务配置。')
   }
-  folder(file.root, dirname(file.path), true)
+  folder(file.root, posix.dirname(file.path), true)
   const tmp = join(dirname(target), '.abf-' + randomUUID())
   const fd = openSync(tmp, 'wx', before.mode)
   try {

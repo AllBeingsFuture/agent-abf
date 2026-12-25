@@ -69,7 +69,7 @@ try {
   await page.getByTitle('收起侧聊').click()
   await workspaceView(page, '产物')
   await page.locator('.fileRow', { hasText: 'report.md' }).click()
-  assert.equal(await page.getByLabel('report.md', { exact: true }).inputValue(), readFileSync(join(task.cwd, 'report.md'), 'utf8'))
+  assert.equal(await page.getByLabel('report.md', { exact: true }).inputValue(), readFileSync(join(task.cwd, 'report.md'), 'utf8').replace(/\r\n?/g, '\n'))
   assert.equal(await page.locator('.fileBar .collectFile').count(), 0)
   assert.equal((await call('state')).tasks.length, 1)
   const checkStartBranch = async restored => {
@@ -83,6 +83,7 @@ try {
     await page.keyboard.press('Escape')
   }
   await call('workflow', { project, workflow: { baseBranch: task.branch } })
+  await page.locator('.sidebarSession').hover()
   await page.locator('.sessionMore').click()
   await page.locator('.sidebarSession :popover-open').getByText('归档会话').click()
   await checkStartBranch(false)

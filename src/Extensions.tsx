@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import { useEffect, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { Project } from '../desktop/shared'
@@ -117,7 +118,7 @@ function ExtensionEditor({ project, call, children }: Props & { children: ReactN
       ) : inventory && <>
         {saved && <p role="status">已保存 {saved}</p>}
         {!!inventory.warnings.length && <div className="error">无法读取或解析 {inventory.warnings.map(label).join('、')}</div>}
-        <strong>技能 · {inventory.skills.length}</strong>
+        <strong>技能{metaGap}{inventory.skills.length}</strong>
         {inventory.skills.map((path) => (
           <div className="row extItem" key={path}>
             <code>{label(path)}</code>
@@ -128,7 +129,7 @@ function ExtensionEditor({ project, call, children }: Props & { children: ReactN
           <div className="row extItem">
             <select aria-label="技能目录" value={base} onChange={(e) => setBase(e.target.value)}>
               {inventory.roots.map(dir => <option key={dir} value={dir}>
-                {dir === '.claude/skills' ? 'Claude Code' : 'Codex'} · {label(dir)}
+                {dir === '.claude/skills' ? 'Claude Code' : 'Codex'}{metaGap}{label(dir)}
               </option>)}
             </select>
             <input aria-label="技能名称" placeholder="技能名，如 review-code" value={name} onChange={(e) => setName(e.target.value)} />

@@ -2,13 +2,13 @@
 
 ![abf — One request, two agents working in parallel](media/abf-cover.jpg)
 
-abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Claude Code through the Agent Client Protocol (ACP). The main process owns the local SQLite database, tasks, schedules and GitHub polling. Closing the main window quits the app.
+abf is an Electron coding workbench for Apple Silicon Macs and Windows x64. It runs Codex and Claude Code through the Agent Client Protocol (ACP). The main process owns the local SQLite database, tasks, schedules and GitHub polling. Closing the main window quits the app.
 
 ## Getting started
 
-> **Codex runs with Full Access by default on new project tasks.** It can use the network, run commands without individual approval, and read or write files outside the workspace wherever your macOS account has access. Use this mode only for trusted tasks. Task details and code may be sent to the services you select.
+> **Codex runs with Full Access by default on new project tasks.** It can use the network, run commands without individual approval, and read or write files outside the workspace wherever your user account has access. Use this mode only for trusted tasks. Task details and code may be sent to the services you select.
 
-1. Open `abf.app`. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
+1. Open abf. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
 2. Open **设置 → Agent 管理** to sign in or check a connection. Expand the agent to see the local CLI path and adapter capabilities. Other detected CLIs are listed for reference.
 3. Select **新建任务** from the project's **…** menu in the sidebar. Check the project, branch, agent, permissions and optional commands. Press **Return** in the description field to start or **Shift + Return** for a new line. With no text or images, abf opens the workspace and waits for your first message before running setup or contacting the agent.
 4. Use the sidebar to open a session. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
@@ -56,7 +56,7 @@ Click the square stop button in the composer to interrupt a running task. Stoppi
 
 ## Development and testing
 
-The development environment uses Node.js 24, npm 11, and Git on an Apple Silicon Mac. Run these commands from the repository root.
+The development environment uses Node.js 24, npm 11, and Git on an Apple Silicon Mac or Windows x64. Run these commands from the repository root.
 
 ```sh
 npm ci
@@ -73,6 +73,12 @@ npm start
 | `npm run install:mac` | Builds the package and installs it in place with macOS administrator approval. |
 
 The UI suite uses temporary profiles, mock adapter packages, a local web server and a simulated GitHub CLI. It exercises the Electron window, IPC, agent settings, editor, teams, schedules, preview, archives, and shutdown. The packaging script includes compiled modules for the current desktop sources and excludes local test profiles.
+
+### Windows x64
+
+Run `npm run test:windows` to check the desktop window, workspaces, teams, usage and memory with isolated profiles. Run `npm run package:win` to create the unsigned `release/abf-Setup.exe` installer. Set `ABF_PACKAGE_OUT` to change the output directory. Quit abf before upgrading. The default data directory is `%APPDATA%\abf`.
+
+Use **+** beside a project to start a task. The same three modes are available on both platforms: **自动编排**, **单 Agent 执行** and **自定义团队**. Use **Ctrl + S** to save an edited file on Windows.
 
 ### Installing and upgrading on macOS
 
@@ -133,7 +139,7 @@ The four team presets cover full-stack work, UI improvements, fixes and refactor
 
 For Git projects, you can specify one setup command, such as `npm ci`. It runs in each executor’s workspace before the first turn and times out after five minutes. If it fails, edit the command or clear it to skip setup, then send a new instruction.
 
-The command runs under your macOS account and can modify files even when the agent has read-only access. Use it only with trusted repositories and branches.
+The command runs under your user account and can modify files even when the agent has read-only access. Use it only with trusted repositories and branches.
 
 ## Everyday use
 
@@ -202,7 +208,7 @@ Open **Side Chat** from the title bar to keep questions and answers separate fro
 
 ### Tests and automatic fixes
 
-You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your macOS account, with a five-minute timeout. A local failure is reported in the conversation. Expand **查看测试输出** in the conversation to inspect the output. The app does not send it back for automatic repair.
+You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your user account, with a five-minute timeout. A local failure is reported in the conversation. Expand **查看测试输出** in the conversation to inspect the output. The app does not send it back for automatic repair.
 
 You can enable responses to CI failures, PR review feedback, and merge conflicts independently. abf checks open PRs about every two minutes. Archiving a session stops PR polling and new automatic repairs. Workspace cleanup checks the linked PR again and skips the workspace if the PR is open or its status cannot be verified. Automatic follow-up requires a clean workspace and matching branch and commit. Duplicate feedback is skipped. Conflict handling is limited to editing ordinary files or suggesting changes.
 

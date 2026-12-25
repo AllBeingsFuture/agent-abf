@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import { useState } from 'react'
 import { ArrowUpRight, GitPullRequest, Search } from 'lucide-react'
 import type { Project, Task } from '../desktop/shared'
@@ -62,7 +63,7 @@ export function TrackedPulls({ tasks, projects, open }: {
           <strong title={pr.url}>{repo} #{pr.number}</strong>
           <span className={'tag c' + (issue ? 0 : ready || pr.state === 'MERGED' ? 3 : 2)}>{title}</span>
           <div className="spacer" />
-          <small>{stale && '可能过期 · '}{pr.checkedAt ? new Date(pr.checkedAt).toLocaleString('zh-CN') : '尚未同步'}</small>
+          <small>{stale && '可能过期' + metaGap}{pr.checkedAt ? new Date(pr.checkedAt).toLocaleString('zh-CN') : '尚未同步'}</small>
           <button title="在 GitHub 打开此 PR" onClick={() => void window.relay.call('pr', { id: list[0].id })}>
             <ArrowUpRight size={15} />
           </button>
@@ -74,7 +75,7 @@ export function TrackedPulls({ tasks, projects, open }: {
           {(pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY') && <span className="gh-failed">合并冲突</span>}
         </div>
         {list.map(t => <button key={t.id} title={t.title} className="trackedTask" onClick={() => open(t)}>
-          <span>{names.get(t.project)} · AG-{t.seq} · {t.title}</span>
+          <span>{names.get(t.project)}{metaGap}AG-{t.seq}{metaGap}{t.title}</span>
           <small>{t.prTracking ? '仅跟踪状态' : phases[t.phase]}</small>
         </button>)}
       </div>

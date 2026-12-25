@@ -1,3 +1,4 @@
+import { isWindows } from '../platform'
 import { useState } from 'react'
 import type { State } from '../../desktop/shared'
 import { enhancementModels } from '../../desktop/modelEnhancement'
@@ -44,12 +45,12 @@ export function ModelEnhancementSettings({ state, call }: Props) {
     <div className="settingRow">
       <div>
         <h3>启用模型增强</h3>
-        <p>让选中的 Codex 模型核对任务要求和验证结果。从下一轮开始生效，关闭后保留选择。</p>
+        <p>从下一轮起，所选模型会核对任务要求和验证结果。关闭后保留选择。</p>
       </div>
       <input type="checkbox" role="switch" aria-label="启用模型增强" checked={enabled}
         disabled={saving} onChange={e => save('modelEnhancement', { enabled: e.target.checked })} />
     </div>
-    {enhancementModels(state).map(({ id, name }) => (
+    {(!isWindows || enabled) && enhancementModels(state).map(({ id, name }) => (
       <div className="settingRow" key={id}>
         <h3 title={id} style={{ overflowWrap: 'anywhere' }}>{name}</h3>
         <input type="checkbox" role="switch" aria-label={name} checked={enabled && models.includes(id)}

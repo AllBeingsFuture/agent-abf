@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronRight, MonitorCheck } from 'lucide-react'
+import { ChevronRight, FileText, Files, MonitorCheck, CircleAlert, CircleDashed } from 'lucide-react'
+import { editPath, toolAction, toolInfo } from './ToolGroup'
+import { isWindows } from './platform'
 import { browserReply } from '../desktop/browserCompletion'
 import type { Message, Task, TurnTiming } from '../desktop/shared'
 
@@ -66,13 +68,87 @@ function Elapsed({ started, finished }: TurnTiming) {
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor(seconds / 60) % 60
   return <>用时 {hours > 0 && hours + '小时 '}{minutes > 0 && minutes + '分钟 '}
-    {finished != null && !seconds ? '<1' : seconds % 60}秒</>
+    {(isWindows || finished != null) && !seconds ? '<1' : seconds % 60}秒</>
 }
 
-export function TurnWork({ timing, expanded, children }: {
-  timing?: TurnTiming; expanded: boolean; children: ReactNode[]
+type Edit = NonNullable<Message['toolEdits']>[number]
+type ChangedFile = { local?: string; stats?: Edit['stats'] }
+
+export function turnActivity(task: Task, from: number, end: number, latest: boolean, live: boolean) {
+  const files = new Map<string, ChangedFile>()
+  let tools = 0, failed = 0, currentTool: Message | undefined
+  for (let i = from; i < end; i++) {
+    const message = task.messages[i]
+    if (message.role !== 'tool') continue
+    const { status } = toolInfo(message)
+    tools++
+    if (status === '失败') failed++
+    if (live && (status === '执行中' || status === '准备中')) currentTool = message
+    if (message.toolKind !== 'edit' || status !== '完成') continue
+    for (const edit of message.toolEdits ?? []) {
+      const { path, local } = editPath(edit.path, task.cwd)
+      if (!path) continue
+      // Separate edits to one path are not a net diff. Avoid reporting misleading totals.
+      const key = local || path
+      files.set(key, { local, stats: files.has(key) ? undefined : edit.stats })
+    }
+  }
+  const steps = latest ? (task.progress?.length ? task.progress : task.plans?.findLast(p => p.entries?.length)?.entries) : undefined
+  const done = steps?.filter(s => s.status === 'completed').length ?? 0
+  const current = live && (task.testRun?.status === 'running' ? '正在运行测试' :
+    steps?.find(s => s.status === 'in_progress')?.content || (currentTool ? toolAction(currentTool) :
+      task.messages[end - 1]?.role === 'agent' ? '正在回复' : '正在思考'))
+  return { tools, failed, files, steps, done, current, live, waiting: latest && task.questions.length > 0 }
+}
+
+type Activity = ReturnType<typeof turnActivity>
+
+export function TurnFiles({ files, open }: { files: Activity['files']; open: (path: string) => void }) {
+  const rows = [...files]
+  return <details className="turnFiles">
+    <summary><Files size={15}/>已修改 {files.size} 个文件<ChevronRight size={14}/></summary>
+    {rows.map(([name, { local, stats }]) => {
+      const content = <><FileText size={14}/><span>{name}</span>
+        {stats && <small><ins>+{stats.added}</ins><del>−{stats.removed}</del></small>}</>
+      return local ? <button key={name} title={'打开 ' + name} onClick={() => open(local)}>{content}</button>
+        : <div key={name} title={name}>{content}</div>
+    })}
+  </details>
+}
+
+function WorkLabel({ activity, elapsed }: { activity: Activity; elapsed: ReactNode }) {
+  const { current, steps, done, live, tools, failed } = activity
+  const label = current || (live ? '正在思考' : tools ? `${tools} 次操作` : '执行记录')
+  return <>
+    <ChevronRight size={14} />
+    <span className="workLabel" role={live ? 'status' : undefined} title={label}>{label}</span>
+    {live && !!steps?.length && <span className="workSteps">
+      <progress max={steps.length} value={done} aria-label="已完成步骤" />{done}/{steps.length}
+    </span>}
+    {failed > 0 && <span className="workWarning" title="展开查看未成功的工具调用"><CircleAlert size={13}/>{failed} 次失败</span>}
+    {elapsed && <span className="workDuration">{elapsed}</span>}
+  </>
+}
+
+export function TurnWork({ timing, expanded, children, activity }: {
+  timing?: TurnTiming; expanded: boolean; children: ReactNode[]; activity?: Activity
 }) {
-  const elapsed = timing && (!timing.interrupted || timing.finished != null) && <Elapsed {...timing} />
+  const elapsed = timing && (!timing.interrupted || timing.finished != null) &&
+    (!activity || activity.live || timing.finished != null) && <Elapsed {...timing} />
+  if (activity) {
+    const showTime = activity.live || (timing?.finished != null && timing.finished - timing.started >= 1000)
+    if (!children.length) return activity.live ? <div className="turnTime thinking">
+      <CircleDashed size={15}/><span role="status">{activity.current || '正在思考'}</span>
+      {elapsed && <span className="workDuration">{elapsed}</span>}
+    </div> : null
+    // Reset a manually expanded live log once when its final answer arrives.
+    return <details key={timing?.finished} className="turnWork" open={expanded && !activity.waiting}>
+      <summary className={'turnTime' + (activity.live ? ' thinking' : '')}>
+        <WorkLabel activity={activity} elapsed={showTime && elapsed}/>
+      </summary>
+      {children}
+    </details>
+  }
   if (!children.length) return elapsed && <div className="turnTime">{elapsed}</div>
   return <details className="turnWork" open={expanded}>
     <summary className="turnTime">{elapsed || '执行过程'}<ChevronRight size={15} /></summary>

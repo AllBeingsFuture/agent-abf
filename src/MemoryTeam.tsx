@@ -1,9 +1,14 @@
+import { isWindows, metaGap } from './platform'
 import { useEffect, useState } from 'react'
 import { Copy, Radio, RefreshCw } from 'lucide-react'
 import type { TeamEvent, TeamState } from '../desktop/memoryTypes'
 import type { MemoryEntry } from '../desktop/shared'
 import { drafts } from './prompts'
 import type { ModuleProps } from './MemoryGraph'
+
+function revealSnapshot(el: HTMLDivElement | null) {
+  el?.scrollIntoView({ block: 'nearest' })
+}
 
 const kinds = { message: '消息', task: '任务', ack: '回执', patch: '补丁', artifact: '附件', memory: '记忆快照' }
 const blank = {
@@ -115,8 +120,8 @@ export function MemoryTeam({
         <h3>{current?.label || '分布式协作'}</h3>
         <span>
           {team?.mode === 'host' ? '正在主持' : team?.mode === 'guest' ? '已加入' : '离线'}
-          {online && ' · ' + team.peers + ' 台设备直连'}
-          {team?.last ? ' · 最近同步 ' + new Date(team.last).toLocaleTimeString() : ''}
+          {online && metaGap + team.peers + ' 台设备直连'}
+          {team?.last ? metaGap + '最近同步 ' + new Date(team.last).toLocaleTimeString() : ''}
         </span>
         {team?.mode === 'guest' && !team.invites.length && (
           <button className="secondary" disabled={busy} onClick={() => run('relay')}>
@@ -152,7 +157,7 @@ export function MemoryTeam({
                 </option>
                 {team.rooms.map(r => (
                   <option key={r.id} value={r.id}>
-                    {r.label} · {r.id.slice(0, 6)}
+                    {r.label}{metaGap}{r.id.slice(0, 6)}
                   </option>
                 ))}
               </select>
@@ -230,7 +235,7 @@ export function MemoryTeam({
             />
           </div>
           {source && (
-            <div className="mpInvite">
+            <div className="mpInvite" ref={isWindows ? revealSnapshot : undefined}>
               <p>发布到「{current.label}」后，其他成员会保留此版本。编辑或删除本机原文无法撤回已发内容。</p>
               <p className="mpSnippet">{source.content}</p>
               <div className="memoryBar">
@@ -256,6 +261,7 @@ export function MemoryTeam({
             </div>
           )}
           <form
+            hidden={isWindows && !!source}
             className="form"
             onSubmit={e => {
               e.preventDefault()
@@ -359,11 +365,11 @@ export function MemoryTeam({
             <article key={eventId(e)}>
               <div className="memoryBar">
                 <b>
-                  {kinds[e.kind]} · {e.author}
+                  {kinds[e.kind]}{metaGap}{e.author}
                   {e.recipient && ' → ' + e.recipient}
                 </b>
                 <span>
-                  {e.status} {e.topic} · {new Date(e.time).toLocaleString()}
+                  {e.status} {e.topic}{metaGap}{new Date(e.time).toLocaleString()}
                 </span>
                 <button onClick={() => show({ kind: '', query: '', thread: e.thread || eventId(e), offset: 0 })}>
                   相关记录
@@ -383,7 +389,7 @@ export function MemoryTeam({
                 </button>
               </div>
               <p className="mpSnippet">{e.body}</p>
-              {e.done && <p>验收条件 · {e.done}</p>}
+              {e.done && <p>验收条件{metaGap}{e.done}</p>}
               {e.kind === 'task' && (
                 <button
                   className="secondary"
@@ -399,7 +405,7 @@ export function MemoryTeam({
               )}
               {(e.branch || e.base) && (
                 <p>
-                  {e.branch} · {e.base}
+                  {e.branch}{metaGap}{e.base}
                 </p>
               )}
               {e.artifact && (

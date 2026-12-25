@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import { screenshotPrompt } from './prompts'
 import { DevServer } from './DevServer'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
@@ -273,7 +274,7 @@ export function Preview({ t, onAnnotate }: { t: Task; onAnnotate: Annotate }) {
           {url && !!state?.peers.length && <select title="并排预览" aria-label="并排预览" value=""
             disabled={busy} onChange={e => run('compare', { other: e.target.value })}>
             <option disabled value="">并排</option>
-            {state.peers.map(p => <option key={p.id} value={p.id}>AG-{p.seq} · {p.title}</option>)}
+            {state.peers.map(p => <option key={p.id} value={p.id}>AG-{p.seq}{metaGap}{p.title}</option>)}
           </select>}
           <button title="开发者工具" disabled={busy || !url} onClick={() => run('devtools')}><Braces /></button>
           <button title="关闭预览" disabled={busy || !url} onClick={() => run('close')}><X /></button>
@@ -319,7 +320,7 @@ export function Preview({ t, onAnnotate }: { t: Task; onAnnotate: Annotate }) {
             {panel === 'network' ? <>
               <button disabled={busy || !url} aria-pressed={!!seconds}
                 onClick={() => run('network', { enabled: !seconds })}>
-                {seconds ? '停止记录 · ' + seconds + ' 秒' : '开始记录 60 秒'}
+                {seconds ? '停止记录' + metaGap + seconds + ' 秒' : '开始记录 60 秒'}
               </button>
               <span>仅记录请求元数据</span>
             </> : <span>页面控制台</span>}
@@ -347,7 +348,7 @@ export function Preview({ t, onAnnotate }: { t: Task; onAnnotate: Annotate }) {
             <SquareTerminal />控制台{state?.console.length ? ' ' + state.console.length : ''}
           </button>
           <button aria-expanded={panel === 'network'} onClick={() => toggle('network')}>
-            <Network />网络{seconds ? ' · ' + seconds + 's' : ''}
+            <Network />网络{seconds ? metaGap + seconds + 's' : ''}
           </button>
         </div>
       </>}

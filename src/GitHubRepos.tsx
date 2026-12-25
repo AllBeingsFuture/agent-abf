@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Github, LoaderCircle, Lock, RefreshCw, Search, Star, X } from 'lucide-react'
@@ -95,7 +96,7 @@ export function GitHubRepos({ onOpen }: { onOpen: (projectId: string) => void })
   }
 
   return <>
-    <button className="ghCloneTrigger" aria-label="克隆仓库" title={login ? '克隆仓库 · @' + login : authError || '克隆仓库'}
+    <button className="ghCloneTrigger" aria-label="克隆仓库" title={login ? '克隆仓库' + metaGap + '@' + login : authError || '克隆仓库'}
       onClick={() => { dialog.current?.showModal(); setTab('mine'); void refresh(true) }}>
       <Github size={15} />克隆仓库
       {login && <span>@{login}</span>}

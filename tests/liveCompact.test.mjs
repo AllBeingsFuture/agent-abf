@@ -5,19 +5,30 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { Engine } from '../build/engine.js'
 import { compactStatus, compactTitle, freezeCompact, prepareCompact } from '../build/liveCompact.js'
+import { pendingStops } from '../build/children.js'
 import { offline } from './offline.mjs'
 
 const enabled = { enabled: true, preset: 'latest' }
 
+const windows = process.platform === 'win32'
+function execute(command, options) {
+  const shell = windows ? 'powershell.exe' : '/bin/sh'
+  const args = windows ? ['-NoProfile', '-NonInteractive', '-Command', command] : ['-c', command]
+  return execFileSync(shell, args, { ...options, timeout: 12000 })
+}
+
 function fixture(ctx, settings = enabled) {
   const home = mkdtempSync(resolve("build/compact 'sample-"))
-  ctx.after(() => rmSync(home, { recursive: true, force: true }))
+  ctx.after(async () => {
+    await pendingStops()
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 })
+  })
   const runtime = prepareCompact(process.execPath, { CODEX_HOME: home, CODEX_CONFIG: '{"model":"example"}' }, settings)
   const config = JSON.parse(runtime.config)
   const hook = (event, input = {}) => {
     const command = config.hooks[event][0].hooks[0].command
     const payload = { cwd: home, session_id: 'test', hook_event_name: event, ...input }
-    return JSON.parse(execFileSync('/bin/sh', ['-c', command], { cwd: home, input: JSON.stringify(payload) }))
+    return JSON.parse(execute(command, { cwd: home, input: JSON.stringify(payload) }))
   }
   const recall = (args, threadId = 'test') => {
     const { command, args: argv, env } = runtime.server
@@ -39,11 +50,11 @@ test('long output becomes a preview with session-scoped search and exact line re
   assert.equal(Object.keys(config.hooks.state).length, 7)
   const text = 'sample record\n'.repeat(4000) + 'distinctive line\n' + 'sample record\n'.repeat(4000)
   writeFileSync(join(home, 'output.log'), text)
-  const input = { tool_name: 'Bash', tool_input: { command: 'cat output.log' } }
+  const input = { tool_name: 'Bash', tool_input: { command: windows ? "[Console]::Write([IO.File]::ReadAllText('output.log'))" : 'cat output.log' } }
   assert.deepEqual(hook('PreToolUse', input), {})
   const before = () => hook('PreToolUse', { ...input, permission_mode: 'bypassPermissions' })
   const command = before().hookSpecificOutput.updatedInput.command
-  const preview = execFileSync('/bin/sh', ['-c', command], { cwd: home, encoding: 'utf8' })
+  const preview = execute(command, { cwd: home, encoding: 'utf8' })
   assert.ok(preview.length < text.length && !preview.includes('distinctive line'))
   const target = preview.match(/\[shadow:(ingress:[a-f0-9]+)\]/)[1]
   const find = { action: 'find', query: 'distinctive line' }
@@ -84,7 +95,7 @@ test('native compaction retains evidence and presents the checkpoint once', ctx 
 test('a selected preset reaches the runner without leaking app variables into the command', ctx => {
   const { home, hook } = fixture(ctx, { ...enabled, preset: 'paper-v1' })
   hook('UserPromptSubmit')
-  const original = `printf '%s' "user's command $ELECTRON_RUN_AS_NODE"`
+  const original = windows ? `[Console]::Write("user's command $env:ELECTRON_RUN_AS_NODE")` : `printf '%s' "user's command $ELECTRON_RUN_AS_NODE"`
   const command = hook('PreToolUse', {
     tool_name: 'Bash', permission_mode: 'bypassPermissions',
     tool_input: { command: original },
@@ -92,7 +103,7 @@ test('a selected preset reaches the runner without leaking app variables into th
   assert.equal(compactTitle(process.execPath, home, 'test', command), original)
   const other = command + " && echo 'other'"
   assert.equal(compactTitle(process.execPath, home, 'test', other), other)
-  const output = execFileSync('/bin/sh', ['-c', command], { cwd: home, encoding: 'utf8' })
+  const output = execute(command, { cwd: home, encoding: 'utf8' })
   assert.equal(output, "user's command ")
   const state = JSON.parse(readFileSync(join(home, 'live-compact/state/test.json')))
   assert.equal(state.policy.settings.preset, 'paper-v1')
@@ -114,16 +125,17 @@ test('duplicate plugin or conflicting hooks leave the existing Codex configurati
 })
 
 test('desktop settings persist, only enabled Codex links receive tools and instructions on new and resumed sessions', async ctx => {
+  let engine
+  ctx.after(() => close())
   const { home } = fixture(ctx)
   const previous = { ...process.env }
   process.env.CODEX_HOME = home
   delete process.env.CODEX_CONFIG
   const log = join(home, 'requests')
   const open = () => new Engine(home, offline(home, ['--record', log, 'modern']), process.execPath, () => {})
-  let engine = open()
-  function close() { engine.shutdown(); engine.db.close() }
+  engine = open()
+  function close() { engine?.shutdown(); engine?.db.close(); engine = undefined }
   ctx.after(() => {
-    close()
     for (const key of ['CODEX_HOME', 'CODEX_CONFIG']) {
       if (previous[key] == null) delete process.env[key]
       else process.env[key] = previous[key]

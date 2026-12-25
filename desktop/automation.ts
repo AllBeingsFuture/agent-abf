@@ -1,5 +1,6 @@
 import { repairPrompt, type RepairKind } from './prompts.js'
 import { spawn } from 'node:child_process'
+import { stopGroup } from './children.js'
 import { createHash } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { macPath } from './discovery.js'
@@ -124,10 +125,11 @@ export class WorkspaceCommands {
     t.messages.push({ role: 'system', text: (setup ? '正在初始化工作区' : '正在运行本地测试') + ' · ' + command })
     save()
     const child = spawn(file, args, {
-      cwd: t.cwd, env, detached: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: t.cwd, env, detached: process.platform !== 'win32', windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
     })
     let error = ''
     const kill = () => {
+      if (process.platform === 'win32') return stopGroup(child)
       if (child.pid) {
         try { process.kill(-child.pid, 'SIGKILL') } catch {}
       }

@@ -16,7 +16,7 @@ async function fixture(ctx, withFolder = false) {
     e.shutdown()
     for (let i = 0; i < 100 && e.jobs.size; i++) await wait(30)
     e.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
   })
   const project = withFolder ? await e.command('add', { path: dir }) : undefined
   const id = await e.command(project ? 'create' : 'chat', { project, agent: e.state.agents.at(-1).id, text: 'rewind-test 1' })

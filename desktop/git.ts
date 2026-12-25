@@ -7,7 +7,7 @@ import { macPath } from './acp.js'
 import { actionJob } from './githubTypes.js'
 
 const exec = promisify(execFile)
-export async function cmd(cwd: string, file: string, ...args: string[]) {
+async function stdout(cwd: string, file: string, ...args: string[]) {
   try {
     return (
       await exec(file, args, {
@@ -23,7 +23,7 @@ export async function cmd(cwd: string, file: string, ...args: string[]) {
           GH_NO_UPDATE_NOTIFIER: '1',
         },
       })
-    ).stdout.trimEnd()
+    ).stdout
   } catch (e: any) {
     throw Error(
       (e.stderr || e.message || '操作失败')
@@ -32,6 +32,12 @@ export async function cmd(cwd: string, file: string, ...args: string[]) {
     )
   }
 }
+export async function cmd(cwd: string, file: string, ...args: string[]) {
+  return (await stdout(cwd, file, ...args)).trimEnd()
+}
+// A patch can end in meaningful whitespace, unlike single-value Git queries.
+export const rawGit = (cwd: string, ...args: string[]) =>
+  stdout(cwd, 'git', '-c', 'core.quotePath=false', ...args)
 export const git = (cwd: string, ...args: string[]) =>
   cmd(cwd, 'git', '-c', 'core.quotePath=false', ...args)
 export async function project(path: string): Promise<Project> {

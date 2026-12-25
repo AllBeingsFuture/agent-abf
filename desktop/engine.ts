@@ -29,7 +29,7 @@ import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexChannels } from './channels.js'
 import { randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
 import { Link, macPath, deadline, ToolInterruption } from './acp.js'
@@ -116,8 +116,8 @@ export class Engine {
       if (!supported(schedule.agent)) { schedule.enabled = false; schedule.next = 0 }
     }
     this.state.gh = macPath()
-      .split(':')
-      .some((p) => existsSync(join(p, 'gh')))
+      .split(delimiter)
+      .some((p) => existsSync(join(p, process.platform === 'win32' ? 'gh.exe' : 'gh')))
     for (const p of this.state.projects) {
       if (p.workflow?.executor && !supported(p.workflow.executor)) {
         delete p.workflow.executor
@@ -1292,13 +1292,14 @@ export class Engine {
         this.root,
         'node_modules',
         '@anthropic-ai',
-        'claude-agent-sdk-darwin-arm64',
-        'claude',
+        'claude-agent-sdk-' + process.platform + '-' + process.arch,
+        process.platform === 'win32' ? 'claude.exe' : 'claude',
       )
       const child = spawn(file, ['auth', 'login'], {
         cwd: this.dir,
         stdio: 'ignore',
-        env: { ...process.env, PATH: dirname(file) + ':' + macPath() },
+        windowsHide: true,
+        env: { ...process.env, PATH: dirname(file) + delimiter + macPath() },
       })
       this.logins.add(child)
       try {

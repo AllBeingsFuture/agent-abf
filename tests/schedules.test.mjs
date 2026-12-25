@@ -115,7 +115,7 @@ test('scheduled work survives engine restart and overrides project executor with
   t.after(() => {
     engine.shutdown()
     engine.db.close()
-    rmSync(dir, { recursive:true, force:true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
   })
   engine.state.projects.push({ id:'p', path:dir, name:'local', base:'', workflow:{executor:'codex',model:'old'} })
   const id = await engine.command('schedule',{...settings,agent:'claude'})
@@ -245,7 +245,7 @@ test('scheduled reports prefer declared planning mode and never reuse a broadene
     e.shutdown()
     await settle()
     e.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
   })
   const project = await e.command('add', { path: dir })
   const agent = e.state.agents.at(-1).id

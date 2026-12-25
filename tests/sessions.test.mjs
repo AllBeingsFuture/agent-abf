@@ -12,7 +12,7 @@ test('independent chats have no workspace and retain separate session management
   ctx.after(() => {
     engine.shutdown()
     engine.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
   })
   const agent = engine.state.agents[0]
   const chat = async text => engine.task(await engine.command('chat', { agent: agent.id, text }))
@@ -75,7 +75,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
     ctx.after(() => {
       engine.shutdown()
       engine.db.close()
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
     })
     const agent = engine.state.agents[0]
     engine.root = offline(dir, ['--record', log, mode])
@@ -119,7 +119,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
 test('folder references stay in the message, not a checkout or a permission grant', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-paths-'))
   const engine = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
-  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const folder = resolve(dir, 'Desktop', 'agent-abf')
   mkdirSync(folder, { recursive: true })
   const text = 'Reference paths\n' + JSON.stringify(folder) + '\n修改原文件'
@@ -146,7 +146,7 @@ test('standalone Codex permission changes reach the idle session and survive res
   const root = offline(dir, [], ['codex'])
   const open = () => new Engine(dir, root, process.execPath, () => {})
   let engine = open()
-  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const chat = () => engine.command('chat', { agent: 'codex', text: 'hello' })
   const id = await chat()
   const change = mode => engine.command('chatMode', { id, mode }, true)
@@ -188,7 +188,7 @@ test('standalone Codex permission changes reach the idle session and survive res
 test('single-agent and auto project tasks can switch Codex permissions before and between turns', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-project-mode-'))
   const engine = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
-  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const project = await engine.command('add', { path: dir })
   await engine.command('workflow', { project, workflow: { codexMode: 'workspace-write' } })
   for (const auto of [false, true]) {
@@ -215,7 +215,7 @@ test('single-agent and auto project tasks can switch Codex permissions before an
 test('Codex permission changes respect restricted sessions and modes offered by the adapter', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-limits-'))
   const engine = new Engine(dir, offline(dir), process.execPath, () => {})
-  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const t = engine.create('chat', 'codex', 'paused', '', 'worker', { codexMode: 'agent' })
   const change = mode => engine.command('chatMode', { id: t.id, mode }, true)
   await change('read-only')
@@ -238,7 +238,7 @@ test('restored chats detach old folders without deleting files or requiring the 
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-legacy-chat-'))
   const open = () => new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
   let engine = open()
-  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const old = engine.create('chat', 'codex', 'Existing', 'first')
   const folder = resolve(dir, 'chats', old.id)
   mkdirSync(folder, { recursive: true })
@@ -267,7 +267,7 @@ test('upgrade keeps history without launching old providers, queued messages or 
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-upgrade-'))
   const open = () => new Engine(dir, offline(dir), process.execPath, () => {})
   let engine = open()
-  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const old = engine.create('chat', 'codex', 'Existing', '原始请求')
   Object.assign(old, {
     phase: 'waiting', agent: 'custom', questions: [{ id: 'expired' }],

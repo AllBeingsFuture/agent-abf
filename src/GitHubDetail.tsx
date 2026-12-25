@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import { drafts } from './prompts'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, CircleCheck, CircleX, Clock3, FileCode2, GitBranch, LoaderCircle } from 'lucide-react'
@@ -177,11 +178,11 @@ function Content({ inTask, project, repo, kind, number, data, onDraft, onChange 
     <div className="ghDetailScroll" key={tab}>
       {run && <div className="ghRunInfo">
         <strong>{run.workflow}</strong>
-        <div>{[run.event, run.branch, run.pr && 'PR #' + run.pr].filter(Boolean).join(' · ')}</div>
+        <div>{[run.event, run.branch, run.pr && 'PR #' + run.pr].filter(Boolean).join(metaGap)}</div>
       </div>}
       {detail && tab === '概览' && <>
         {pr && <div className="ghMerge">
-          <div><GitBranch size={14} />{detail.branch} → {detail.base}{detail.fork && ' · 来自 Fork'}</div>
+          <div><GitBranch size={14} />{detail.branch} → {detail.base}{detail.fork && metaGap + '来自 Fork'}</div>
           <div><Status state={pr.ci || 'none'} />{label(review)}
             {detail.conflict ? <span className="negative">存在冲突</span> :
               pr.mergeable && <span>{label(pr.mergeable)}</span>}</div>
@@ -216,7 +217,7 @@ function Content({ inTask, project, repo, kind, number, data, onDraft, onChange 
               }}>{opened ? '收起日志' : '查看日志'}</button> : null}
             </div>
             {!!c.failedSteps?.length && <div className="ghFailedSteps">
-              失败步骤 · {c.failedSteps.join('、')}
+              失败步骤{metaGap}{c.failedSteps.join('、')}
             </div>}
             {opened && <div className="ghJobLog">
               {activeLog.error ? <div role="alert">{activeLog.error}

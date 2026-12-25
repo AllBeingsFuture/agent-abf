@@ -1,6 +1,6 @@
 import { workspaceView } from './workspace-view.mjs'
 import { execFileSync } from 'node:child_process'
-import { launch } from './desktop-fixture.mjs'
+import { checkWindowSize, launch } from './desktop-fixture.mjs'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -11,11 +11,12 @@ mkdirSync(repo)
 const app = await launch(dir)
 try {
   const page = await app.firstWindow({ timeout: 18000 })
-  const startup = await app.evaluate(({ BrowserWindow }) => {
+  const startup = await app.evaluate(({ BrowserWindow, screen }) => {
     const win = BrowserWindow.getAllWindows()[0]
-    return { size: win.getSize(), fullscreen: win.isFullScreen() }
+    return { size: win.getSize(), fullscreen: win.isFullScreen(), area: screen.getPrimaryDisplay().workAreaSize }
   })
-  assert.deepEqual(startup, { size: [1030, 650], fullscreen: false })
+  assert.equal(startup.fullscreen, false)
+  checkWindowSize(startup)
   page.setDefaultTimeout(15000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -105,6 +106,7 @@ try {
   await page.getByRole('button', { name: '单 Agent 执行', exact: true }).click()
   assert.equal(await page.locator('.roleGrid select').count(), 1)
   await page.getByRole('button', { name: '自动编排', exact: true }).click()
+  await taskForm.locator('.roleGrid select').first().waitFor()
   await page.getByLabel('分派前确认计划').check()
   await page.locator('.modal .aselect select').selectOption({ label: 'Claude Code' })
   await prompt.fill('permission-test')
@@ -232,7 +234,7 @@ try {
   assert.match(await draft.inputValue(), /^保留草稿\nList the implementation steps/)
   await add.click()
   await tools.getByText('文件和文件夹').click()
-  await page.waitForFunction((path) => document.querySelector('.composer textarea').value.includes(path), repo)
+  await page.waitForFunction((path) => document.querySelector('.composer textarea').value.includes(path), JSON.stringify(repo).slice(1, -1))
   const png = await page.evaluate(() => {
     const c = document.createElement('canvas')
     c.width = 400
@@ -288,13 +290,16 @@ try {
     assert.ok(usage.y + usage.height <= await page.evaluate(() => innerHeight))
     assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
-  await checkUsageBar()
-  assert.match(await bar.innerText(), /缓存命中 —/)
+  if (process.platform === 'win32') assert.equal(await bar.count(), 0, 'No empty counters before the agent reports usage')
+  else {
+    await checkUsageBar()
+    assert.match(await bar.innerText(), /缓存命中 —/)
+  }
   const copies = page.getByTitle('复制回复')
   const previousCopies = await copies.count()
   await page.locator('.composer textarea').fill('stream-ui-test')
   await Promise.all([page.waitForSelector('.thinking'), page.locator('.send').click()])
-  await checkUsageBar()
+  if (process.platform !== 'win32' || await bar.isVisible()) await checkUsageBar()
   await page.waitForSelector('.streaming')
   const log = page.locator('.messages')
   const work = log.locator('.turnWork').last()
@@ -309,13 +314,23 @@ try {
     assert.ok(gap >= 0 && gap <= 10, 'Unexpected gap before commands: ' + gap)
     assert.equal(await work.locator('.replyActions').count(), 0)
   }
-  await progress.waitFor()
+  if (process.platform === 'win32') {
+    await summary.getByText('运行检查').waitFor()
+    assert.equal(await work.evaluate(el => el.open), false)
+    assert.equal(await progress.isVisible(), false)
+    assert.ok(await log.locator('.streaming').isVisible())
+    // Even a manually opened live log folds when the answer finishes.
+    await summary.evaluate(el => el.click())
+    assert.ok(await progress.isVisible())
+  } else {
+    await progress.waitFor()
+    await checkSpacing()
+  }
   assert.equal(await copies.count(), previousCopies)
-  await checkSpacing()
   const initialTime = await summary.innerText()
-  assert.match(initialTime, /^用时 /)
+  assert.match(initialTime, /用时 /)
   await page.waitForFunction(initial => {
-    const summary = document.querySelector('.turnWork[open] > summary')
+    const summary = Array.from(document.querySelectorAll('.turnWork > summary')).at(-1)
     return summary && summary.innerText !== initial
   }, initialTime)
   await page.waitForFunction(() => document.querySelector('.messages').scrollTop > 200)
@@ -338,7 +353,12 @@ try {
   })
   assert.ok(copied.endsWith('流式结束'))
   assert.doesNotMatch(copied, /Checking the workspace|git status/)
-  assert.match(await bar.innerText(), /[0-9]+\.[0-9] tok\/s\s*16.3K \/ 200K tok\s*缓存命中 75%\s*上下文 8%/)
+  if (process.platform === 'win32') {
+    assert.match(await bar.innerText(), /[0-9]+\.[0-9] tok\/s\s*缓存命中 75%\s*8%/)
+    await bar.getByRole('button').click()
+    await page.locator('#usageDetails:popover-open').getByText('16.3K / 200K tok').waitFor()
+    await page.keyboard.press('Escape')
+  } else assert.match(await bar.innerText(), /[0-9]+\.[0-9] tok\/s\s*16.3K \/ 200K tok\s*缓存命中 75%\s*上下文 8%/)
   await page.getByTitle('打开侧聊').click()
   await checkUsageBar()
   await summary.click()
@@ -375,6 +395,7 @@ try {
   await page.getByRole('button', { name:'打开文件夹', exact:true }).click()
   assert.equal(await page.locator('.modes .sel').textContent(), '自动编排')
   await page.getByLabel('起始分支').waitFor()
+  await taskForm.locator('.roleGrid select').first().waitFor()
   const roles = page.locator('.roleGrid select')
   assert.equal(await roles.count(), 2)
   assert.doesNotMatch(await taskForm.innerText(), /自动审查|审查改动/)

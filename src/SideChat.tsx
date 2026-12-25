@@ -1,3 +1,4 @@
+import { isWindows, metaGap } from './platform'
 import { drafts } from './prompts'
 import { BrowserCompletions } from './TurnWork'
 import { useEffect, useRef, useState } from 'react'
@@ -108,9 +109,10 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
       }}>
         {chat && !chat.turns.length && (
           <div className="sideEmpty">
-            <MessagesSquare size={23} />
-            <strong>独立讨论这个任务</strong>
-            单独发起咨询，不打断当前任务。建议可加入主对话草稿，由你确认发送。
+            {isWindows ? <strong>独立讨论</strong> : <>
+              <MessagesSquare size={23} /><strong>独立讨论这个任务</strong>
+              单独发起咨询，不打断当前任务。建议可加入主对话草稿，由你确认发送。
+            </>}
           </div>
         )}
         {chat?.turns.map((turn, i) => {
@@ -118,7 +120,7 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
           return <div className="sideTurn" key={i}>
             <SentQuotes quotes={turn.quotes} />
             <div className="sideQuestion">{turn.question}</div>
-            <strong>{turn.name}{turn.model && ' · ' + turn.model}</strong>
+            <strong>{turn.name}{turn.model && metaGap + turn.model}</strong>
             {turn.completions && <BrowserCompletions titles={turn.completions} />}
             {(turn.reply || live) && <div className="sideReply">{turn.reply}{live && '…'}</div>}
             {turn.error && <div role="alert">{turn.error}</div>}
@@ -145,7 +147,7 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
       <div className="sideInput">
         <QuoteDraft quotes={quotes} change={setQuotes} />
         <textarea ref={input} value={draft} maxLength={12000} disabled={pending === 'send'}
-          onChange={e => setDraft(e.target.value)} aria-label="侧聊问题" placeholder="向侧聊 Agent 提问…"
+          onChange={e => setDraft(e.target.value)} aria-label="侧聊问题" placeholder={isWindows ? '提问' : '向侧聊 Agent 提问…'}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
@@ -153,7 +155,8 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
             }
           }} />
         <div className="row">
-          <span>注释、勾选的资料与最近 4 轮侧聊会发给所选 Agent。</span>
+          {isWindows ? <span title="将注释、已选资料和最近 4 轮侧聊发送给所选助手">含注释、所选资料和近 4 轮侧聊</span>
+            : <span>注释、勾选的资料与最近 4 轮侧聊会发给所选 Agent。</span>}
           {chat?.running
             ? <button className="secondary" title="停止侧聊" onClick={() => run('stop')}><Square size={14} /></button>
             : <button className="primary" title="发送侧聊" disabled={!ready} onClick={() => run('send')}>

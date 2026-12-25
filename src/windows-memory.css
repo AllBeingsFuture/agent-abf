@@ -1,0 +1,58 @@
+/* Settings content inherits the Windows palette and type scale. */
+:root[data-platform='win32'] .settingsView .memoryLibrary {
+  margin: 20px 0;
+  font-size: var(--win-reading);
+  & [hidden] { display: none; }
+  & .memoryBar { flex-wrap: wrap; gap: 10px; }
+  & .memoryBar > :where(input, select, span, b, h3), & .mpChips button { min-width: 0; overflow-wrap: anywhere; }
+  & .memoryBar > span { margin-right: auto; }
+  & .memoryBar select { font-size: var(--win-body); box-shadow: none; }
+  & .memoryBar > input:not([type=checkbox]) { min-width: 115px; }
+  & .memoryBar button { min-height: 30px; }
+  & .memoryBar button:not(.primary, .secondary), & .mpChips button { padding-inline: 8px; border-radius: var(--win-item-radius); }
+  & .memoryBar button:not(.primary, .secondary):enabled:hover, & .mpChips button:hover { background: var(--hover); }
+  & .mpTabs { gap: 4px; min-height: 35px; padding-bottom: 14px; margin-bottom: 20px; }
+  & .mpTabs button { height: 34px; padding-inline: 13px; font-size: var(--win-reading); font-weight: 500; }
+  & .mpTabs button[aria-pressed=true] { background: var(--active); color: var(--text); font-weight: 600; }
+  & .mpTabs select { max-width: min(205px, 100%); margin-left: auto; }
+  & .memoryBar .search { min-width: 155px; margin: 12px 0; }
+  & .memorySelect { padding: 8px 12px; }
+  & article { padding: 12px 0 18px; }
+  & article .memoryContent { margin-top: 4px; font-size: var(--win-reading); line-height: 1.7; cursor: pointer; }
+  & article .memoryContent[aria-expanded=true] { user-select: text; }
+  & .memoryExpire { margin: 5px 0 0; font-size: var(--win-body); }
+  & .memoryModule { font-size: var(--win-reading); }
+  & .memoryModule :is(p, details, .inline, .mpSamples), & .emptyArchive p { font-size: var(--win-body); }
+  & .memoryModule h3 { font-size: 15px; font-weight: 600; }
+  & .mpFilter, & .mpInvite { background: var(--win-panel); padding: 16px; }
+  & .mpSamples { max-height: 220px; overflow-wrap: anywhere; }
+  & .mpSamples input { flex-shrink: 0; }
+  & .mpMap { margin-block: 12px; }
+  & .mpChips button { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  & .mpSnippet { line-height: 1.65; font-size: var(--win-reading); }
+  & .emptyArchive { padding: 38px 0; }
+  & .emptyArchive > svg { width: 23px; height: 23px; stroke-width: 1.6; }
+  & form { border-color: var(--thin); }
+  & form textarea { padding: 10px 12px; min-height: 88px; line-height: 1.65; }
+  & .memoryModule form textarea { height: 100px; }
+  & :is(.mpFilter, form, .mpEnd) label:not(.inline) { gap: 6px; }
+  & .mpFact .mpEdge { margin: 0 auto 0 0; min-width: 0; }
+  & .mpFact .mpEdge > span { max-width: 100%; }
+  & .mpFact > details, & .mpFact > .mpEnd { flex-basis: 100%; margin: 4px 0 0; }
+  & .mpFact > .memoryBar > span:empty { display: none; }
+  & .mpFact > details summary { width: fit-content; }
+  & [role=status]:not(:empty) { font-size: var(--win-body); }
+}
+
+/* Leave room for the first result on short, high-DPI laptop displays. */
+@media (max-height: 540px) {
+  :root[data-platform='win32'] .settingsView .page:has(.memoryLibrary) {
+    padding-top: 14px;
+    & h1 { font-size: 22px; margin-bottom: 10px; }
+    & .mpTabs { margin-bottom: 12px; padding-bottom: 8px; }
+    & .memoryLibrary { margin-top: 10px; }
+    & .settingRow { padding-block: 8px; }
+    & .memoryBar .search { margin-block: 8px; }
+    & .memoryLibrary article { padding-block: 6px 12px; }
+  }
+}

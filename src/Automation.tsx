@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import type { Workflow } from '../desktop/shared'
 import './automation.css'
 
@@ -16,7 +17,7 @@ export function AutomationSettings({ workflow, update, git }: {
   const enabled = workflow.testCommand?.trim() || selected.length > 0
   return (
     <details className="taskDefaults automationOptions">
-      <summary>本地测试{git && '与 PR 自动修复'}{enabled && ' · 已配置'}</summary>
+      <summary>本地测试{git && '与 PR 自动修复'}{enabled && metaGap + '已配置'}</summary>
       <label>执行者每轮完成后运行
         <input type="text" placeholder="留空跳过，例如 npm test" maxLength={1024}
           value={workflow.testCommand ?? ''} onChange={e => update({ testCommand: e.target.value })} />

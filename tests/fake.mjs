@@ -161,6 +161,41 @@ for await (const line of createInterface({ input: process.stdin })) {
       result(id, { stopReason: 'end_turn' })
       continue
     }
+    if (process.argv.includes('--workspace-edits') && p.endsWith('检查导航栏在不同窗口下的表现。')) {
+      const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      emit({ sessionUpdate: 'plan', entries: ['读取导航配置', '检查窄窗口布局', '验证键盘操作'].map((content, i) =>
+        ({ content, priority: 'medium', status: ['completed', 'in_progress', 'pending'][i] })) })
+      emit({ sessionUpdate: 'tool_call', toolCallId: 'view', kind: 'read', title: 'src/导航.ts', status: 'completed' })
+      emit({ sessionUpdate: 'tool_call', toolCallId: 'run', kind: 'execute', title: 'npm run test:windows', status: 'in_progress' })
+      continue
+    }
+    if (process.argv.includes('--workspace-edits') && p.endsWith('整理导航栏的改动和验证结果。')) {
+      const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      emit({ sessionUpdate: 'tool_call', toolCallId: 'nav', kind: 'edit', title: 'Editing files', status: 'completed',
+        content: [{ type: 'diff', path: 'src/导航.ts', oldText: 'const gap = 6', newText: 'const gap = 8\nconst size = 16' }] })
+      emit({ sessionUpdate: 'usage_update', used: 24200, size: 128000 })
+      const fullUsage = process.argv.includes('--report-usage')
+      if (fullUsage) await new Promise(resolve => setTimeout(resolve, 500))
+      finish(id, [
+        '## 导航栏已更新', '统一了侧栏和工具栏的间距，保留了原有的键盘操作。',
+        '| 检查项 | 结果 |\n|---|---|\n| 窄窗口 | 长标题自动省略 |\n| 键盘导航 | Tab 顺序正常 |',
+        '在 `src/导航.ts` 中调整了两处尺寸：', '```ts\nconst gap = 8\nconst size = 16\n```',
+        '> 修改仅在 Windows 上生效。',
+      ].join('\n\n'), fullUsage ? { inputTokens: 6000, cachedReadTokens: 18000, outputTokens: 80, totalTokens: 24080 } : undefined)
+      continue
+    }
+    if (process.argv.includes('--workspace-edits') && p.includes('统一导航和工具栏')) {
+      const emit = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
+      emit({ sessionUpdate: 'plan', entries: ['整理导航', '核对颜色'].map(content =>
+        ({ content, priority: 'medium', status: 'completed' })) })
+      emit({ sessionUpdate: 'tool_call', toolCallId: 'read', kind: 'read', title: '读取配置', status: 'completed' })
+      for (const [i, path] of ['src\\导航.ts', 'src/导航.ts', 'src/theme.css', 'notes.md', 'tests/nav.ts', 'failed.md'].entries()) {
+        emit({ sessionUpdate: 'tool_call', toolCallId: 'edit-' + i, kind: 'edit', title: 'Editing files',
+          status: path === 'failed.md' ? 'failed' : 'completed', locations: [{ path }] })
+      }
+      finish(id, '已统一侧栏和工具栏的配色，补充了键盘导航测试。')
+      continue
+    }
     if (p.includes('activity-test')) {
       const update = update => send({ method: 'session/update', params: { sessionId: 'test', update } })
       update({ sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'p', content: '先检查样式，然后跑测试。' } })
@@ -228,6 +263,29 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (p.includes('verify-load') && !loaded) process.exit(2)
     const auto = p.match(/ABF_AUTO_[a-f0-9-]+/)?.[0]
+    if (process.argv.includes('--windows-team') && p.includes('检查新版工作区') && p.includes('\nTeam results\n')) {
+      const reports = JSON.parse(p.split('\nTeam results\n').at(-1))
+      finish(id, `已汇总 ${reports.length} 份子任务报告`)
+      continue
+    }
+    if (process.argv.includes('--windows-team') && p.includes('检查导航和键盘操作')) {
+      if (auto && p.endsWith('检查导航和键盘操作')) {
+        finish(id, '我会分别检查界面和键盘操作，再核对两份结果。\n' + auto + ' ' + JSON.stringify({
+          tasks: [
+            { title: '调整导航栏布局', brief: '整理侧栏间距，保留常用入口。', agent: 'codex' },
+            { title: '检查键盘操作', brief: '验证焦点顺序和键盘快捷键。', agent: 'claude' },
+          ],
+        }))
+      } else if (auto) finish(id, '已核对两份报告。导航栏布局和键盘操作可分别在子任务中验收。')
+      else if (p.endsWith('整理侧栏间距，保留常用入口。')) {
+        writeFileSync('导航 样式.css', '.sidebar { padding: 12px; }\n')
+        finish(id, '已调整侧栏间距，常用入口保持可见。')
+      } else {
+        writeFileSync('检查.md', 'Tab 焦点顺序正常。\n')
+        finish(id, '已验证 Tab 和 Shift+Tab，可双向切换焦点。')
+      }
+      continue
+    }
     if (auto && p.endsWith('planning fixture'))
       finish(id, 'I can delegate two independent changes.\n' + auto + ' ' + JSON.stringify({
         tasks: ['a', 'b'].map(title => ({ title, brief: 'code-' + title, agent: 'codex' })),

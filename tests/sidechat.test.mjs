@@ -17,7 +17,7 @@ function setup(ctx) {
     e.shutdown()
     e.db.close()
   }
-  ctx.after(() => { end(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { end(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   const t = e.create('chat', 'codex', 'Main', 'task original')
   t.phase = 'review'
   t.cwd = dir

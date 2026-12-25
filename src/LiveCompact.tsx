@@ -1,3 +1,4 @@
+import { isWindows } from './platform'
 import { useState } from 'react'
 import { Archive, Pause, Play } from 'lucide-react'
 import type { LiveCompactSettings, LiveCompactStatus } from '../desktop/shared'
@@ -6,6 +7,10 @@ type Call = (op: string, data: unknown) => Promise<unknown>
 
 export function LiveCompactPreferences({ settings, call }: { settings?: LiveCompactSettings; call: Call }) {
   const { enabled, preset } = settings ?? { enabled: false, preset: 'latest' }
+  const help = <>
+    <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样，支持 MCP 结果归档和压缩后的回读。</p>
+    <p>{isWindows ? '可在会话菜单暂停工具输出压缩，已有内容仍可回读' : '会话下方显示归档次数和估算节省量。可单独暂停归档，仍可读取已有内容。'}</p>
+  </>
   return <>
     <div className="settingRow">
       <div>
@@ -16,7 +21,7 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
         onChange={e => call('liveCompact', { enabled: e.target.checked, preset })} />
     </div>
     <div className="settingRow">
-      <div><h3>默认压缩策略</h3><p>决定何时归档较长的工具输出。建议从标准策略开始。</p></div>
+      <div><h3>默认压缩策略</h3>{!isWindows && <p>决定何时归档较长的工具输出。</p>}</div>
       <select aria-label="默认压缩策略" disabled={!enabled} value={preset}
         onChange={e => call('liveCompact', { enabled, preset: e.target.value })}>
         <option value="latest">标准</option>
@@ -25,11 +30,9 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
       </select>
     </div>
     <div className="settingRow">
-      <div>
-        <h3>归档与回读</h3>
-        <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样，支持 MCP 结果归档和压缩后的回读。</p>
-        <p>会话下方显示归档次数和估算节省量。可单独暂停归档，仍可读取已有内容。</p>
-      </div>
+      {isWindows ? <details className="cliHelp">
+        <summary>归档与回读</summary>{help}
+      </details> : <div><h3>归档与回读</h3>{help}</div>}
     </div>
     <div className="settingRow">
       <div>

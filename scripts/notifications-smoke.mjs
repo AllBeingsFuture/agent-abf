@@ -49,24 +49,26 @@ try {
   })
   await waitForCompletion()
   assert.deepEqual((await alerts()).banners, [['任务已完成', '你好', true]])
-  assert.deepEqual((await alerts()).sounds, [['/System/Library/Sounds/Glass.aiff']])
+  const mac = process.platform === 'darwin'
+  if (mac) assert.deepEqual((await alerts()).sounds, [['/System/Library/Sounds/Glass.aiff']])
+  else assert.equal((await alerts()).beeps, 1)
   await button('设置').click()
   await button('测试通知').click()
   await page.getByText('未能确认系统通知', { exact: false }).waitFor()
-  assert.equal((await alerts()).sounds.length, 2)
+  assert.equal(mac ? (await alerts()).sounds.length : (await alerts()).beeps, 2)
   await button('打开系统通知设置').click()
-  assert.deepEqual((await alerts()).links, ['x-apple.systempreferences:com.apple.Notifications-Settings.extension'])
+  assert.deepEqual((await alerts()).links, [process.platform === 'win32' ? 'ms-settings:notifications' : 'x-apple.systempreferences:com.apple.Notifications-Settings.extension'])
 
   await app.evaluate(() => { globalThis.delivery = 'show' })
   await page.getByLabel('通知提示音').uncheck()
   await button('测试通知').click()
-  await page.getByText('macOS 已接收测试通知', { exact: false }).waitFor()
+  await page.getByText(process.platform === 'win32' ? 'Windows 已接收测试通知' : 'macOS 已接收测试通知', { exact: false }).waitFor()
   await chat('静音')
   const silent = await alerts()
   assert.equal(silent.banners.length, 4)
   assert.deepEqual(silent.banners.at(-1), ['任务已完成', '静音', true])
-  assert.equal(silent.sounds.length, 2)
-  assert.equal(silent.beeps, 0)
+  assert.equal(silent.sounds.length, mac ? 2 : 0)
+  assert.equal(silent.beeps, mac ? 0 : 2)
 
   await page.getByLabel('任务完成通知').uncheck()
   assert.ok(await button('测试通知').isDisabled())
@@ -79,12 +81,12 @@ try {
     globalThis.delivery = 'unsupported'
     globalThis.audioError = Error('afplay')
     BrowserWindow.getAllWindows()[0].isFocused = () => false
-    app.dock.bounce = type => { alerts.bounce = type }
+    if (app.dock) app.dock.bounce = type => { alerts.bounce = type }
   })
   await chat('后备提示')
-  assert.equal((await alerts()).beeps, 1)
+  assert.equal((await alerts()).beeps, mac ? 1 : 3)
   assert.equal((await alerts()).banners.length, 4)
-  assert.equal((await alerts()).bounce, 'informational')
+  if (mac) assert.equal((await alerts()).bounce, 'informational')
   console.log('Completion banners, sound, notification settings and fallbacks passed')
 } finally {
   await app.close()

@@ -1,0 +1,175 @@
+/* Shared desktop primitives. The root selector also covers popovers and portals. */
+:root[data-platform='win32'] {
+  --titlebar-height: env(titlebar-area-height, 40px);
+  --sidebar-width: clamp(210px, 20vw, 260px);
+  --win-panel: var(--bg);
+  --win-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3.5 5.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23656672' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --win-popup-shadow: 0 2px 5px #17172809, 0 8px 26px #17172814;
+  --win-dialog-shadow: 0 4px 12px #1717280a, 0 18px 52px #17172824;
+  --win-overlay: #191a2c2b;
+  --win-focus: 0 0 0 3px color-mix(in srgb, var(--blue) 12%, transparent);
+  --win-focus-line: color-mix(in srgb, var(--blue) 72%, var(--line));
+  --win-caption: 12px;
+  --win-body: 13px;
+  --win-reading: 14px;
+  --win-heading: 18px;
+  --win-gap: 8px;
+  --win-inset: 6px;
+  --win-control: 34px;
+  --win-icon: 16px;
+  --win-item-radius: 6px;
+  --win-field-radius: 8px;
+  --win-panel-radius: 12px;
+  --win-dialog-radius: 16px;
+  font: 13px/1.5 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  font-synthesis: none;
+}
+
+:root[data-platform='win32'][data-theme='dark'] {
+  --win-panel: color-mix(in srgb, var(--white) 65%, var(--hover));
+  --win-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3.5 5.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23c0c1cd' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --win-popup-shadow: 0 2px 5px #0002, 0 8px 26px #0004;
+  --win-dialog-shadow: 0 4px 12px #0002, 0 18px 52px #0005;
+  --win-overlay: #07080e70;
+}
+
+:root[data-platform='win32'] {
+  & :where(button, select, input, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  & :is(.projects, nav, .desktopTitlebar, [popover]) button:focus-visible { outline-offset: -2px; }
+  & button:disabled { cursor: default; }
+  & button:disabled svg { color: inherit; }
+  & :is(.primary, .secondary):not(.send) {
+    gap: var(--win-gap);
+    border-radius: var(--win-field-radius);
+    font-size: var(--win-reading);
+    font-weight: 500;
+  }
+  & .primary:not(.send:disabled) { color: white; border-color: transparent; background: var(--primary); box-shadow: inset 0 1px #ffffff1a, var(--shadow); }
+  & .primary:enabled:hover { background: color-mix(in srgb, var(--primary) 91%, black); }
+  & .primary:enabled:active { background: color-mix(in srgb, var(--primary) 80%, black); box-shadow: none; }
+  & .secondary { color: var(--text); border-color: var(--line); box-shadow: var(--shadow); }
+  & .secondary:enabled:hover { background: var(--bg); border-color: color-mix(in srgb, var(--grey) 32%, var(--line)); }
+  & .secondary:enabled:active { background: var(--hover); box-shadow: none; }
+  & :is(.form, .settingRow) :is(select, textarea, input:not([type=checkbox], [type=range]), .aselect):not(.aselect select) {
+    border-radius: var(--win-field-radius);
+    border: 1px solid var(--line);
+    background-color: var(--white);
+    box-shadow: none;
+    color: var(--text);
+    font-size: var(--win-reading);
+    font-weight: 400;
+  }
+  & :is(.form, .settingRow) select { cursor: pointer; }
+  & :is(.form, .settingRow) select:not(.taskPermission select) { min-width: 0; }
+  @media (forced-colors: none) {
+    & :is(.form, .settingRow, .newChat .aselect) select:not([multiple], [size]) {
+      appearance: none;
+      background-image: var(--win-chevron);
+      background-repeat: no-repeat;
+      background-position: right 9px center;
+      padding-right: 30px;
+      text-overflow: ellipsis;
+    }
+    & .form .aselect { padding-right: 0; }
+    & .newChat .aselect select { padding-right: 24px; background-position: right 3px center; }
+  }
+  & :is(.form, .settingRow) :is(input, textarea, select):disabled { color: var(--sub); background-color: var(--side); cursor: default; }
+  & :is(.form, .settingRow) :is(input, textarea)::placeholder { color: var(--sub); }
+  & :is(.form, .settingRow) :is(select, textarea, input:not([type=checkbox], [type=range])):not(.aselect select):hover:enabled,
+  & .form .aselect:hover { border-color: color-mix(in srgb, var(--grey) 36%, var(--line)); }
+  & :is(.form, .settingRow) :is(select, textarea, input:not([type=checkbox], [type=range])):enabled:focus:not(.aselect select),
+  & .form .aselect:focus-within, & .search:focus-within {
+    outline: none;
+    border-color: var(--win-focus-line);
+    box-shadow: var(--win-focus);
+  }
+  & .form .aselect select:focus-visible { outline: none; }
+  & .form.taskForm textarea.prompt { font-size: var(--win-reading); border-radius: var(--win-panel-radius); }
+  & .desktopBrand button:active, & .menuTrigger:active, & .taskTools button:enabled:active { background: var(--active); }
+  & :is(.modal, .settingRow, .teamOverview, .usageBar, .turnTime) { font-variant-numeric: tabular-nums; }
+  & .veil { background: var(--win-overlay); backdrop-filter: blur(4px); }
+  & .modal { border-radius: var(--win-dialog-radius); box-shadow: var(--win-dialog-shadow); }
+  & .modal h2 { font-size: var(--win-heading); font-weight: 600; line-height: 1.4; }
+  & .modal > .row:first-child button[title='关闭'] { width: 28px; height: 28px; border-radius: var(--win-item-radius); color: var(--grey); }
+  & .modal > .row:first-child button[title='关闭']:hover { background: var(--hover); color: var(--text); }
+  & :is(.modes, .desktopBrand, .taskTools, .detailhead) button > svg,
+  & :is(.primary, .secondary):not(.send) > svg {
+    width: var(--win-icon); height: var(--win-icon); stroke-width: 1.75; flex: none;
+  }
+}
+
+/* Let descriptive model rows grow, but keep single-line actions on the same grid. */
+:root[data-platform='win32'] :is(.projectMenu, .actionMenu, #composerTools, #modelSettings:not(:has(.effortPanel))) {
+  padding: var(--win-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--win-panel-radius);
+  background: var(--white);
+  color: var(--text);
+  box-shadow: var(--win-popup-shadow);
+  font-size: var(--win-reading);
+  font-weight: 400;
+  overscroll-behavior: contain;
+  & button:not(.modelName) {
+    min-height: var(--win-control);
+    height: auto;
+    padding: 6px 10px;
+    gap: 10px;
+    border-radius: var(--win-item-radius);
+    font: inherit;
+    text-align: left;
+    color: inherit;
+    outline-offset: -2px;
+  }
+  & button:not(.modelName, .modelList button) { justify-content: flex-start; }
+  & button[aria-pressed=true] { color: var(--text); background: var(--active); font-weight: 600; }
+  & button:enabled:hover:not([aria-pressed=true]) { background: var(--hover); color: var(--text); }
+  & button:enabled:active { background: var(--active); }
+  & button > svg { flex: none; width: var(--win-icon); height: var(--win-icon); stroke-width: 1.75; }
+  & strong { padding: var(--win-inset) 10px 4px; font-size: var(--win-caption); font-weight: 500; }
+  & hr { border: 0; border-top: 1px solid var(--thin); margin: 4px var(--win-inset); }
+}
+:root[data-platform='win32'] .projectMenu {
+  width: 198px;
+  overflow: auto;
+  max-height: calc(100dvh - var(--titlebar-height) - 16px);
+  & em { margin-left: auto; }
+  & button.destructive:enabled:hover { background: var(--minus); color: var(--red); }
+}
+
+/* Selected, hovered and focused are independent states. */
+.desktopContent :is(.taskForm .modes, .roleNames) {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--win-panel-radius);
+  background: var(--side);
+  & button {
+    gap: var(--win-gap);
+    padding: 0 12px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: var(--win-field-radius);
+    background: transparent;
+    color: var(--grey);
+    font-size: var(--win-reading);
+    box-shadow: none;
+  }
+  & button:hover:enabled:not([aria-pressed=true]) { color: var(--text); background: var(--hover); }
+  & button[aria-pressed=true] {
+    color: var(--text);
+    font-weight: 600;
+    background: var(--white);
+    border-color: var(--thin);
+    box-shadow: var(--shadow);
+  }
+}
+@media (forced-colors: active) {
+  :root[data-platform='win32'] {
+    & :is(button, input, select, textarea, summary):focus-visible, & .form .aselect:focus-within { outline: 2px solid Highlight; }
+    & button[aria-pressed=true] { border-color: Highlight; }
+    & :is(.modal, [popover]) { outline: 1px solid CanvasText; }
+  }
+}

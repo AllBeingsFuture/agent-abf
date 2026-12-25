@@ -1,3 +1,4 @@
+import { metaGap, isWindows } from './platform'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, Eraser, Maximize2, MessageSquarePlus, MoveUpRight, Pencil, Redo2, Undo2, Wand2, X } from 'lucide-react'
@@ -238,9 +239,9 @@ export function ImageEditor({ image, close, save }: {
               setDimensions(i ? [Math.max(1, Math.round(n * ratio)), n] : [n, Math.max(1, Math.round(n / ratio))])
             }} /></label>)}
           <button disabled={dimensions.some(n => n < 1 || n > 2048)} onClick={resize}>应用尺寸</button>
-          保持比例 · 最长边 2048 px
+          {isWindows ? '等比缩放至最长边 2048 px' : '保持比例 · 最长边 2048 px'}
         </> : tool === '移除背景' ? <>
-          点击背景移除相连的相似颜色 · 容差
+          点击背景移除相连的相似颜色{metaGap}容差
           <input type="range" aria-label="容差" min="0" max="150" value={tolerance} onChange={e => setTolerance(+e.target.value)} />
           {tolerance}
         </> : tool === '擦除' ? <>

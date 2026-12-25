@@ -18,7 +18,7 @@ function setup(ctx) {
   const open = () => new Engine(dir, root, process.execPath, () => {})
   let engine = open()
   function close() { engine.shutdown(); engine.db.close() }
-  ctx.after(() => { close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
   return {
     dir, root, engine,
     reopen() { close(); return engine = open() },

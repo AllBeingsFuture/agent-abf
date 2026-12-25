@@ -16,9 +16,13 @@ async function fixture(ctx) {
   const path = join(root, 'repo')
   mkdirSync(path)
   const before = process.env.PATH
+  let engine
+  const open = () => engine = new Engine(root, process.cwd(), process.execPath, () => {})
   ctx.after(() => {
+    engine?.shutdown()
+    engine?.db.close()
     process.env.PATH = before
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 4 })
   })
   const g = (...args) => git(path, ...args)
   await g('init','-qb','main')
@@ -74,13 +78,12 @@ async function fixture(ctx) {
   process.env.PATH = root + ':' + before
   const request = d => github(project,{repo,kind:'pull',...d})
   const source = {repo, kind:'pull', number:42, url:pr.url, sha}
-  return { root, path, base, sha, g, mock, pr, source, project, request }
+  return { root, path, base, sha, g, mock, pr, source, project, request, open }
 }
 
 test('startup upgrades saved folders in place without changing tasks, removed projects or existing bases', async ctx => {
-  const { root, path, g } = await fixture(ctx)
-  const e = new Engine(root, process.cwd(), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close() })
+  const { open, path, g } = await fixture(ctx)
+  const e = open()
   const id = await e.command('add', { path })
   const saved = e.project(id)
   Object.assign(saved, { name: 'Custom name', base: '', pinned: true })
@@ -101,11 +104,10 @@ test('startup upgrades saved folders in place without changing tasks, removed pr
 })
 
 test('opening GitHub retries detection after Git init and defers the switch during active tasks', async ctx => {
-  const { root } = await fixture(ctx)
+  const { root, open } = await fixture(ctx)
   const path = join(root, 'folder')
   mkdirSync(path)
-  const e = new Engine(root, process.cwd(), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close() })
+  const e = open()
   const id = await e.command('add', { path })
   const detect = () => e.command('github', { project: id, action: 'repo' }, true)
   await assert.rejects(detect(), /未检测到 Git/)
@@ -155,11 +157,10 @@ test('PR detail links only same-repo checks and keeps unresolved threads and tex
 })
 
 test('PR and run tasks pin the verified commit before worktree creation, reject stale IDs and preserve local state',async ctx=>{
-  const {root,path,project,sha,base,g,source}=await fixture(ctx)
+  const {open,path,project,sha,base,g,source}=await fixture(ctx)
   await assert.rejects(prepareGitHubTask(project,{...source,sha:base}), /变化/)
   await assert.rejects(prepareGitHubTask(project,{...source,url:url+'/pull/2'}))
-  const e=new Engine(root,process.cwd(),process.execPath,()=>{})
-  ctx.after(()=>{e.shutdown();e.db.close()})
+  const e = open()
   e.connect=async()=>({send:async()=>{}})
   const id=await e.command('add',{path})
   await e.command('workflow',{project:id,workflow:{autoCI:true,testCommand:'false',codexMode:'agent-full-access'}})
@@ -219,9 +220,8 @@ test('transient GitHub read failures retry once, permission failures never retry
 })
 
 test('PR task creation verifies both revisions via REST after repeated GraphQL timeouts', async ctx => {
-  const { root, path, source, base, sha } = await fixture(ctx)
-  const e = new Engine(root, process.cwd(), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close() })
+  const { root, open, path, source, base, sha } = await fixture(ctx)
+  const e = open()
   const project = await e.command('add', { path })
   const create = overrides => e.command('create', {
     project, agent: 'codex', text: '', github: { ...source, baseSha: base, ...overrides },

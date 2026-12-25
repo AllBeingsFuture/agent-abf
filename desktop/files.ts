@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath, rename, unlink } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, posix, sep } from 'node:path'
 import { homedir } from 'node:os'
 import type { Task, Project, ReferenceList } from './shared.js'
 import { git, taskBranch } from './git.js'
@@ -49,7 +49,8 @@ async function list(root: string, start: string, mode: 'folder' | 'artifacts' | 
           break scan
         }
         if (!valid(item.name) || !(item.isFile() || item.isDirectory())) continue
-        const child = join(path, item.name)
+        // UI paths, references and folder breadcrumbs always use /, even on Windows.
+        const child = posix.join(path, item.name)
         if (recursive) {
           if (item.name.startsWith('.') || ignored.has(item.name)) continue
           if (references && (/[\p{Cc}\p{Cf}]/u.test(item.name) || child.length > 512 ||
@@ -196,7 +197,9 @@ export async function checkTree(t: Task, p: Project, tasks: Task[], dir: string)
   if ((await git(target, 'branch', '--show-current')) !== t.branch)
     throw Error('工作分支已变更')
   const entries = (await git(p.path, 'worktree', 'list', '--porcelain', '-z')).split('\0\0')
-  const entry = entries.map(e => e.split('\0')).find(fields => fields[0] === 'worktree ' + full)
+  // Git's porcelain uses forward slashes even for Windows worktrees.
+  const registered = 'worktree ' + full.split(sep).join('/')
+  const entry = entries.map(e => e.split('\0')).find(fields => fields[0] === registered)
   if (!entry?.includes('branch refs/heads/' + t.branch)) throw Error('Git 工作区登记不匹配。')
   if (entry.some(field => /^locked(?: |$)/.test(field))) throw Error('工作区已被 Git 锁定。')
   // A clean, untouched imported snapshot has no local work to merge.

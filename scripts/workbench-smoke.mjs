@@ -1,7 +1,7 @@
 import { workspaceView } from './workspace-view.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch, waitForPhase } from './desktop-fixture.mjs'
@@ -101,9 +101,10 @@ try {
   writeFileSync(join(t.cwd, 'Order Details.tsx'), 'private body')
   await draft.fill('参考 @')
   const menu = page.getByRole('listbox', { name: '工作区引用' })
-  await menu.getByText('技能 · inspect').waitFor()
+  const skill = menu.getByText(process.platform === 'win32' ? '技能 inspect' : '技能 · inspect')
+  await skill.waitFor()
   await snap('file-mentions')
-  await menu.getByText('技能 · inspect').click()
+  await skill.click()
   assert.equal(await draft.inputValue(), '参考 @.agents/skills/inspect/SKILL.md ')
   await draft.pressSequentially('@Order')
   await menu.getByText('Order Details.tsx').waitFor()
@@ -120,9 +121,15 @@ try {
   await page.locator('.fileRow', { hasText: 'example.txt' }).click()
   const editor = page.locator('.workspaceFiles textarea')
   await editor.focus()
-  await editor.press('Meta+ArrowUp')
+  const saveKey = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await editor.fill('keep this as a draft')
+  await editor.press(saveKey + '+Shift+s')
+  await call('state')
+  assert.equal(readFileSync(join(t.cwd, 'example.txt'), 'utf8'), 'first\nupdated\nthird\n')
+  await editor.fill('first\nupdated\nthird\n')
+  await editor.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
   await editor.press('ArrowDown')
-  await editor.press('Shift+Meta+ArrowRight')
+  await editor.press(process.platform === 'darwin' ? 'Shift+Meta+ArrowRight' : 'Shift+End')
   await page.getByRole('button', { name: '引用选区' }).click()
   assert.equal(await draft.inputValue(), '参考 @example.txt 再检查\nReference "example.txt" · line 2\n> updated\n')
   assert.equal((await call('state')).tasks.find(v => v.id === task).messages.length, t.messages.length)
@@ -151,7 +158,11 @@ try {
   assert.equal(await draft.inputValue(), '/test-plan ')
   await draft.clear()
   await page.locator('.turnWork > summary').last().click()
-  await page.locator('.agentPlan summary').getByText('运行检查').waitFor()
+  if (process.platform === 'win32') {
+    await page.locator('.agentPlan summary').click()
+    await page.locator('.agentPlan li', { hasText: '运行检查' }).waitFor()
+    assert.equal(await page.locator('.agentPlan .in_progress').count(), 0)
+  } else await page.locator('.agentPlan summary').getByText('运行检查').waitFor()
   await page.locator('.detailhead').waitFor()
   await page.locator('.projectName').getByText('移动端').click()
   await page.locator('.sessionTitle', { hasText: '核对登录流程' }).waitFor()

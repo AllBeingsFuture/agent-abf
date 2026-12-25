@@ -1,3 +1,4 @@
+import { metaGap } from './platform'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MessageSquarePlus, Search } from 'lucide-react'
@@ -86,7 +87,7 @@ function Review({ project, file, text, dirty, close }: Props & { close: () => vo
     onKeyDown={event => event.stopPropagation()}
     onCancel={event => { event.preventDefault(); if (!sending) close() }}>
     <h2>{sent ? '评论已发布' : '将产物发到 GitHub Issue'}</h2>
-    <div className="artifactPath" title={file}>{dirty ? '未保存的草稿' : '当前预览'} · {file}</div>
+    <div className="artifactPath" title={file}>{dirty ? '未保存的草稿' : '当前预览'}{metaGap}{file}</div>
     {sent ? <div role="status">{repo} #{number}</div> : <>
       <form className="row" onSubmit={event => {
         event.preventDefault()
@@ -102,7 +103,7 @@ function Review({ project, file, text, dirty, close }: Props & { close: () => vo
         <option value={0}>{loading ? '正在读取 Issue…' : list?.items.length === 0
           ? '未找到开放的 Issue' : '选择开放的 Issue'}</option>
         {list?.items.map(item =>
-          <option key={item.number} value={item.number}>#{item.number} · {item.title}</option>)}
+          <option key={item.number} value={item.number}>#{item.number}{metaGap}{item.title}</option>)}
       </select>
       <div className="row">
         <strong>{repo}{number ? ' #' + number : ''}</strong>

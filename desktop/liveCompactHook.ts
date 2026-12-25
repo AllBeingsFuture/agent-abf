@@ -16,8 +16,12 @@ function hook() {
     context(home, event.session_id, { action: 'preset', preset: argument })
   const result = handle(home, event)
   const update = result.hookSpecificOutput?.updatedInput
-  if (update)
-    update.command = compactCommand(process.execPath, file, home, 'run', event.session_id, event.tool_input.command)
+  if (update) {
+    const wrapped = compactCommand(process.execPath, file, home, 'run', event.session_id, event.tool_input.command)
+    // The outer PowerShell adapter also encodes its script as UTF-16.
+    if (process.platform === 'win32' && wrapped.length > 11500) return {}
+    update.command = wrapped
+  }
   return result
 }
 
@@ -25,7 +29,12 @@ if (operation === 'freeze') {
   context(home, argument, { action: 'freeze', freeze: value === 'true' })
 } else if (operation === 'run') {
   delete process.env.ELECTRON_RUN_AS_NODE
-  await run(home, argument, value)
+  // Windows PowerShell can otherwise prepend a CLIXML progress record to
+  // captured output, changing the line numbers used by archive recall.
+  const command = process.platform === 'win32'
+    ? "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" + Buffer.from(value, 'base64').toString()
+    : value
+  await run(home, argument, command)
 } else {
   try { console.log(JSON.stringify(hook())) }
   catch { console.log(JSON.stringify({ systemMessage: 'Live Compact 未能处理本次事件，已保留原始内容。' })) }

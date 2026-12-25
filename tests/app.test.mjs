@@ -27,7 +27,7 @@ async function setup(ctx) {
   ctx.after(() => {
     e.shutdown()
     e.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
   })
   const id = await e.command('add', { path: repo })
   const create = async (text, team = false, manual = false) =>

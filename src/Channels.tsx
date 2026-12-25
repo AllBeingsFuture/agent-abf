@@ -1,3 +1,4 @@
+import { isWindows } from './platform'
 import { useState } from 'react'
 import { Plus, Router } from 'lucide-react'
 import type { CodexChannel, Workflow } from '../desktop/shared'
@@ -79,7 +80,7 @@ export function ChannelSettings({ channels = [], call }: Channels & {
   return <div className="channelSettings">
     <p>为主助手和子任务分别选择 Codex 渠道。默认配置沿用本机 Codex 登录和设置。</p>
     <div className="settingRow">
-      <div><h3>Codex 默认配置</h3><p>在 Agent 管理中查看登录状态</p></div>
+      <div><h3>Codex 默认配置</h3><p>在{isWindows ? '助手管理' : 'Agent 管理'}中查看登录状态</p></div>
       <button className="secondary" disabled={!!draft} onClick={() => edit(empty)}><Plus size={15}/>添加渠道</button>
     </div>
     {channels.map(c => <div className="settingRow" key={c.id}>
