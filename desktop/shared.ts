@@ -1,6 +1,10 @@
 export type Agent = { id: string; name: string }
 export type CodexChannel = { id: string; name: string; baseUrl: string }
 export type MemPalaceSettings = { enabled: boolean; autoSave: boolean }
+export type MemoryScope = 'project' | 'chat' | 'global'
+export function memoryScope(wing: string): MemoryScope {
+  return wing === 'global' || wing === 'chat' ? wing : 'project'
+}
 export type MemoryEntry = {
   id: string; wing: string; room: string; content: string; source: string
   kind: 'note' | 'diary' | 'checkpoint' | 'file' | 'fact'
@@ -60,6 +64,7 @@ export type TeamMessage = { sender: number; id: string; text: string }
 export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
 export type Message = {
+  memorySaved?: { scope: MemoryScope; duplicate: boolean }
   quotes?: string[]
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }

@@ -751,6 +751,7 @@ export class Engine {
       const question = t.messages.findLast(m => m.role === 'user')?.text
       text = await this.memPalace.prepare(t, text, question)
       if (!active(t.phase)) return
+      if (t.messages.at(-1)?.memorySaved) this.notify()
       const images = this.attachments.load(t.id, t.pendingImages)
       let usage
       try {
@@ -888,11 +889,16 @@ export class Engine {
         continue
       }
       const item = t.outbox[0]
-      const index = t.messages.length
       let injected = false
       let failure: Error | undefined
+      let index = t.messages.length
       try {
-        injected = await link.steer(withQuotes(item.text, item.quotes), this.attachments.load(t.id, item.images))
+        const text = withQuotes(item.text, item.quotes)
+        const current = () => t.outbox?.[0] === item && this.livePrompts.get(t.id) === turn && t.phase === 'running'
+        const saved = await this.memPalace.capture(t, item, text, current)
+        if (!current()) return
+        index = t.messages.length
+        injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
       } catch (error) {
         // Never replay an unacknowledged request, even if the connection recovers.
         failure = Error('未确认送达 · ' + message(error))

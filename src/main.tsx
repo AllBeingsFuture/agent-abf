@@ -17,6 +17,7 @@ import type { ReplyMedia } from '../desktop/replyLinks'
 import { DraftGate, useComposer, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
+import { memoryLabels, memoryReceipt } from './MemPalace'
 import { ReadAloud, stopSpeech, useDictation } from './speech/Controls'
 import { Issues } from './Issues'
 import type { GitHubDraft } from '../desktop/githubTypes'
@@ -79,6 +80,7 @@ import {
 } from 'lucide-react'
 import {
   archivedBranches,
+  memoryScope,
   validateQuotes,
   type Agent,
   type State,
@@ -580,11 +582,13 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
   rewind?: (point: { index: number; token: string }) => void
 }) {
   const memory = store(s => s.state.memPalace?.enabled ?? true)
+  const saveScope = memoryScope(t.project)
+  const saveLabel = '保存至' + memoryLabels[saveScope]
   async function remember(text: string) {
     const saved = await call('memPalace', {
       action: 'save', wing: t.project, kind: 'note', source: t.title, room: 'chat', content: text,
     })
-    if (saved) toast(saved.duplicate ? '记忆库中已有这条内容' : '已保存到 MemPalace')
+    if (saved) toast(memoryReceipt(saveScope, saved.duplicate))
   }
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -676,7 +680,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
               <button onClick={() => quote(reply)}>
                 <Quote />引用回复
               </button>
-              {memory && <button onClick={() => remember(reply)}><Brain />保存到记忆库</button>}
+              {memory && <button onClick={() => remember(reply)}><Brain />{saveLabel}</button>}
               {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
             </ActionMenu>
             {finished != null && <CompletionTime at={finished} />}
@@ -697,8 +701,11 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
             <SentQuotes quotes={m.quotes} />
             {bubble}
             {(m.text || point) && <div className="userActions">
+              {m.memorySaved && <span className="memoryReceipt" role="status">
+                <Check size={13} />{memoryReceipt(m.memorySaved.scope, m.memorySaved.duplicate)}
+              </span>}
               {m.text && <CopyMessage text={m.text} label="消息" />}
-              {memory && m.text && <button title="保存到记忆库" onClick={() => remember(m.text)}><Brain size={13} /></button>}
+              {memory && m.text && <button title={saveLabel} onClick={() => remember(m.text)}><Brain size={13} /></button>}
               {rewind && point && <ActionMenu label="更多消息操作" trigger={<Ellipsis size={16} />}>
                 <button title="回到此轮之前，不撤销文件修改" onClick={() => rewind(point)}>
                   <Undo2 />回退到此轮之前
