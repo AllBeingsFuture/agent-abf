@@ -29,13 +29,18 @@ if (operation === 'freeze') {
   context(home, argument, { action: 'freeze', freeze: value === 'true' })
 } else if (operation === 'run') {
   delete process.env.ELECTRON_RUN_AS_NODE
-  // Windows PowerShell can otherwise prepend a CLIXML progress record to
-  // captured output, changing the line numbers used by archive recall.
-  const command = process.platform === 'win32'
-    ? "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" + Buffer.from(value, 'base64').toString()
-    : value
-  await run(home, argument, command)
+  await run(home, argument, process.platform === 'win32' ? powershellScript(value) : value)
 } else {
   try { console.log(JSON.stringify(hook())) }
   catch { console.log(JSON.stringify({ systemMessage: 'Live Compact 未能处理本次事件，已保留原始内容。' })) }
+}
+
+function powershellScript(value: string) {
+  // Parse the original script separately: using and param must precede any
+  // statements. Check $? inside the block, before dot-sourcing resets it.
+  const source = Buffer.from(value, 'base64').toString() + '\nif (!$? -and $null -eq $LASTEXITCODE) { exit 1 }'
+  const encoded = Buffer.from(source).toString('base64')
+  // CLIXML progress records would change the line numbers used by archive recall.
+  return "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" +
+    `. ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))))`
 }

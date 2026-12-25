@@ -375,6 +375,74 @@ test('a rejected live send leaves the original turn and its unsent draft intact'
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 1)
 })
 
+test('a rejected live send can be recovered after the editor has moved on', async ctx => {
+  const { e, create, restart } = await setup(ctx)
+  e.root = offline(e.dir, ['--steering'])
+  const t = await create('steer-test')
+  await wait(() => t.messages.at(-1).text === 'awaiting follow-up')
+  const id = t.id
+  const original = { text: '  original\n', images: [png], quotes: ['quoted'], version: 'v1' }
+  const later = { text: 'new draft', images: [screenshot], quotes: ['new quote'], version: 'v2' }
+  const ack = Promise.withResolvers()
+  let started = false
+  e.links.get(id).steer = () => { started = true; return ack.promise }
+  await e.command('draft', { id, action: 'save', ...original }, true)
+  const pending = e.command('send', { id, ...original, draftVersion: original.version }, true)
+  await wait(() => started)
+  await e.command('draft', { id, action: 'save', ...later }, true)
+  ack.reject(Error('Invalid input'))
+  await assert.rejects(pending, /Invalid input/)
+  assert.equal(t.phase, 'running')
+  assert.equal(t.outbox, undefined)
+  await e.command('stop', { id }, true)
+  await wait(() => !e.jobs.size)
+  const next = restart()
+  try {
+    assert.deepEqual(await next.command('draft', { id, action: 'load' }, true), later)
+    const unsent = next.task(id).messages.filter(m => m.draftText !== undefined)
+    assert.equal(unsent.length, 1)
+    assert.equal(unsent[0].role, 'system')
+    assert.equal(unsent[0].draftText, original.text)
+    assert.deepEqual(unsent[0].quotes, original.quotes)
+    assert.equal(await next.command('messageImage', { id, imageId: unsent[0].images[0].id }, true), png.data)
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
+})
+
+test('startup preserves legacy outbox images, quotes and text without replay or draft replacement', async ctx => {
+  const { e, restart } = await setup(ctx)
+  const t = e.create('chat', 'codex', 'legacy', '')
+  const id = t.id
+  const later = { text: 'newer', version: 'v2', images: [] }
+  await e.command('draft', { id, action: 'save', ...later }, true)
+  // Simulate a crash with the pre-draftText database shape, not a graceful shutdown.
+  t.phase = 'running'
+  t.outbox = [
+    { role: 'user', text: 'keep me', images: e.attachments.store(id, [png]), quotes: ['original'] },
+    { role: 'user', text: 'Please examine the attached image.', images: e.attachments.store(id, [screenshot]) },
+  ]
+  e.save()
+  const next = restart()
+  try {
+    const task = next.task(id)
+    assert.equal(task.outbox, undefined)
+    assert.equal(task.phase, 'paused')
+    const unsent = task.messages.filter(m => m.role === 'system' && m.draftText !== undefined)
+    assert.deepEqual(unsent.map(m => m.draftText), ['keep me', ''])
+    assert.deepEqual(unsent[0].quotes, ['original'])
+    for (const [i, image] of [png, screenshot].entries())
+      assert.equal(await next.command('messageImage', { id, imageId: unsent[i].images[0].id }, true), image.data)
+    assert.deepEqual(await next.command('draft', { id, action: 'load' }, true), later)
+    next.pump()
+    assert.equal(next.jobs.size, 0)
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
+})
+
 for (const action of ['stop', 'archive']) for (const stage of ['capture', 'steer']) test(`${action} preserves a draft while delivery is unconfirmed (${stage})`, async ctx => {
   const { e, create } = await setup(ctx)
   e.root = offline(e.dir, ['--steering'])

@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react'
 import { Archive, ArrowLeft, Blocks, Boxes, Brain, Minimize2, Mic, Router, Search, Settings2, Sparkles } from 'lucide-react'
-import { composing, isWindows } from './platform'
 import { MemPalacePreferences } from './MemPalace'
 import { LiveCompactPreferences } from './LiveCompact'
 import { ModelEnhancementSettings } from './modelEnhancement/Settings'
@@ -9,6 +8,7 @@ import { SpeechPreferences } from './speech/Preferences'
 import type { Project, State, Task } from '../desktop/shared'
 import { Extensions } from './Extensions'
 import { ArchiveSettings } from './Sessions'
+import { composing, isWindows } from './platform'
 import './settings.css'
 
 const sections = {

@@ -105,13 +105,17 @@ export async function routeFeedback(t: Task, quitting: () => boolean) {
 // never a project shim or cmd.exe interpolation of the user's arguments.
 function workspaceCommand(file: string, args: string[], path: string, cwd: string) {
   if (process.platform !== 'win32' || !/^npm(?:\.cmd)?$/i.test(file)) return { file, args }
-  for (const dir of path.split(delimiter)) {
-    if (!dir || resolve(dir).toLowerCase() === resolve(cwd).toLowerCase()) continue
-    const node = join(dir, 'node.exe')
-    const npm = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    if (existsSync(node) && existsSync(npm)) return { file: node, args: [npm, ...args] }
+  const root = resolve(cwd).toLowerCase()
+  const dirs = path.split(delimiter).filter(dir => dir && resolve(dir).toLowerCase() !== root)
+  const pathNode = dirs.map(dir => join(dir, 'node.exe')).find(existsSync)
+  for (const dir of dirs) {
     const exe = join(dir, 'npm.exe')
     if (existsSync(exe)) return { file: exe, args }
+    const npm = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    // Like npm.cmd, prefer an adjacent node, then fall back to Node on PATH.
+    const local = join(dir, 'node.exe')
+    const node = existsSync(local) ? local : pathNode
+    if (node && existsSync(npm)) return { file: node, args: [npm, ...args] }
   }
   throw Error('未在 PATH 中找到 Node.js 和 npm，请检查安装。')
 }
@@ -147,11 +151,20 @@ export class WorkspaceCommands {
     let timer: NodeJS.Timeout | undefined
     try {
       const { file, args } = workspaceCommand(program, params, path, t.cwd)
+      const lifetime: { started: number; exited?: number } = { started: Date.now() }
       const child = spawn(file, args, {
         cwd: t.cwd, env, detached: process.platform !== 'win32', windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
       })
+      let stopping: Promise<void> | undefined
+      if (process.platform === 'win32') child.once('exit', () => { lifetime.exited = Date.now() })
       const kill = () => {
-        if (process.platform === 'win32') return stopGroup(child)
+        if (process.platform === 'win32') {
+          // A launcher can exit before its descendants close the inherited pipes.
+          stopping ??= stopGroup(child, lifetime)
+          child.stdout.destroy()
+          child.stderr.destroy()
+          return
+        }
         if (child.pid) {
           try { process.kill(-child.pid, 'SIGKILL') } catch {}
         }
@@ -168,6 +181,7 @@ export class WorkspaceCommands {
       child.stderr.setEncoding('utf8').on('data', collect)
       child.once('error', e => { error = e.message })
       code = await new Promise<number | null>(resolve => child.once('close', resolve))
+      if (stopping) await stopping
     } catch (e) {
       // spawn may throw synchronously (e.g. unsupported .cmd files on Windows).
       error = e instanceof Error ? e.message : String(e)

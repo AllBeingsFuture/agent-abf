@@ -58,6 +58,7 @@ function isAbfSource(cwd: string) {
   } catch { return false }
 }
 
+type Submission = { item: UserMessage; draftVersion?: string }
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined>; reports?: TeamReport[] }
 export class Engine {
   db: DatabaseSync
@@ -867,13 +868,13 @@ export class Engine {
       await turn.sending
     }
   }
-  private flushOutbox(t: Task, submitted?: UserMessage) {
+  private flushOutbox(t: Task, submitted?: Submission) {
     const turn = this.livePrompts.get(t.id)
     if (!turn || turn.sending || (!t.outbox?.length && !turn.reports?.length)) return
     turn.sending = this.injectMessages(t, turn, submitted).finally(() => { delete turn.sending })
     return turn.sending
   }
-  private async injectMessages(t: Task, turn: LivePrompt, submitted?: UserMessage) {
+  private async injectMessages(t: Task, turn: LivePrompt, submitted?: Submission) {
     const { link } = turn
     while (t.phase === 'running' && this.livePrompts.get(t.id) === turn) {
       if (!t.outbox?.length) {
@@ -896,12 +897,10 @@ export class Engine {
         const text = withQuotes(item.text, item.quotes)
         const current = () => t.outbox?.[0] === item && this.livePrompts.get(t.id) === turn && t.phase === 'running'
         const saved = await this.memPalace.capture(t, item, text, current)
-        // A completed prompt can leave the message queued for the next turn.
-        // A cancelled outbox must go through the same draft check as a late steer.
-        if (current()) {
-          index = t.messages.length
-          injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
-        } else if (t.outbox?.[0] === item) return
+        // A completed prompt leaves the message queued; a stop cancels the send.
+        if (!current()) return submitted && t.outbox?.[0] !== item ? Error('未确认送达 · 任务已停止。') : undefined
+        index = t.messages.length
+        injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
       } catch (error) {
         // Never replay an unacknowledged request, even if the connection recovers.
         failure = Error('未确认送达 · ' + message(error))
@@ -910,26 +909,30 @@ export class Engine {
       // response must not acknowledge the cancelled send and clear its draft.
       if (t.outbox?.[0] !== item) return submitted ? Error('未确认送达 · 任务已停止。') : undefined
       if (failure) {
-        if (item !== submitted) this.recordUnsent(t, item, failure.message + '\n')
+        // The editor can change while the adapter is deciding whether to accept this send.
+        const inEditor = submitted?.draftVersion && this.drafts.hasVersion(t.id, submitted.draftVersion)
+        if (item !== submitted?.item || (!item.remote && !inEditor))
+          this.recordUnsent(t, item, failure.message + '\n')
         else this.attachments.remove(t.id, item.images)
       } else if (!injected) {
         this.livePrompts.delete(t.id)
         return
       } else {
-        delete item.draftText
-        t.messages.splice(index, 0, item)
+        const { draftText, remote, ...sent } = item
+        t.messages.splice(index, 0, sent)
       }
       t.outbox.shift()
       if (!t.outbox.length) delete t.outbox
       this.save()
-      if (failure && item === submitted) return failure
+      if (failure && item === submitted?.item) return failure
     }
   }
-  private recordUnsent(t: Task, item: QueuedMessage, prefix: string) {
+  private recordUnsent(t: Task, { remote, ...item }: QueuedMessage, prefix: string) {
+    // Legacy queues have no draft metadata. Preserve their originals rather than
+    // treating missing draftText as proof that the send came from another client.
+    if (remote) this.attachments.remove(t.id, item.images)
+    else item.draftText ??= item.images?.length && item.text === prompts.image ? '' : item.text
     t.messages.push({ ...item, role: 'system', text: prefix + item.text })
-    // Desktop drafts can be restored individually. Keep their full images in
-    // the session's attachment store, not in the broadcast state.
-    if (item.draftText === undefined) this.attachments.remove(t.id, item.images)
   }
   private cancelOutbox(t: Task) {
     for (const item of t.outbox ?? []) this.recordUnsent(t, item, '未发送 · ')
@@ -942,17 +945,16 @@ export class Engine {
     if (images.length && this.links.get(t.id)?.supportsImages === false && t.session)
       throw Error('当前 Agent 不支持图片。')
     validateQuotes(d.quotes)
-    const item: QueuedMessage = { ...(d.quotes?.length && { quotes: d.quotes }), role: 'user', text, images: this.attachments.store(t.id, images) }
+    const item: UserMessage = { ...(d.quotes?.length && { quotes: d.quotes }), role: 'user', text, images: this.attachments.store(t.id, images) }
     if (t.phase === 'running') {
-      if (desktop) item.draftText = d.text ?? ''
-      ;(t.outbox ??= []).push(item)
-      return this.flushOutbox(t, item)
+      const queued = desktop ? { ...item, draftText: d.text ?? '' } : { ...item, remote: true }
+      ;(t.outbox ??= []).push(queued)
+      return queued
     }
     if (desktop) this.preview?.authorize(t)
     this.deliverUserMessage(t, item)
   }
-  private deliverUserMessage(t: Task, item: QueuedMessage) {
-    delete item.draftText
+  private deliverUserMessage(t: Task, { draftText, remote, ...item }: QueuedMessage) {
     const first = t.phase === 'ready'
     if (first && t.title === emptyTaskTitle(t.seq)) t.title = item.text.slice(0, 40)
     t.pendingImages = item.images
@@ -1546,12 +1548,14 @@ export class Engine {
       } else if (op === 'send') {
         if (t.phase === 'plan') throw Error('请先确认分工。')
         this.agent(t.agent)
-        const sending = this.sendMessage(t, d, desktop)
+        const item = this.sendMessage(t, d, desktop)
+        const draftVersion = desktop && typeof d.draftVersion === 'string' ? d.draftVersion : undefined
+        const sending = item && this.flushOutbox(t, { item, draftVersion })
         if (sending) {
           const error = await sending
           if (error) throw error
         }
-        if (desktop && typeof d.draftVersion === 'string') consumedDraft = d.draftVersion
+        consumedDraft = draftVersion
       } else if (desktop && op === 'analyzeIssue') {
         if (t.phase !== 'paused' || t.cwd || t.session || t.github?.kind !== 'issue' ||
             t.agent !== 'codex' || t.workflow?.codexMode !== 'read-only' || !t.pending)

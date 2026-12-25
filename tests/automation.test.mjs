@@ -1,13 +1,13 @@
 import { ghPath, writeCli } from './cli-fixture.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Engine } from '../build/engine.js'
 import { git, pullStatus } from '../build/git.js'
-import { testArgs, routeFeedback } from '../build/automation.js'
+import { testArgs, routeFeedback, WorkspaceCommands } from '../build/automation.js'
 
 async function setup(ctx, gitProject = false) {
   const dir = mkdtempSync(join(tmpdir(), 'abf-automation-'))
@@ -52,6 +52,64 @@ test('test command is opt-in, preserves quoted parameters and never invokes a sh
   const t = await create({})
   await wait(() => !e.jobs.size)
   assert.equal(t.testRun, undefined)
+})
+
+if (process.platform === 'win32') test('Windows prefers the first global npm even when node.exe lives elsewhere', async ctx => {
+  const cwd = mkdtempSync(join(tmpdir(), 'abf npm-'))
+  const old = process.env.PATH
+  ctx.after(() => { process.env.PATH = old; rmSync(cwd, { recursive: true, force: true }) })
+  const prefix = join(cwd, 'global npm')
+  for (const dir of [cwd, prefix]) {
+    const bin = join(dir, 'node_modules/npm/bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(dir, 'npm.cmd'), '@exit /b 42')
+    writeFileSync(join(bin, 'npm-cli.js'), dir === cwd ? 'process.exit(43)' :
+      `require('node:fs').writeFileSync('args', JSON.stringify(process.argv.slice(2)))`)
+  }
+  process.env.PATH = [cwd, prefix, dirname(process.execPath)].join(';')
+  const t = { id: 'npm', cwd, phase: 'running', messages: [], workflow: { testCommand: 'npm.cmd test -- "a & b"' } }
+  assert.equal(await new WorkspaceCommands().run(t, () => {}), true, t.testRun.output)
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'args'))), ['test', '--', 'a & b'])
+})
+
+if (process.platform === 'win32') for (const reason of ['stop', 'timeout']) test(`Windows ${reason} releases inherited pipes after the launcher exits`, async ctx => {
+  const cwd = mkdtempSync(join(tmpdir(), 'abf pipes-'))
+  const alive = pid => {
+    try { process.kill(pid, 0); return true } catch { return false }
+  }
+  let worker, timeout
+  ctx.after(() => {
+    if (worker && alive(worker)) process.kill(worker)
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 5 })
+  })
+  // Keep the real OS handles and timers; trigger only the command's five-minute deadline early.
+  const schedule = globalThis.setTimeout
+  ctx.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms === 300_000) timeout = fn
+    return schedule(fn, ms, ...args)
+  })
+  writeFileSync(join(cwd, 'launch.cjs'), `
+    const worker = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'],
+      { detached: true, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] })
+    worker.unref()
+    require('node:fs').writeFileSync('pids', JSON.stringify([process.pid, worker.pid]))`)
+  const commands = new WorkspaceCommands()
+  const task = { id: 'pipes', cwd, phase: 'running', messages: [], workflow: { testCommand: 'node launch.cjs' } }
+  const result = commands.run(task, () => {})
+  await wait(() => existsSync(join(cwd, 'pids')) && readFileSync(join(cwd, 'pids'), 'utf8').endsWith(']'))
+  const [launcher, pid] = JSON.parse(readFileSync(join(cwd, 'pids')))
+  worker = pid
+  await wait(() => !alive(launcher))
+  assert.ok(alive(worker))
+  assert.equal(task.testRun.status, 'running')
+  if (reason === 'stop') commands.stop(task)
+  else timeout()
+  const deadline = AbortSignal.timeout(8000)
+  assert.equal(await Promise.race([result, new Promise(resolve => deadline.onabort = () => resolve('hung'))]), false)
+  assert.equal(task.testRun.status, reason === 'stop' ? 'cancelled' : 'failed')
+  if (reason === 'timeout') assert.match(task.testRun.output, /超过 5 分钟/)
+  await wait(() => !alive(worker))
+  worker = undefined
 })
 
 test('local failures are reported once without spending the remote fix budget', async ctx => {

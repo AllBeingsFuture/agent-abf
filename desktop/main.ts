@@ -1,7 +1,8 @@
-import { windowSize } from './windowSize.js'
 import { Engine } from './engine.js'
 import { pendingStops } from './children.js'
 import { PreviewAgent } from './previewAgent.js'
+import { windowSize } from './windowSize.js'
+import { Menu, screen } from 'electron'
 import { tickSchedules } from './schedules.js'
 import { pollGitHub } from './githubObserver.js'
 import { pollIntake } from './githubIntake.js'
@@ -9,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { replyFileAction, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
@@ -112,6 +113,12 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (op === 'memPalace' && ((d.action === 'mine' && d.op === 'directory') || (d.action === 'graph' && d.op === 'import'))) {
+    const result = await dialog.showOpenDialog(win, d.action === 'mine'
+      ? { title: '预览要挖掘的目录', properties: ['openDirectory'] }
+      : { title: '导入 MemPalace 知识图谱', properties: ['openFile'], filters: [{ name: 'SQLite', extensions: ['db','sqlite','sqlite3'] }] })
+    return result.canceled ? null : send(op, { ...d, path: result.filePaths[0] })
+  }
   if (windows && op === 'windowMenu') {
     Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 40 })
     return
@@ -122,12 +129,6 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       ? { color: '#191c23', symbolColor: '#e8e8ed' }
       : { color: '#f3f5fa', symbolColor: '#24252a' })
     return
-  }
-  if (op === 'memPalace' && ((d.action === 'mine' && d.op === 'directory') || (d.action === 'graph' && d.op === 'import'))) {
-    const result = await dialog.showOpenDialog(win, d.action === 'mine'
-      ? { title: '预览要挖掘的目录', properties: ['openDirectory'] }
-      : { title: '导入 MemPalace 知识图谱', properties: ['openFile'], filters: [{ name: 'SQLite', extensions: ['db','sqlite','sqlite3'] }] })
-    return result.canceled ? null : send(op, { ...d, path: result.filePaths[0] })
   }
   if (op === 'testNotification') {
     const settings = engine.state.notifications

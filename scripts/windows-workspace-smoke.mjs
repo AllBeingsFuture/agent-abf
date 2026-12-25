@@ -52,6 +52,8 @@ try {
   await files.locator('summary').press('Enter')
   assert.equal(await files.locator(':scope > button').count(), 4)
   assert.doesNotMatch(await files.innerText(), /failed.md/)
+  assert.equal(await files.getByTitle('打开 src/导航.ts').locator('small').count(), 0)
+  assert.equal(await files.getByTitle('打开 src/theme.css').locator('small').innerText(), '+1−1')
   await page.locator('.turnWork > summary').click()
   await page.locator('.agentPlan summary').click()
   assert.equal(await page.locator('.agentPlan progress').evaluate(el => el.value === 2 && el.max === 2), true)

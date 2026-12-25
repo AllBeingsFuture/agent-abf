@@ -72,7 +72,7 @@ function Elapsed({ started, finished }: TurnTiming) {
 }
 
 type Edit = NonNullable<Message['toolEdits']>[number]
-type ChangedFile = { local?: string; stats?: Edit['stats'] }
+type ChangedFile = { name: string; local?: string; stats?: Edit['stats'] }
 
 export function turnActivity(task: Task, from: number, end: number, latest: boolean, live: boolean) {
   const files = new Map<string, ChangedFile>()
@@ -86,11 +86,12 @@ export function turnActivity(task: Task, from: number, end: number, latest: bool
     if (live && (status === '执行中' || status === '准备中')) currentTool = message
     if (message.toolKind !== 'edit' || status !== '完成') continue
     for (const edit of message.toolEdits ?? []) {
-      const { path, local } = editPath(edit.path, task.cwd)
-      if (!path) continue
-      // Separate edits to one path are not a net diff. Avoid reporting misleading totals.
-      const key = local || path
-      files.set(key, { local, stats: files.has(key) ? undefined : edit.stats })
+      const { name, local, key } = editPath(edit.path, task.cwd)
+      if (!name) continue
+      // Keep the first spelling for display/open. Repeated edits are not a net diff.
+      const previous = files.get(key)
+      if (previous) delete previous.stats
+      else files.set(key, { name, local, stats: edit.stats })
     }
   }
   const steps = latest ? (task.progress?.length ? task.progress : task.plans?.findLast(p => p.entries?.length)?.entries) : undefined
@@ -104,10 +105,10 @@ export function turnActivity(task: Task, from: number, end: number, latest: bool
 type Activity = ReturnType<typeof turnActivity>
 
 export function TurnFiles({ files, open }: { files: Activity['files']; open: (path: string) => void }) {
-  const rows = [...files]
+  const rows = [...files.values()]
   return <details className="turnFiles">
     <summary><Files size={15}/>已修改 {files.size} 个文件<ChevronRight size={14}/></summary>
-    {rows.map(([name, { local, stats }]) => {
+    {rows.map(({ name, local, stats }) => {
       const content = <><FileText size={14}/><span>{name}</span>
         {stats && <small><ins>+{stats.added}</ins><del>−{stats.removed}</del></small>}</>
       return local ? <button key={name} title={'打开 ' + name} onClick={() => open(local)}>{content}</button>

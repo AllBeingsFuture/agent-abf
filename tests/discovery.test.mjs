@@ -67,6 +67,27 @@ if (process.platform === 'win32') test('Windows keeps PATH executables ahead of 
   assert.equal(cliPath('codex', path, home, { CODEX_PATH: local }), local)
 })
 
+if (process.platform === 'win32') for (const ext of ['cmd', 'ps1']) test(`Codex npm .${ext} installation is probed before a later exe`, async ctx => {
+  const { home, file } = fixture(ctx)
+  const prefix = join(home, 'global npm')
+  const shim = file(`global npm/codex.${ext}`, 'not a native executable')
+  const entry = join(prefix, 'node_modules/@openai/codex/bin/codex.js')
+  mkdirSync(dirname(entry), { recursive: true })
+  writeFileSync(entry, `#!/usr/bin/env node
+if (process.argv[2] === '--version') console.log('codex-cli 1.2.3')
+else if (process.argv.slice(2).join(' ') === 'login status') console.log('Logged in')`)
+  const other = file('later/codex.exe', '')
+  const path = [prefix, dirname(other), dirname(process.execPath)].join(delimiter)
+  assert.equal(cliPath('codex', path, home, {}), entry)
+  assert.equal(cliPath('codex', path, home, { CODEX_PATH: shim }), entry)
+  assert.equal(cliPath('codex', path, home, { CODEX_PATH: other }), other)
+  const [codex] = await discover(path, home, {})
+  assert.equal(codex.version, '1.2.3')
+  assert.equal(codex.auth, 'in')
+  rmSync(shim)
+  assert.equal(cliPath('codex', path, home, {}), other)
+})
+
 test('unknown login output never implies authenticated', async (ctx) => {
   const { home, file } = fixture(ctx)
   file('codex', '#!/bin/sh\necho 1.2.3')

@@ -63,10 +63,10 @@ export type UserMessage = { quotes?: string[]; role: 'user'; text: string; image
 export type TeamMessage = { sender: number; id: string; text: string }
 export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
-export type QueuedMessage = UserMessage & { draftText?: string }
+export type QueuedMessage = UserMessage & { draftText?: string; remote?: boolean }
 export type Message = {
-  draftText?: string // Cancelled desktop follow-up, never an instruction to replay.
   memorySaved?: { scope: MemoryScope; duplicate: boolean }
+  draftText?: string // Cancelled desktop follow-up, never an instruction to replay.
   quotes?: string[]
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
@@ -214,8 +214,8 @@ export type Probe = {
   load: boolean; images: boolean; systemPrompt: boolean
 }
 export type Bridge = {
-  platform: string
   getPathForFile: (file: File) => string
+  platform: string
   onSpeech: (f: (id: string, pcm: Uint8Array) => void) => () => void
   onPreview: (f: (id: string, origin: string) => void) => () => void
   call: <T = any>(op: string, data?: any) => Promise<T>

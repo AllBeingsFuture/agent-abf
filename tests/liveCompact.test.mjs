@@ -69,6 +69,21 @@ test('long output becomes a preview with session-scoped search and exact line re
   assert.ok(!existsSync(join(home, 'config.toml')))
 })
 
+if (windows) test('PowerShell using declarations work identically before and after Live Compact', ctx => {
+  const { home, hook } = fixture(ctx)
+  const original = "# imports must come first\nusing namespace System.Text\n[Console]::Write([StringBuilder]::new(\"user's text\").ToString())"
+  const wrap = command => hook('PreToolUse', {
+    tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command },
+  }).hookSpecificOutput.updatedInput.command
+  const options = { cwd: home, encoding: 'utf8' }
+  const expected = execute(original, options)
+  assert.equal(expected, "user's text")
+  assert.equal(execute(wrap(original), options), expected)
+  const failure = "using namespace System.Text\nWrite-Error 'failed' -ErrorAction SilentlyContinue"
+  for (const command of [failure, wrap(failure)])
+    assert.throws(() => execute(command, options), { status: 1 })
+})
+
 test('native compaction retains evidence and presents the checkpoint once', ctx => {
   const { home, hook, recall, runtime } = fixture(ctx)
   mkdirSync(join(home, 'sessions'))

@@ -36,7 +36,8 @@ export function editPath(input: string, cwd: string) {
   const root = cwd.replaceAll('\\', '/').replace(/\/+$/, '') + '/'
   const local = path.slice(0, root.length).toLowerCase() === root.toLowerCase() ? path.slice(root.length) : path
   const safe = cwd && local.split('/').every(part => part && !/^(\.|\.\.|\.git)$/i.test(part) && !/[:\0]/.test(part))
-  return { path, local: safe ? local : undefined }
+  const name = safe ? local : path
+  return { name, local: safe ? local : undefined, key: isWindows ? name.toLowerCase() : name }
 }
 
 function toolRows(tool: Message, ended: boolean) {
@@ -92,8 +93,7 @@ function summary(items: Item[], cwd: string) {
   if (edits.length) {
     const paths = new Set(edits.map(item => {
       if (!isWindows || !item.file) return item.file?.path
-      const { local, path } = editPath(item.file.path, cwd)
-      return local || path
+      return editPath(item.file.path, cwd).key
     }))
     if (!paths.has(undefined) && (!isWindows || edits.every(item => item.status === '完成'))) parts.push(`编辑了 ${paths.size} 个文件`)
     else parts.push(`${edits.length} 次编辑`)

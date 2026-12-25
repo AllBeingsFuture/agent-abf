@@ -19,11 +19,12 @@ export async function launch(dir, env = {}, args = [], { notifications = false, 
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'abf-test', type: 'module', main: 'build/main.js' }))
   cpSync('dist', join(root, 'dist'), { recursive: true })
   mkdirSync(join(root, 'build'), { recursive: true })
-  for (const file of readdirSync('desktop').filter(name => /\.c?ts$/.test(name) && !name.endsWith('.d.ts'))) {
+  for (const file of readdirSync('desktop', { recursive: true }).filter(name => /\.c?ts$/.test(name) && !name.endsWith('.d.ts'))) {
     const output = file.replace(/\.(c?)ts$/, '.$1js')
     cpSync(join('build', output), join(root, 'build', output))
   }
-  for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'diff', 'ignore', 'fflate', 'saxes', 'rtf-parser', 'unpdf', 'selfsigned', '@agentclientprotocol/sdk', 'codex-live-compact'])
+  const mobile = existsSync('desktop/mobile') ? ['qrcode', 'ws'] : []
+  for (const name of [...mobile, 'smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'diff', 'ignore', 'fflate', 'saxes', 'rtf-parser', 'unpdf', 'selfsigned', '@agentclientprotocol/sdk', 'codex-live-compact'])
     if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), process.platform === 'win32' ? 'junction' : 'dir')
   const app = await _electron.launch({
     executablePath: electron,

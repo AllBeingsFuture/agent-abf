@@ -95,11 +95,27 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   const spec = catalog.find((item) => item.id === id)
   if (!spec) return
   const override = spec.override && env[spec.override]
-  if (override && isAbsolute(override)) return executable(override) ? override : undefined
+  // npm installs both shell shims beside node_modules. Resolve their actual
+  // entry point: discovery must not execFile a batch or PowerShell script.
+  const resolveCli = (file: string) => {
+    if (!executable(file)) return
+    if (process.platform === 'win32' && id === 'codex' && /\.(cmd|ps1)$/i.test(file)) {
+      const entry = join(dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
+      return executable(entry) ? entry : undefined
+    }
+    return file
+  }
+  if (override && isAbsolute(override)) return resolveCli(override)
   const dirs = path.split(delimiter).filter(isAbsolute)
   if (id === 'claude') dirs.push(join(home, '.claude/local'))
   if (id === 'opencode') dirs.push(join(home, '.opencode/bin'))
-  const find = (name: string) => dirs.map(dir => join(dir, process.platform === 'win32' ? name + '.exe' : name)).find(executable)
+  const extensions = process.platform !== 'win32' ? [''] : id === 'codex' ? ['.exe', '.cmd', '.ps1'] : ['.exe']
+  const find = (name: string) => {
+    for (const dir of dirs) for (const ext of extensions) {
+      const file = resolveCli(join(dir, name + ext))
+      if (file) return file
+    }
+  }
   return find(id) ?? (spec.alias ? find(spec.alias) : undefined)
 }
 
@@ -111,6 +127,11 @@ function query(file: string, args: string[], path: string, cwd: string) {
   return new Promise<string>((resolve) => {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + delimiter + path }
     delete env.NODE_OPTIONS
+    if (process.platform === 'win32' && basename(file).toLowerCase() === 'codex.js') {
+      env.ELECTRON_RUN_AS_NODE = '1'
+      args = [file, ...args]
+      file = process.execPath
+    }
     execFile(file, args, { cwd, env, windowsHide: true, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32768 },
       (err, stdout, stderr) => {
         if (err && err.code !== 1) return resolve('')
