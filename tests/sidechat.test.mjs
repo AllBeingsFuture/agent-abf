@@ -1,7 +1,7 @@
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -17,7 +17,7 @@ function setup(ctx) {
     e.shutdown()
     e.db.close()
   }
-  ctx.after(() => { end(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
+  ctx.after(() => { end(); return removeOffline(dir) })
   const t = e.create('chat', 'codex', 'Main', 'task original')
   t.phase = 'review'
   t.cwd = dir

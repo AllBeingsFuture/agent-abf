@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Engine } from '../build/engine.js'
 import { MemPalace } from '../build/memPalace.js'
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 
 const note = (content, wing = 'alpha') => ({ wing, room: 'notes', kind: 'note', content })
 const task = { project: 'alpha', role: 'worker', title: 'demo' }
@@ -66,7 +66,7 @@ test('abf injects selected memory without MCP, persists settings and keeps origi
   const open = () => new Engine(dir, root, process.execPath, () => {})
   let engine = open()
   function close() { engine.shutdown(); engine.db.close() }
-  t.after(() => { close(); rmSync(dir, { recursive: true, force: true }) })
+  t.after(() => { close(); return removeOffline(dir) })
   const settings = { action: 'settings', enabled: true, autoSave: false }
   await assert.rejects(engine.command('memPalace', settings))
   await engine.command('memPalace', settings, true)
@@ -120,7 +120,7 @@ test('explicit global and local saves span new sessions without widening automat
   const start = () => new Engine(dir, root, process.execPath, () => {})
   let e = start()
   const close = () => { e.shutdown(); e.db.close() }
-  t.after(() => { close(); rmSync(dir, { recursive: true, force: true }) })
+  t.after(() => { close(); return removeOffline(dir) })
   const capture = async (project, text, expected, duplicate = false) => {
     const message = { role: 'user', text }
     const turn = { ...task, project, pending: text, messages: [message] }
@@ -183,7 +183,7 @@ test('live memory commands use the same scope rules and preserve the original us
   const dir = mkdtempSync(resolve('build/memory steering-'))
   const log = join(dir, 'requests')
   const e = new Engine(dir, offline(dir, ['--record', log, '--steering']), process.execPath, () => {})
-  t.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive:true, force:true }) })
+  t.after(() => { e.shutdown(); e.db.close(); return removeOffline(dir) })
   const chat = e.create('chat','codex','demo','steer-test')
   const run = e.run(chat)
   const text = '记住：常用编辑器是月光'

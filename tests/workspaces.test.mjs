@@ -1,5 +1,5 @@
 import { ghPath, writeCli } from './cli-fixture.mjs'
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
@@ -35,7 +35,7 @@ async function setup(ctx, prefix = 'abf-start-') {
     e.shutdown()
     await until(() => !e.jobs.size)
     e.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    return removeOffline(dir)
   })
   const project = await e.command('add', { path })
   const turns = []

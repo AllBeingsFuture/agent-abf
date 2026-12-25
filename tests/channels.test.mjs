@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Engine, parsePlan } from '../build/engine.js'
 import { configureChannel } from '../build/channels.js'
 import { tickSchedules } from '../build/schedules.js'
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 
 const channel = name => ({ name, baseUrl: 'https://example.invalid/' + name, apiKey: 'fixture-key-' + name })
 
@@ -18,7 +18,7 @@ function setup(ctx) {
   const open = () => new Engine(dir, root, process.execPath, () => {})
   let engine = open()
   function close() { engine.shutdown(); engine.db.close() }
-  ctx.after(() => { close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }) })
+  ctx.after(() => { close(); return removeOffline(dir) })
   return {
     dir, root, engine,
     reopen() { close(); return engine = open() },

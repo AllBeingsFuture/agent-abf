@@ -1,7 +1,7 @@
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Engine, parsePlan } from '../build/engine.js'
@@ -27,7 +27,7 @@ async function setup(ctx) {
   ctx.after(() => {
     e.shutdown()
     e.db.close()
-    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
+    return removeOffline(dir)
   })
   const id = await e.command('add', { path: repo })
   const create = async (text, team = false, manual = false) =>

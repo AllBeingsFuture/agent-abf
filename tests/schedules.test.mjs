@@ -1,4 +1,4 @@
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { editSchedule, tickSchedules } from '../build/schedules.js'
@@ -106,7 +106,7 @@ test('invalid settings rejected, unavailable Agent pauses a schedule, and no dis
 
 test('scheduled work survives engine restart and overrides project executor without stale model', async t => {
   const { Engine } = await import('../build/engine.js')
-  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { mkdtempSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
   const dir = mkdtempSync(join(tmpdir(), 'abf-schedule-'))
@@ -115,7 +115,7 @@ test('scheduled work survives engine restart and overrides project executor with
   t.after(() => {
     engine.shutdown()
     engine.db.close()
-    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
+    return removeOffline(dir)
   })
   engine.state.projects.push({ id:'p', path:dir, name:'local', base:'', workflow:{executor:'codex',model:'old'} })
   const id = await engine.command('schedule',{...settings,agent:'claude'})
@@ -230,7 +230,7 @@ test('schedules fall back to new sessions after losing a non-resumable link or c
 
 test('scheduled reports prefer declared planning mode and never reuse a broadened ACP link', async t => {
   const { Engine } = await import('../build/engine.js')
-  const { mkdtempSync, rmSync, readFileSync } = await import('node:fs')
+  const { mkdtempSync, readFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
   const { setTimeout: delay } = await import('node:timers/promises')
@@ -245,7 +245,7 @@ test('scheduled reports prefer declared planning mode and never reuse a broadene
     e.shutdown()
     await settle()
     e.db.close()
-    rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
+    return removeOffline(dir)
   })
   const project = await e.command('add', { path: dir })
   const agent = e.state.agents.at(-1).id

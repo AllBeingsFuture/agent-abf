@@ -1,6 +1,8 @@
 // Use disposable packages at the same entry points as the two bundled adapters.
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pendingStops } from '../build/children.js'
 
 export function offline(dir, args = [], controls = []) {
   const root = join(dir, 'offline-app')
@@ -12,4 +14,11 @@ export function offline(dir, args = [], controls = []) {
       ')\nvoid import(' + JSON.stringify(fixture.href) + ')\n')
   }
   return root
+}
+
+// Like Electron on quit, wait for adapter process trees to release their
+// working directories before removing the fixture, especially on Windows.
+export async function removeOffline(dir) {
+  await pendingStops()
+  await rm(dir, { recursive: true, force: true, maxRetries: 4 })
 }

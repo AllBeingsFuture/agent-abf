@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { Engine } from '../build/engine.js'
 import { compactStatus, compactTitle, freezeCompact, prepareCompact } from '../build/liveCompact.js'
-import { pendingStops } from '../build/children.js'
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 
 const enabled = { enabled: true, preset: 'latest' }
 
@@ -19,10 +18,7 @@ function execute(command, options) {
 
 function fixture(ctx, settings = enabled) {
   const home = mkdtempSync(resolve("build/compact 'sample-"))
-  ctx.after(async () => {
-    await pendingStops()
-    rmSync(home, { recursive: true, force: true, maxRetries: 3 })
-  })
+  ctx.after(() => removeOffline(home))
   const runtime = prepareCompact(process.execPath, { CODEX_HOME: home, CODEX_CONFIG: '{"model":"example"}' }, settings)
   const config = JSON.parse(runtime.config)
   const hook = (event, input = {}) => {
