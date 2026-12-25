@@ -1,3 +1,28 @@
+.replyFile {
+  width: min(440px, 90vw);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--white);
+  color: var(--text);
+  box-shadow: 0 18px 48px #10182824;
+  -webkit-app-region: no-drag;
+}
+.replyFile::backdrop { background: #10183044; }
+.replyFile .row { gap: 12px; }
+.replyFile .row > svg { flex: none; color: var(--blue); }
+.replyFile strong { font-size: 15px; overflow-wrap: anywhere; user-select: text; }
+.replyFile .hint { margin-top: 5px; }
+.replyFile .row button {
+  flex: none;
+  align-self: flex-start;
+  margin: -5px -5px 0 auto;
+  padding: 6px;
+  color: var(--sub);
+  border-radius: 7px;
+}
+.replyFile .row button:hover { background: var(--hover); }
+.replyFile footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .shell main:has(> .mediaViewer) { position: relative; }
 .mediaViewer {
   position: absolute;

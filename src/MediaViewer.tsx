@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { FileVideo, FolderOpen, Image as ImageIcon, Maximize, MessageSquare, Minimize, Pause, Play,
+import { Eye, File, FileVideo, FolderOpen, Image as ImageIcon, Maximize, MessageSquare, Minimize, Pause, Play,
   Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
-import type { ReplyMedia } from '../desktop/replyLinks'
+import type { ReplyFile, ReplyMedia } from '../desktop/replyLinks'
 import './media-viewer.css'
 
 function clock(seconds: number) {
@@ -90,9 +90,47 @@ function VideoPlayer({ src, name, measure, fail }: {
   </div>
 }
 
-export function MediaViewer({ media, reveal, quickLook, close }: {
-  media: ReplyMedia; reveal: () => void; quickLook: () => void; close: () => void
-}) {
+type ViewerActions = { reveal: () => void; quickLook: () => void; close: () => void }
+
+export function ReplyViewer({ preview, ...actions }: { preview: ReplyFile | ReplyMedia } & ViewerActions) {
+  return preview.kind === 'file'
+    ? <FileDialog file={preview} {...actions} />
+    : <MediaViewer media={preview} {...actions} />
+}
+
+function fileSize(bytes: number) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let unit = 0
+  while (bytes >= 1000 && unit < units.length - 1) {
+    bytes /= 1000
+    unit++
+  }
+  return bytes.toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' ' + units[unit]
+}
+
+function FileDialog({ file, reveal, quickLook, close }: { file: ReplyFile } & ViewerActions) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => { dialog.current?.showModal() }, [])
+  const name = file.path.split('/').at(-1)!
+  return <dialog ref={dialog} className="replyFile" aria-label="文件详情" closedby="any" onClose={close}>
+    <form method="dialog">
+      <div className="row">
+        <File size={32} strokeWidth={1.5} />
+        <div>
+          <strong dir="auto">{name}</strong>
+          <div className="hint">{fileSize(file.size)} · 修改于 {new Date(file.mtimeMs).toLocaleString('zh-CN')}</div>
+        </div>
+        <button title="关闭" aria-label="关闭"><X size={16} /></button>
+      </div>
+      <footer>
+        {file.canQuickLook && <button className="secondary" onClick={quickLook}><Eye />快速查看</button>}
+        <button className="primary" onClick={reveal}><FolderOpen />{file.canQuickLook ? '在访达中显示' : '打开所在文件夹'}</button>
+      </footer>
+    </form>
+  </dialog>
+}
+
+function MediaViewer({ media, reveal, quickLook, close }: { media: ReplyMedia } & ViewerActions) {
   const [dimensions, setDimensions] = useState('')
   const [zoom, setZoom] = useState(false)
   const [failed, setFailed] = useState(false)

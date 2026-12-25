@@ -25,7 +25,7 @@ async function checkedItem(root: string, path: string) {
   }
   if (!info || (!info.isDirectory() && (!info.isFile() || info.nlink !== 1)))
     throw Error('仅支持普通文件和目录')
-  return { full, directory: info.isDirectory() }
+  return { full, directory: info.isDirectory(), size: info.size, mtimeMs: info.mtimeMs }
 }
 
 async function checked(root: string, path: string, directory = false) {

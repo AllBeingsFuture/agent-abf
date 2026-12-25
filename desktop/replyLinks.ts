@@ -1,4 +1,5 @@
 export type ReplyMedia = { kind: 'image' | 'video'; path: string; src: string }
+export type ReplyFile = { kind: 'file'; path: string; size: number; mtimeMs: number; canQuickLook: boolean }
 
 export function mediaKind(path: string): ReplyMedia['kind'] | undefined {
   if (/\.(?:png|apng|jpe?g|gif|webp|avif|bmp|ico|svg|heic|heif|tiff?)$/i.test(path)) return 'image'
