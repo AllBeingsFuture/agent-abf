@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { ChildProcess } from 'node:child_process'
+import { PassThrough } from 'node:stream'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -102,8 +104,15 @@ if (process.platform === 'win32') test('workspace jobs keep batch files out of t
   }
 })
 
-if (process.platform === 'win32') for (const sent of [true, false])
+function mockWindows(ctx) {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  ctx.after(() => Object.defineProperty(process, 'platform', original))
+}
+
+for (const sent of [true, false])
   test(`Windows job cleanup reports and bounds a ${sent ? 'timeout' : 'failed termination'}`, async ctx => {
+    mockWindows(ctx)
     const warn = ctx.mock.method(console, 'warn', () => {})
     const kill = ctx.mock.fn(() => sent)
     const child = Object.assign(new EventEmitter(), { pid: 123, signalCode: null, exitCode: null, kill })
@@ -114,13 +123,61 @@ if (process.platform === 'win32') for (const sent of [true, false])
       ctx.mock.timers.tick(2000)
       await Promise.resolve()
     }
-    await stop
+    assert.equal(await stop, false)
     assert.equal(pendingStops(), undefined)
     assert.equal(child.listenerCount('exit'), 0)
     assert.equal(kill.mock.callCount(), 2)
     assert.match(warn.mock.calls[0].arguments[0], sent ? /timed out; retrying/ : /failed; retrying/)
     assert.match(warn.mock.calls[1].arguments[0], /cleanup not confirmed/)
   })
+
+for (const reason of ['stop', 'timeout']) test('unconfirmed workspace ' + reason + ' is visible and retryable', async ctx => {
+  mockWindows(ctx)
+  ctx.mock.method(console, 'warn', () => {})
+  ctx.mock.timers.enable({ apis: ['setTimeout'] })
+  let attempts = 0
+  ctx.mock.method(ChildProcess.prototype, 'spawn', function () {
+    this.pid = 123
+    this.stdout = new PassThrough()
+    this.stderr = new PassThrough()
+    this.kill = () => {
+      if (++attempts <= 4) return false
+      this.signalCode = 'SIGKILL'
+      this.emit('exit', null, this.signalCode)
+      return true
+    }
+    return 0
+  })
+  const commands = new WorkspaceCommands()
+  const task = { id: 'demo', phase: 'running', cwd: process.cwd(), messages: [],
+    workflow: { setupCommand: 'node setup.js', testCommand: 'node test.js' } }
+  const result = commands.run(task, () => {}, reason === 'stop' ? 'setup' : 'test')
+  if (reason === 'stop') {
+    commands.stop(task)
+    task.phase = 'paused'
+  } else ctx.mock.timers.tick(300000)
+  for (let i = 0; i < 2; i++) {
+    ctx.mock.timers.tick(2000)
+    await Promise.resolve()
+  }
+  assert.equal(await result, false)
+  assert.equal(attempts, 2)
+  const run = task.setupRun ?? task.testRun
+  assert.equal(run.status, 'failed')
+  assert.equal(task.phase, reason === 'stop' ? 'paused' : 'failed')
+  assert.match(run.output, /未能确认进程退出/)
+  assert.doesNotMatch(run.output, /已停止/)
+  assert.equal(task.messages.at(-1).text, run.output)
+  const blocked = assert.rejects(commands.retryCleanup(task.id), /仍未确认退出/)
+  for (let i = 0; i < 2; i++) {
+    ctx.mock.timers.tick(2000)
+    await Promise.resolve()
+  }
+  await blocked
+  await commands.retryCleanup(task.id)
+  await commands.retryCleanup(task.id)
+  assert.equal(attempts, 5)
+})
 
 if (process.platform === 'win32') test('real Codex ACP starts the probed npm CLI through Electron without a PATH node.exe', async ctx => {
   const { default: electron } = await import('electron')

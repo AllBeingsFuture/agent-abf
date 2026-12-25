@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { win32 } from 'node:path'
+import { workspaceReplyPath } from '../build/files.js'
 import { mediaKind, replyFileAction, replyTarget } from '../build/replyLinks.js'
 
 test('reply file actions use the decoded target and keep executable links identifiable', () => {
@@ -38,6 +40,26 @@ test('reply links resolve root filenames with line and optional column numbers',
   assert.deepEqual(replyTarget('README.md:13'), { path: 'README.md' })
   assert.deepEqual(replyTarget('./index.html:4:1#L4'), { path: 'index.html' })
   assert.deepEqual(replyTarget('tsconfig.desktop.json%3A10%3A2'), { path: 'tsconfig.desktop.json' })
+})
+
+test('Windows reply paths keep drive letters and normalize workspace components', () => {
+  for (const href of ['C:/work/src/a.ts:42:1', 'C:\\work\\src\\a.ts#L9',
+    'file:///C:/work/src/a.ts', 'C:%5Cwork%5Csrc%5Ca.ts', 'src\\a.ts']) {
+    const { path } = replyTarget(href, true)
+    assert.equal(workspaceReplyPath('c:\\work', path, win32), 'src/a.ts', href)
+  }
+  assert.deepEqual(replyTarget('file:///D:/demo/%E5%9B%BE%201.png', true), { path: 'D:/demo/图 1.png' })
+  assert.deepEqual(replyTarget('README.md:13', true), { path: 'README.md' })
+  assert.equal(replyTarget('C:/work/src/a.ts'), undefined)
+  assert.equal(replyTarget('src\\a.ts'), undefined)
+})
+
+test('Windows reply paths reject other drives, parent paths and non-local targets', () => {
+  for (const href of ['C:relative', 'C://host', 'C:/work/../other', 'src\\..\\other', 'src%5C..%5Cother',
+    '\\\\server\\share', 'file://host/share', 'file:////host/share', 'custom://app', 'https://host\\a'])
+    assert.equal(replyTarget(href, true), undefined, href)
+  for (const path of ['D:/work/a.ts', 'C:/work-other/file.ts', 'C:/outside.ts'])
+    assert.throws(() => workspaceReplyPath('C:/work', path, win32), /工作区/)
 })
 
 test('reply links ignore malformed targets, unsupported protocols and parent paths', () => {

@@ -375,6 +375,78 @@ test('a rejected live send leaves the original turn and its unsent draft intact'
   assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 1)
 })
 
+for (const stage of ['capture', 'steer']) test('crash during ' + stage + ' keeps a pending send and the newer draft', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-recovery-'))
+  const restart = () => new Engine(dir, process.cwd(), process.execPath, () => {})
+  const e = restart()
+  ctx.after(async () => {
+    e.shutdown()
+    e.db.close()
+    await removeOffline(dir)
+  })
+  const task = e.create('chat', 'codex', 'crash recovery', '')
+  const { id } = task
+  task.phase = 'running'
+  e.save()
+  const original = { text: '  first\n', images: [png], quotes: ['quoted'], version: 'v1' }
+  const later = { text: 'second', images: [screenshot], quotes: ['new'], version: 'v2' }
+  const started = Promise.withResolvers()
+  const ack = Promise.withResolvers()
+  const hold = () => { started.resolve(); return ack.promise }
+  e.memPalace.capture = stage === 'capture' ? hold : async () => undefined
+  e.livePrompts.set(id, { link: { steer: hold } })
+  await e.command('draft', { id, action: 'save', ...original }, true)
+  const pending = e.command('send', { id, ...original, draftVersion: original.version }, true)
+  try {
+    await started.promise
+    await e.command('draft', { id, action: 'save', ...later }, true)
+    // Open the durable state before any acknowledgement, stop or graceful shutdown.
+    const next = restart()
+    try {
+      const recovered = next.task(id)
+      assert.equal(recovered.phase, 'paused')
+      assert.equal(recovered.outbox, undefined)
+      const unsent = recovered.messages.filter(m => m.draftText !== undefined)
+      assert.equal(unsent.length, 1)
+      assert.equal(unsent[0].role, 'system')
+      assert.equal(unsent[0].draftText, original.text)
+      assert.deepEqual(unsent[0].quotes, original.quotes)
+      assert.equal(next.attachments.get(id, unsent[0].images[0].id), png.data)
+      assert.deepEqual(next.drafts.load(id), later)
+      next.pump()
+      assert.equal(next.jobs.size, 0)
+    } finally {
+      next.shutdown()
+      next.db.close()
+    }
+  } finally {
+    e.stopTask(task)
+    ack.resolve(true)
+    await assert.rejects(pending, /未确认送达/)
+  }
+})
+
+test('a failed outbox write leaves the editor intact and nothing to replay', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-outbox-'))
+  const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  ctx.after(async () => {
+    e.shutdown()
+    e.db.close()
+    await removeOffline(dir)
+  })
+  const task = e.create('chat', 'codex', 'failed save', '')
+  const { id } = task
+  task.phase = 'running'
+  const draft = { text: 'original', images: [png], version: 'v1' }
+  await e.command('draft', { id, action: 'save', ...draft }, true)
+  e.db.exec(`CREATE TEMP TRIGGER fail_outbox BEFORE INSERT ON state
+    WHEN instr(NEW.data, '"outbox"') > 0 BEGIN SELECT RAISE(ABORT, 'queue write failed'); END`)
+  await assert.rejects(e.command('send', { id, ...draft, draftVersion: draft.version }, true), /queue write failed/)
+  assert.equal(task.outbox, undefined)
+  assert.equal(e.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  assert.deepEqual(e.drafts.load(id), draft)
+})
+
 test('a rejected live send can be recovered after the editor has moved on', async ctx => {
   const { e, create, restart } = await setup(ctx)
   e.root = offline(e.dir, ['--steering'])

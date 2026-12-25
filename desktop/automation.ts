@@ -1,5 +1,5 @@
 import { repairPrompt, type RepairKind } from './prompts.js'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { groupFile, stopGroup } from './children.js'
@@ -127,6 +127,16 @@ function workspaceCommand(file: string, args: string[], path: string, cwd: strin
 
 export class WorkspaceCommands {
   private stops = new Map<string, () => void>()
+  private unconfirmed = new Map<string, ChildProcess>()
+
+  // Retry using the original child handle before this task touches the workspace again.
+  async retryCleanup(id: string) {
+    const child = this.unconfirmed.get(id)
+    if (!child) return
+    if (await stopGroup(child) === false)
+      throw Error('上一次本地命令仍未确认退出，请检查任务管理器后重试。')
+    this.unconfirmed.delete(id)
+  }
 
   stop(t: Task) {
     this.stops.get(t.id)?.()
@@ -165,10 +175,15 @@ export class WorkspaceCommands {
         child.once('close', resolve)
       })
       let stopping: Promise<void> | undefined
+      let unconfirmed = false
+      let timerExpired = false
       const kill = () => {
+        clearTimeout(timer)
         if (process.platform === 'win32') {
-          // Settle even if Windows does not confirm termination after the retry.
-          stopping ??= stopGroup(child)?.then(() => finish(null))
+          stopping ??= stopGroup(child)?.then(confirmed => {
+            unconfirmed = confirmed === false
+            finish(null)
+          })
           child.stdout.destroy()
           child.stderr.destroy()
           return
@@ -179,6 +194,7 @@ export class WorkspaceCommands {
       }
       this.stops.set(t.id, kill)
       timer = setTimeout(() => {
+        timerExpired = true
         error = label + '超过 5 分钟，已停止。'
         kill()
       }, 300_000)
@@ -190,6 +206,24 @@ export class WorkspaceCommands {
       child.on('error', e => { error ||= e.message })
       code = await closed
       if (stopping) await stopping
+      if (unconfirmed && child.exitCode === null && child.signalCode === null) {
+        this.unconfirmed.set(t.id, child)
+        child.once('exit', () => {
+          if (this.unconfirmed.get(t.id) === child) this.unconfirmed.delete(t.id)
+        })
+        const warning = label + (timerExpired ? '超过 5 分钟，' : '已请求停止，') +
+          '未能确认进程退出，可能仍在运行。请检查任务管理器后重试。'
+        run.status = 'failed'
+        run.output = warning
+        t.messages.push({ role: 'system', text: warning })
+        if (t.phase === 'running') {
+          t.phase = 'failed'
+          t.error = warning
+        }
+        return false
+      }
+      if (stopping && run.status === 'cancelled' && !timerExpired)
+        t.messages.push({ role: 'system', text: '本地命令已停止。' })
     } catch (e) {
       // spawn may throw synchronously (e.g. unsupported .cmd files on Windows).
       error = e instanceof Error ? e.message : String(e)

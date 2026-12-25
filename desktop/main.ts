@@ -11,11 +11,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { replyFileAction, replyTarget, type ReplyFile, type ReplyMedia } from './replyLinks.js'
+import { workspaceReplyPath } from './files.js'
 import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences, safeStorage, powerSaveBlocker } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
 process.umask(0o077)
@@ -159,11 +160,11 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
   if (op === 'speech') return speech.command(d, frame => e.senderFrame?.send('relay:speech', d.id, frame))
   if (op === 'openReplyLink') {
     const task = engine.task(d.id)
-    const target = replyTarget(d.href)
+    const target = replyTarget(d.href, windows)
     if (!target) throw Error('不支持此链接。')
     if (target.url !== undefined) return shell.openExternal(target.url)
     if (!task.cwd) throw Error('当前会话的工作区不可用。')
-    const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
+    const path = workspaceReplyPath(task.cwd, target.path)
     const { full, directory, size, mtimeMs } = await send('replyPath', { id: task.id, path }).catch(() => {
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })

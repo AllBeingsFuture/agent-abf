@@ -551,10 +551,12 @@ export class Engine {
     const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
     for (const task of [t, ...children]) {
       // A member waiting between turns can still have undelivered messages.
+      const stoppingCommand = process.platform === 'win32' &&
+        (task.setupRun?.status === 'running' || task.testRun?.status === 'running')
       if (this.interrupt(task, now)) {
         this.links.get(task.id)?.cancel()
         task.updated = now
-        task.messages.push({ role: 'system', text: '任务已停止。' })
+        task.messages.push({ role: 'system', text: stoppingCommand ? '任务已暂停，正在停止本地命令。' : '任务已停止。' })
       } else if (task !== t) continue
       this.release(task.id)
     }
@@ -720,6 +722,10 @@ export class Engine {
     t.updated = Date.now()
     this.save()
     try {
+      if (process.platform === 'win32') {
+        await this.commands.retryCleanup(t.id)
+        if (!active(t.phase)) return
+      }
       if (t.project !== 'chat') {
         this.separateCoordinator(t)
         await workspace(t, this.project(t.project), this.dir, t.after ? this.task(t.after) : undefined)
@@ -966,6 +972,16 @@ export class Engine {
     if (t.phase === 'running') {
       const queued = desktop ? { ...item, draftText: d.text ?? '' } : { ...item, remote: true }
       ;(t.outbox ??= []).push(queued)
+      // A new edit can replace the draft while capture or steering is pending.
+      // Persist the queue first so crash recovery can offer the original without replay.
+      try {
+        this.writeState(this.state)
+      } catch (error) {
+        t.outbox.pop()
+        if (!t.outbox.length) delete t.outbox
+        this.attachments.remove(t.id, item.images)
+        throw error
+      }
       return queued
     }
     if (desktop) this.preview?.authorize(t)

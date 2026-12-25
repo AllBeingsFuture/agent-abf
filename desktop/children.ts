@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const stopping = new Set<Promise<void>>()
+const stopping = new Set<Promise<boolean | void>>()
 export const windowsJob = join(import.meta.dirname, 'abf-job.exe')
 
 // Keep argv and stdio intact. The launcher joins a kill-on-close job before
@@ -31,11 +31,12 @@ async function stopJob(child: ChildProcess) {
         const timer = setTimeout(done, sent ? 2000 : 100)
         child.once('exit', done)
       })
-      if (exited()) return
+      if (exited()) return true
       reason = sent ? 'termination timed out' : 'termination failed'
     } catch (error) { reason = String(error) }
     console.warn(`Windows job ${child.pid}: ${reason}; ${attempt ? 'cleanup not confirmed' : 'retrying'}`)
   }
+  return exited()
 }
 
 async function terminate(child: ChildProcess) {

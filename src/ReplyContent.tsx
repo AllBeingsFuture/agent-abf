@@ -40,7 +40,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 function Link({ href, children, image }: { href?: string; children: ReactNode; image?: boolean }) {
   const open = useContext(OpenLink)
-  const target = replyTarget(href)
+  const target = replyTarget(href, isWindows)
   if (!href || !open || !target) return <span>{children}</span>
   const action = target.path !== undefined ? replyFileAction(target.path) : mediaKind(new URL(target.url).pathname)
   const media = action === 'image' || action === 'video' || (image && action !== 'run')
@@ -60,7 +60,7 @@ const readingBlocks: Components = isWindows ? {
 
 export default function ReplyContent({ text, openLink }: { text: string; openLink: (href: string) => void }) {
   return <OpenLink value={openLink}>
-    <Markdown remarkPlugins={[remarkGfm]} urlTransform={url => replyTarget(url) ? url : ''} components={{
+    <Markdown remarkPlugins={[remarkGfm]} urlTransform={url => replyTarget(url, isWindows) ? url : ''} components={{
       pre: CodeBlock,
       ...readingBlocks,
       // Let the user open an image explicitly, without fetching remote content.

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath, rename, unlink } from 'node:fs/promises'
-import { dirname, isAbsolute, join, posix, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, sep, win32 } from 'node:path'
 import { homedir } from 'node:os'
 import type { Task, Project, ReferenceList } from './shared.js'
 import { git, taskBranch } from './git.js'
@@ -12,6 +12,14 @@ const output = /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|md|csv|html?|png|jpe?
 const ignored = new Set(['node_modules', 'vendor', 'target', '__pycache__'])
 const valid = (name: string) => name && name !== '.' && name !== '..' &&
   name.toLowerCase() !== '.git' && !name.includes('\0')
+
+// Always pass slash-separated components to checkedItem, including on Windows.
+export function workspaceReplyPath(cwd: string, path: string, paths = process.platform === 'win32' ? win32 : posix) {
+  const local = paths.isAbsolute(path) ? paths.relative(cwd, path) : path
+  const normalized = local.split(paths.sep).join('/')
+  if (paths.isAbsolute(local) || normalized.split('/').includes('..')) throw Error('链接不在当前会话的工作区内。')
+  return normalized
+}
 
 async function checkedItem(root: string, path: string) {
   if (path === '') return { full: root, directory: true }
