@@ -18,6 +18,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     @Published var next: Int?
     @Published var detail: Detail?
     @Published var drafts = [String:String]()
+    @Published var draftPhotos = [String:[DraftPhoto]]()
+    @Published var uploading = false
+    @Published var uploadProgress = ""
     @Published var writing = false
     @Published var uncertain = false
     @Published var projectID: String?
@@ -39,6 +42,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let page: Int?
         let draft: String?
         let write: Bool
+        let completion: ((Result<[String:Any], Error>) -> Void)?
     }
     private var pending = [String:Pending]()
     private var refreshAfterRead = false
@@ -92,6 +96,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         paired = false
         clearViews()
         drafts.removeAll()
+        draftPhotos.removeAll()
         uncertain = false
         notice = ""
         status = "尚未配对"
@@ -133,7 +138,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         session?.invalidateAndCancel()
         session = nil; socket = nil; crypto = nil; online = false
         if writing { uncertain = true }
+        let cancelled = pending.values.compactMap(\.completion)
         pending.removeAll(); writing = false; refreshAfterRead = false
+        for completion in cancelled { completion(.failure(WireError.offline)) }
     }
 
     private func lost(_ ws: URLSessionWebSocketTask, retryJoin: Bool = false) {
@@ -276,21 +283,86 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func selectTask(_ id: String?) {
         taskID = id; detail = nil
         if let id { request("task.get", ["taskId":id]) }
+        else if let projectID { request("tasks.list", ["projectId":projectID]) }
     }
     func refresh() {
-        if let id = projectID { request("tasks.list", ["projectId":id]) }
         if let id = taskID { request("task.get", ["taskId":id]) }
+        else if let id = projectID { request("tasks.list", ["projectId":id]) }
     }
 
-    func request(_ op: String, _ args: [String:Any] = [:], draft: String? = nil) {
+    func sendDraft(scope: String, creating: Bool) {
+        guard online, !writing, !uploading, !uncertain else { return }
+        let key = (creating ? "project:" : "task:") + scope
+        let photos = draftPhotos[key] ?? []
+        let text = drafts[key] ?? ""
+        guard !photos.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if photos.isEmpty {
+            request(creating ? "task.create" : "task.send",
+                    [creating ? "projectId" : "taskId":scope, "text":text], draft:key)
+            return
+        }
+        uploading = true
+        Task {
+            defer { uploading = false; uploadProgress = "" }
+            do {
+                for (index, photo) in photos.enumerated() {
+                    var offset = 0
+                    while offset < photo.data.count {
+                        try Task.checkCancellation()
+                        let end = min(offset + 64 * 1024, photo.data.count)
+                        uploadProgress = "正在上传图片 \(index + 1)/\(photos.count) · \(offset * 100 / photo.data.count)%"
+                        let result = try await call("image.upload", [creating ? "projectId" : "taskId":scope,
+                            "uploadId":photo.id, "total":photo.data.count, "offset":offset,
+                            "data":photo.data.subdata(in: offset..<end).base64EncodedString(), "preview":photo.preview])
+                        guard let next = result["nextOffset"] as? Int, next >= end, next <= photo.data.count else { throw WireError.invalid }
+                        offset = next
+                    }
+                }
+                uploadProgress = "正在发送…"
+                _ = try await call(creating ? "task.create" : "task.send",
+                    [creating ? "projectId" : "taskId":scope, "text":text, "imageIds":photos.map(\.id)], draft:key)
+            } catch {
+                notice = online ? "图片发送未完成，草稿已保留。\(error.localizedDescription)" : "连接已断开，图片和草稿已保留。"
+            }
+        }
+    }
+
+    func loadImage(taskID: String, imageID: String) async throws -> Data {
+        var result = Data()
+        while true {
+            try Task.checkCancellation()
+            let value = try await call("image.get", ["taskId":taskID, "imageId":imageID, "offset":result.count])
+            guard value["offset"] as? Int == result.count, let total = value["total"] as? Int,
+                  total > 0, total <= 9_000_000, let encoded = value["data"] as? String,
+                  let chunk = Data(base64Encoded: encoded), !chunk.isEmpty, result.count + chunk.count <= total else {
+                throw WireError.invalid
+            }
+            result.append(chunk)
+            if result.count == total { return result }
+            guard value["nextOffset"] as? Int == result.count else { throw WireError.invalid }
+        }
+    }
+
+    private func call(_ op: String, _ args: [String:Any], draft: String? = nil) async throws -> [String:Any] {
+        try await withCheckedThrowingContinuation { continuation in
+            request(op, args, draft:draft) { continuation.resume(with: $0) }
+        }
+    }
+
+    func request(_ op: String, _ args: [String:Any] = [:], draft: String? = nil,
+                 completion: ((Result<[String:Any], Error>) -> Void)? = nil) {
         #if DEBUG && targetEnvironment(simulator)
-        if let demo { demo.request(self, op, args, draft: draft); return }
+        if let demo {
+            if completion != nil { completion?(.failure(WireError.offline)) }
+            else { demo.request(self, op, args, draft: draft) }
+            return
+        }
         #endif
-        guard online, let ws = socket else { return }
-        let write = !["projects.list", "tasks.list", "task.get"].contains(op)
-        if write && (writing || uncertain) { return }
+        guard online, let ws = socket else { completion?(.failure(WireError.offline)); return }
+        let write = !["projects.list", "tasks.list", "task.get", "image.upload", "image.get"].contains(op)
+        if write && (writing || uncertain) { completion?(.failure(WireError.invalid)); return }
         let scope = (args["taskId"] ?? args["projectId"]) as? String
-        if !write && pending.values.contains(where: { $0.op == op && $0.scope == scope }) {
+        if completion == nil && !write && pending.values.contains(where: { $0.op == op && $0.scope == scope }) {
             refreshAfterRead = true
             return
         }
@@ -298,13 +370,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let id = UUID().uuidString.lowercased()
         do {
             let frame = try packet(seal(["type":"request", "id":id, "op":op, "args":args]))
-            pending[id] = Pending(op: op, scope: scope, page: page, draft: draft, write: write)
+            pending[id] = Pending(op: op, scope: scope, page: page, draft: draft, write: write, completion: completion)
             if write { writing = true; notice = "" }
             ws.send(frame) { error in
                 if error != nil { Task { @MainActor in self.lost(ws) } }
             }
             _ = later(30) { if self.pending[id] != nil { self.lost(ws) } }
-        } catch { notice = "内容过长或格式错误，请检查输入。" }
+        } catch { notice = "内容过长或格式错误，请检查输入。"; completion?(.failure(error)) }
     }
 
     private func handle(_ raw: Data) throws {
@@ -313,10 +385,19 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if response.type == "event", let rev = response.revision {
             if response.name == "projects.changed" || rev != revision + 1 {
                 if writing { uncertain = true; writing = false }
+                let cancelled = pending.values.compactMap(\.completion)
                 pending.removeAll()
+                for completion in cancelled { completion(.failure(WireError.offline)) }
                 clearViews()
                 request("projects.list")
-            } else { refresh() }
+            } else if let value = response.detail, value.task.id == taskID {
+                let phaseChanged = detail?.task.phase != value.task.phase
+                detail = value.merging(detail, live: true)
+                // Refresh file changes once at a phase transition, not on every chunk.
+                if phaseChanged { request("task.get", ["taskId":value.task.id]) }
+            } else if (taskID.map { response.taskIds?.contains($0) != false } ?? true) || response.taskIds?.isEmpty == true {
+                refresh()
+            }
             revision = rev
             return
         }
@@ -330,12 +411,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard response.ok == true, let obj = try JSONSerialization.jsonObject(with: raw) as? [String:Any],
               let data = obj["data"] as? [String:Any] else {
             notice = response.error?.message ?? "操作未完成。"
+            sent.completion?(.failure(NSError(domain: "abf.mobile", code: 1, userInfo: [NSLocalizedDescriptionKey:notice])))
             if response.error?.code == "not_found" { clearViews(); request("projects.list") }
             else if sent.write { refresh() }
             return
         }
+        defer { sent.completion?(.success(data)) }
         let bytes = try JSONSerialization.data(withJSONObject: data)
         switch sent.op {
+        case "image.upload", "image.get": break
         case "projects.list":
             projects = try decoder.decode(Projects.self, from: bytes).projects
             if let projectID, !projects.contains(where: { $0.id == projectID }) { selectProject(nil) }
@@ -350,12 +434,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         case "task.get":
             guard taskID == sent.scope else { return }
             let value = try decoder.decode(Detail.self, from: bytes)
-            if sent.page != nil, detail != nil {
-                detail?.messages.insert(contentsOf: value.messages, at: 0)
-                detail?.nextBefore = value.nextBefore
-            } else { detail = value }
+            detail = value.merging(detail, olderPage: sent.page != nil)
         default:
-            if let draft = sent.draft { drafts.removeValue(forKey: draft) }
+            if let draft = sent.draft { drafts.removeValue(forKey: draft); draftPhotos.removeValue(forKey: draft) }
             if sent.op == "task.create", projectID == sent.scope, let created = data["taskId"] as? String { selectTask(created) }
             refresh()
         }

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
 import type { Engine } from '../engine.js'
-import type { Project, Task } from '../shared.js'
+import type { DraftImage, Project, Task } from '../shared.js'
 import { validateAnswer } from '../questions.js'
 import { exact, maxPlain } from './protocol.js'
 import { createMode, taskMode, type Grants, type Limit } from './access.js'
@@ -17,8 +17,8 @@ class MobileError extends Error { constructor(readonly code: Code) { super(error
 function fail(code: Code): never { throw new MobileError(code) }
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
-function text(raw: unknown) {
-  if (typeof raw !== 'string' || !raw.trim()) fail('invalid_request')
+function text(raw: unknown, hasImages = false) {
+  if (typeof raw !== 'string' || (!raw.trim() && !hasImages)) fail('invalid_request')
   if ([...raw].length > 12000) fail('too_large')
   return raw.trim()
 }
@@ -68,11 +68,75 @@ async function changes(t: Task) {
 const visible = (t: Task) => !t.archived && !t.folded && !t.parent && t.project !== 'chat'
 type Reply = { type: 'result'; id: string; ok: boolean; data?: unknown; error?: { code: Code; message: string } }
 type Receipt = { projectId: string; hash: string; expires: number; promise: Promise<Reply> }
+type Upload = { scope: string; data: Buffer; received: number; preview: string; expires: number }
 export type Policy = { grants: Grants; limit: Limit }
 export class MobileAPI {
   private receipts = new Map<string, Receipt>()
   private reads = 0
+  private uploads = new Map<string, Upload>()
   constructor(private engine: Pick<Engine, 'state' | 'command' | 'stopTask' | 'mobileBusy'>, public policy: Policy) {}
+
+  clearUploads() { this.uploads.clear() }
+  private expireUploads() {
+    for (const [id, upload] of this.uploads) if (upload.expires < Date.now()) this.uploads.delete(id)
+  }
+  private upload(a: any) {
+    if (!exact(a, ['uploadId', 'total', 'offset', 'data', 'preview'], ['projectId', 'taskId']) ||
+        (a.projectId !== undefined) === (a.taskId !== undefined) ||
+        typeof a.uploadId !== 'string' || !uuid.test(a.uploadId) ||
+        !Number.isSafeInteger(a.total) || a.total < 1 || a.total > 6 * 1024 * 1024 ||
+        !Number.isSafeInteger(a.offset) || a.offset < 0 ||
+        typeof a.data !== 'string' || a.data.length > 90000 ||
+        typeof a.preview !== 'string' || a.preview.length > 16000 ||
+        !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(a.preview)) fail('invalid_request')
+    let scope: string
+    if (a.taskId !== undefined) {
+      const t = this.tasks().find(t => t.id === a.taskId) ?? fail('not_found')
+      const p = this.project(t.project)
+      if (!this.allowed(t, p).includes('task.send')) fail('forbidden')
+      scope = 'task:' + t.id
+    } else {
+      const p = this.project(a.projectId)
+      if (this.policy.grants[p.id] !== 'control' || !createMode(p, this.policy.limit)) fail('forbidden')
+      scope = 'project:' + p.id
+    }
+    const chunk = Buffer.from(a.data, 'base64')
+    if (!chunk.length || chunk.length > 64 * 1024 || chunk.toString('base64') !== a.data || a.offset + chunk.length > a.total) fail('invalid_request')
+    this.expireUploads()
+    let upload = this.uploads.get(a.uploadId)
+    if (!upload) {
+      if (a.offset !== 0) fail('invalid_request')
+      const allocated = [...this.uploads.values()].reduce((sum, u) => sum + u.data.length, 0)
+      if (this.uploads.size >= 16 || allocated + a.total > 24 * 1024 * 1024) fail('too_large')
+      upload = { scope, data: Buffer.alloc(a.total), received: 0, preview: a.preview, expires: 0 }
+      this.uploads.set(a.uploadId, upload)
+    }
+    if (upload.scope !== scope || upload.data.length !== a.total || upload.preview !== a.preview) fail('invalid_request')
+    if (a.offset === upload.received) {
+      chunk.copy(upload.data, a.offset)
+      upload.received += chunk.length
+    } else if (a.offset + chunk.length > upload.received || !upload.data.subarray(a.offset, a.offset + chunk.length).equals(chunk)) {
+      fail('invalid_request')
+    }
+    upload.expires = Date.now() + 600000
+    return { uploadId: a.uploadId, nextOffset: upload.received }
+  }
+  private images(ids: unknown, scope: string): DraftImage[] {
+    if (ids === undefined) return []
+    if (!Array.isArray(ids) || ids.length > 4 || new Set(ids).size !== ids.length) fail('invalid_request')
+    this.expireUploads()
+    return ids.map(id => {
+      if (typeof id !== 'string') fail('invalid_request')
+      const image = this.uploads.get(id)
+      if (!image || image.scope !== scope || image.received !== image.data.length) fail('invalid_request')
+      const data = image.data.toString('base64')
+      if (!/^(?:\/9j\/|iVBORw0KGgo)/.test(data)) fail('invalid_request')
+      return { data, preview: image.preview }
+    })
+  }
+  private consumed(ids: unknown) {
+    if (Array.isArray(ids)) for (const id of ids) this.uploads.delete(id)
+  }
 
   projects() {
     return this.engine.state.projects.filter(p => !p.removed && p.id !== 'chat' && Object.hasOwn(this.policy.grants, p.id))
@@ -106,25 +170,52 @@ export class MobileAPI {
   private async detail(t: Task, p: Project, before?: number) {
     const git = await changes(t)
     if (!this.tasks().includes(t)) fail('not_found')
+    return this.conversation(t, p, before, git)
+  }
+  liveDetail(id: string) {
+    const t = this.tasks().find(t => t.id === id)
+    if (!t) return undefined
+    return this.conversation(t, this.project(t.project))
+  }
+  private conversation(t: Task, p: Project, before?: number, git?: Awaited<ReturnType<typeof changes>>) {
     const data = { task: this.summary(t, p), questions: questions(t), changes: git, pendingCount: t.outbox?.length ?? 0 }
     let remaining = maxPlain - bytes(data) - 1024
     let i = cursor(before, t.messages.length, t.messages.length)
     const messages = []
     while (i > 0 && messages.length < 30) {
       const m = t.messages[i - 1]
-      if (m.role !== 'user' && m.role !== 'agent') { i--; continue }
-      const entry = { role: m.role, ...clip(m.text) }
+      if (m.role !== 'user' && m.role !== 'agent' && m.role !== 'tool') { i--; continue }
+      let limit = m.role === 'agent' ? 128 * 1024 : 8192
+      const project = () => {
+        const output = m.role === 'tool' && m.output !== undefined ? clip(m.output, Math.min(limit, 8192)) : undefined
+        const edits = m.role === 'tool' && m.toolKind === 'edit' ? m.toolEdits : undefined
+        return { index: i - 1, role: m.role, ...clip(m.text, limit),
+          images: m.role === 'user' ? m.images?.slice(0, 4).map(image => ({ id: image.id,
+            preview: image.preview.length <= 16000 ? image.preview : undefined })) : undefined,
+          ...(m.role === 'tool' ? {
+            toolKind: m.toolKind, output: output?.text, outputTruncated: output?.truncated,
+            toolEdits: edits?.slice(0, 20).map(file => ({ path: clip(file.path, 512).text, stats: file.stats })),
+            toolEditsTruncated: edits ? edits.length > 20 || edits.some(file => Buffer.byteLength(file.path) > 512) : undefined,
+          } : {}) }
+      }
+      let entry = project()
+      // Always include the newest message, even when JSON escaping expands it.
+      while (!messages.length && bytes(entry) + 1 > remaining && limit > 256) {
+        limit = Math.floor(limit / 2)
+        entry = project()
+      }
       if (bytes(entry) + 1 > remaining) break
       remaining -= bytes(entry) + 1
       messages.unshift(entry)
       i--
     }
-    return { ...data, messages, nextBefore: i || undefined }
+    return { ...data, messages, messageStart: i, messageCount: t.messages.length, nextBefore: i || undefined }
   }
   private async dispatch(op: string, a: any) {
     const check = (keys: string[], optional: string[] = []) => {
       if (!exact(a, keys, optional)) fail('invalid_request')
     }
+    if (op === 'image.upload') return this.upload(a)
     if (op === 'projects.list') {
       check([])
       return { projects: this.projects().map(p => {
@@ -141,17 +232,20 @@ export class MobileAPI {
         nextCursor: start + 30 < tasks.length ? start + 30 : undefined }
     }
     if (op === 'task.create') {
-      check(['projectId', 'text'])
+      check(['projectId', 'text'], ['imageIds'])
       const p = this.project(a.projectId)
       const mode = createMode(p, this.policy.limit)
       if (this.policy.grants[p.id] !== 'control' || !mode) fail('forbidden')
-      const taskId = await this.engine.command('create', { project: p.id, agent: 'codex', text: text(a.text),
+      const images = this.images(a.imageIds, 'project:' + p.id)
+      const taskId = await this.engine.command('create', { project: p.id, agent: 'codex', text: text(a.text, !!images.length), images,
         workflow: { executor: 'codex', codexMode: mode }, mobileLimit: mode })
+      this.consumed(a.imageIds)
       return { taskId }
     }
     switch (op) {
       case 'task.get': check(['taskId'], ['before']); break
-      case 'task.send': check(['taskId', 'text']); break
+      case 'task.send': check(['taskId', 'text'], ['imageIds']); break
+      case 'image.get': check(['taskId', 'imageId', 'offset']); break
       case 'task.stop': check(['taskId']); break
       case 'task.answer': check(['taskId', 'questionId', 'action'], ['content']); break
       default: fail('invalid_request')
@@ -159,6 +253,19 @@ export class MobileAPI {
     const t = this.tasks().find(t => t.id === a.taskId) ?? fail('not_found')
     const p = this.project(t.project)
     if (op === 'task.get') return this.detail(t, p, a.before)
+    if (op === 'image.get') {
+      if (typeof a.imageId !== 'string' || !uuid.test(a.imageId) ||
+          !Number.isSafeInteger(a.offset) || a.offset < 0 ||
+          !t.messages.some(m => m.images?.some(image => image.id === a.imageId))) fail('not_found')
+      const raw = await this.engine.command('messageImage', { id: t.id, imageId: a.imageId }, true)
+      if (typeof raw !== 'string' || raw.length > 12000000) fail('not_found')
+      if (!this.tasks().includes(t)) fail('not_found')
+      const image = Buffer.from(raw, 'base64')
+      if (a.offset >= image.length) fail('invalid_request')
+      const end = Math.min(image.length, a.offset + 64 * 1024)
+      return { data: image.subarray(a.offset, end).toString('base64'), offset: a.offset, total: image.length,
+        nextOffset: end < image.length ? end : undefined }
+    }
     const mobileLimit = taskMode(t, p, this.policy.limit)
     if (!mobileLimit || this.policy.grants[p.id] !== 'control') fail('forbidden')
     if (this.engine.mobileBusy(t)) fail('busy')
@@ -172,7 +279,9 @@ export class MobileAPI {
       if (!this.allowed(t, p).includes(op)) fail('busy')
       if (op === 'task.stop') this.engine.stopTask(t)
       else {
-        await this.engine.command('send', { id: taskId, text: text(a.text), mobileLimit })
+        const images = this.images(a.imageIds, 'task:' + taskId)
+        await this.engine.command('send', { id: taskId, text: text(a.text, !!images.length), images, mobileLimit })
+        this.consumed(a.imageIds)
         return { taskId, status: 'accepted' }
       }
     }

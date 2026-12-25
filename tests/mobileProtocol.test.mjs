@@ -35,7 +35,9 @@ test('relay URL restrictions', () => {
 test('business projection, access checks, duplicate writes and response limits', async () => {
   const project = { id: 'p', name: 'project', path: '/private' }
   const t = { id: 't', seq: 1, title: 'title', project: 'p', agent: 'codex', role: 'worker', phase: 'review',
-    messages: [...Array(40).fill({role: 'user', text: '测'.repeat(3000)}), {role:'tool', text:'SECRET'}],
+    messages: [...Array(40).fill({role: 'user', text: '测'.repeat(3000)}),
+      {role:'tool', toolKind:'execute', text:'git status --short · 完成', output:'结果'.repeat(5000)},
+      {role:'system', text:'SECRET'}],
     workflow: { codexMode: 'agent-full-access' }, questions: [], updated: 1 }
   const calls = []
   const state = { projects: [project, {id:'x',name:'other'}],
@@ -45,9 +47,31 @@ test('business projection, access checks, duplicate writes and response limits',
   const call = (op, args, id=crypto.randomUUID()) => api.handle({ type:'request', id, op, args })
   assert.equal((await call('tasks.list',{projectId:'p'})).data.tasks.length,1)
   const detail = await call('task.get',{taskId:'t'})
+  assert.ok(detail.data.messages.every(m => Number.isInteger(m.index)))
+  assert.equal(detail.data.messageCount, t.messages.length)
   assert.ok(detail.data.nextBefore > 0)
-  assert.ok(detail.data.messages.every(m => m.truncated && !m.text.includes('�') && Buffer.byteLength(m.text) <= 8192))
+  assert.ok(detail.data.messages.filter(m => m.role === 'user').every(m => m.truncated && !m.text.includes('�') && Buffer.byteLength(m.text) <= 8192))
+  const tool = detail.data.messages.at(-1)
+  assert.equal(tool.role, 'tool')
+  assert.equal(tool.toolKind, 'execute')
+  assert.equal(tool.text, 'git status --short · 完成')
+  assert.equal(tool.outputTruncated, true)
+  assert.ok(!tool.output.includes('�') && Buffer.byteLength(tool.output) <= 8192)
   assert.ok(!JSON.stringify(detail).includes('SECRET') && Buffer.byteLength(JSON.stringify(detail)) < maxPlain)
+  t.messages.push({role:'agent', text:'Streaming '.repeat(1000)})
+  const live = api.liveDetail('t')
+  assert.equal(live.messages.at(-1).text, t.messages.at(-1).text)
+  assert.equal(live.messages.at(-1).truncated, false)
+  assert.equal(live.changes, undefined)
+  assert.ok(Buffer.byteLength(JSON.stringify(live)) < maxPlain - 256)
+  t.messages.at(-1).text = '"'.repeat(180 * 1024)
+  const escaped = api.liveDetail('t')
+  assert.ok(escaped.messages.at(-1).text.length > 0)
+  assert.equal(escaped.messages.at(-1).truncated, true)
+  assert.ok(Buffer.byteLength(JSON.stringify(escaped)) < maxPlain - 256)
+  delete api.policy.grants.p
+  assert.equal(api.liveDetail('t'), undefined)
+  api.policy.grants.p = 'view'
   for (const taskId of ['child','archived','other']) assert.equal((await call('task.stop',{taskId})).error.code,'not_found')
   const args = { projectId:'p',text:'hello' }
   assert.equal((await call('task.create',args)).error.code,'forbidden')
@@ -71,4 +95,19 @@ test('business projection, access checks, duplicate writes and response limits',
   assert.equal(calls.length,1)
   assert.equal(calls[0].length,2)
   assert.equal(calls[0][1].workflow.codexMode,'agent-full-access')
+})
+
+test('mobile tool projections preserve file edits and enforce output limits', async () => {
+  const task = { id:'t', project:'p', title:'Edit files', seq:1, updated:1, agent:'codex', phase:'running', messages:[{
+    role:'tool', text:'Editing files · 执行中', toolKind:'edit',
+    output:'\u0000'.repeat(20000), toolEdits:Array.from({length:25}, (_, i) => ({path:`src/file${i}.ts`,stats:{added:2,removed:1}})),
+  }], questions:[] }
+  const api = new MobileAPI({ state:{projects:[{id:'p',name:'Project'}],tasks:[task]}, mobileBusy:()=>false },
+    {grants:{p:'view'},limit:'agent-full-access'})
+  const detail = api.liveDetail('t')
+  assert.equal(detail.messages[0].toolEdits.length, 20)
+  assert.deepEqual(detail.messages[0].toolEdits[0], {path:'src/file0.ts',stats:{added:2,removed:1}})
+  assert.equal(detail.messages[0].toolEditsTruncated, true)
+  assert.equal(detail.messages[0].outputTruncated, true)
+  assert.ok(Buffer.byteLength(JSON.stringify(detail)) < maxPlain - 256)
 })

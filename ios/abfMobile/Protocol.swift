@@ -126,7 +126,44 @@ struct Summary: Decodable, Identifiable {
          "paused":"已停止", "failed":"失败", "plan":"规划中", "team":"协作中", "done":"已完成"][phase] ?? phase
     }
 }
-struct Message: Decodable { let role, text: String; let truncated: Bool }
+struct DraftPhoto: Identifiable {
+    var id = UUID().uuidString.lowercased()
+    let data: Data
+    let preview: String
+}
+struct MessageImage: Decodable, Identifiable, Equatable {
+    let id: String
+    let preview: String?
+}
+struct Message: Decodable, Equatable {
+    struct ToolEdit: Decodable, Equatable {
+        struct Stats: Decodable, Equatable { let added, removed: Int }
+        let path: String
+        let stats: Stats?
+    }
+    let role, text: String
+    let truncated: Bool
+    var index: Int? = nil
+    var images: [MessageImage]? = nil
+    var toolKind: String? = nil
+    var output: String? = nil
+    var outputTruncated: Bool? = nil
+    var toolEdits: [ToolEdit]? = nil
+    var toolEditsTruncated: Bool? = nil
+
+    var toolStatus: String? {
+        ["完成", "失败", "准备中", "执行中"].first { text.hasSuffix(" · " + $0) }
+    }
+    var toolTitle: String {
+        guard let status = toolStatus else { return text }
+        return String(text.dropLast(status.count + 3))
+    }
+    var isCommand: Bool {
+        if let toolKind { return toolKind == "execute" }
+        return toolTitle.range(of: #"^(rg|git|ls|sed|cat|curl|npm|node|python3?|find|head|tail|pwd|cd|echo|printf|bash|zsh|sh|grep|mkdir|diff)\b"#,
+                               options: .regularExpression) != nil
+    }
+}
 struct Field: Decodable, Identifiable {
     struct Choice: Decodable, Identifiable {
         let value, title: String
@@ -151,9 +188,33 @@ struct Detail: Decodable {
     let task: Summary
     var messages: [Message]
     let questions: [Question]
-    let changes: Changes?
+    var changes: Changes?
     let pendingCount: Int
     var nextBefore: Int?
+    var messageStart: Int? = nil
+    var messageCount: Int? = nil
+
+    func merging(_ previous: Detail?, olderPage: Bool = false, live: Bool = false) -> Detail {
+        guard let previous, previous.task.id == task.id else { return self }
+        if olderPage {
+            var result = previous
+            let existing = Set(previous.messages.compactMap(\.index))
+            result.messages = messages.filter { $0.index.map { !existing.contains($0) } ?? true } + previous.messages
+            result.nextBefore = nextBefore
+            return result
+        }
+        var result = self
+        if live { result.changes = previous.changes }
+        if let start = messageStart, let count = messageCount {
+            let prefix = previous.messages.filter { message in
+                guard let index = message.index else { return false }
+                return index < start && index < count
+            }
+            result.messages = prefix + messages
+            if !prefix.isEmpty { result.nextBefore = previous.nextBefore }
+        }
+        return result
+    }
 }
 struct Projects: Decodable { let projects: [Project] }
 struct Tasks: Decodable { let tasks: [Summary]; let nextCursor: Int? }
@@ -166,4 +227,5 @@ struct Response: Decodable {
     let name: String?
     let revision: Int?
     let taskIds: [String]?
+    let detail: Detail?
 }

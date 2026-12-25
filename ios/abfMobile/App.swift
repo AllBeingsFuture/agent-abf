@@ -37,7 +37,7 @@ struct Home: View {
             VStack(spacing: 0) {
                 HStack {
                     Circle().fill(client.online ? .green : .secondary).frame(width: 8, height: 8)
-                    Text(client.status)
+                    Text(client.online && client.taskID != nil ? "已连接电脑" : client.status)
                     Spacer()
                     if client.paired {
                         Menu {
@@ -45,7 +45,7 @@ struct Home: View {
                             Button("解除配对", role: .destructive) { remove = true }
                         } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                     }
-                }.font(.subheadline).padding(.horizontal).padding(.vertical, 10)
+                }.font(.caption).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
                 if !client.notice.isEmpty {
                     Button { client.notice = "" } label: {
                         Label(client.notice, systemImage: "exclamationmark.circle").font(.callout)
@@ -188,84 +188,260 @@ struct Composer: View {
     @EnvironmentObject var client: Client
     let scope: String
     let creating: Bool
+    @State private var picking = false
+    @State private var preparing = false
+    @State private var selectedPhoto: SelectedPhoto?
+    private var key: String { (creating ? "project:" : "task:") + scope }
+    private var photos: [DraftPhoto] { client.draftPhotos[key] ?? [] }
+    private var busy: Bool { client.writing || client.uploading || preparing }
     var body: some View {
-        let key = (creating ? "project:" : "task:") + scope
         let draft = Binding(get: { client.drafts[key] ?? "" }, set: { client.drafts[key] = $0 })
         let text = draft.wrappedValue
-        let placeholder = creating ? "新建任务…" : "补充消息…"
-        HStack(alignment: .bottom) {
-            Group {
-                if #available(iOS 16, *) {
-                    TextField(placeholder, text: draft, axis: .vertical)
-                        .lineLimit(1...6).textFieldStyle(.roundedBorder)
-                } else {
-                    TextEditor(text: draft)
-                        .frame(height: 72)
-                        .overlay(alignment: .topLeading) {
+        let placeholder = creating ? "新建任务…" : "发送消息…"
+        VStack(alignment: .leading, spacing: 8) {
+            if !photos.isEmpty {
+                ScrollView(.horizontal, showsIndicators:false) {
+                    HStack(spacing:10) {
+                        ForEach(photos) { photo in
+                            Button { selectedPhoto = SelectedPhoto(id:photo.id, data:photo.data) } label: {
+                                if let data = photoPreview(photo.preview), let image = UIImage(data:data) {
+                                    Image(uiImage:image).resizable().scaledToFill().frame(width:64, height:64)
+                                        .clipped().clipShape(RoundedRectangle(cornerRadius:10))
+                                }
+                            }.buttonStyle(.plain).accessibilityLabel("预览待发送图片")
+                            .overlay(alignment:.topTrailing) {
+                                Button { client.draftPhotos[key]?.removeAll { $0.id == photo.id } } label: {
+                                    Image(systemName:"xmark.circle.fill").symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.65)).font(.title3)
+                                }.buttonStyle(.plain).disabled(busy).accessibilityLabel("移除图片")
+                            }
+                        }
+                    }
+                }
+            }
+            if preparing || client.uploading {
+                HStack(spacing:8) {
+                    ProgressView().controlSize(.small)
+                    Text(preparing ? "正在处理图片…" : client.uploadProgress).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                Button { picking = true } label: {
+                    Image(systemName:"photo.badge.plus").font(.system(size:21)).frame(width:32, height:40)
+                }.buttonStyle(.plain).accessibilityLabel("添加图片")
+                    .disabled(busy || photos.count >= 4 || client.uncertain)
+                Group {
+                    if #available(iOS 16, *) {
+                        TextField(placeholder, text: draft, axis: .vertical)
+                            .lineLimit(1...5).padding(.horizontal, 14).padding(.vertical, 10)
+                    } else {
+                        ZStack(alignment: .topLeading) {
+                            Text(text.isEmpty ? " " : text).lineLimit(5).foregroundColor(.clear)
+                                .padding(.horizontal, 5).padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                                .overlay(TextEditor(text: draft))
                             if text.isEmpty {
                                 Text(placeholder).foregroundColor(Color(uiColor: .placeholderText))
                                     .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
                             }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(uiColor: .separator)))
-                        .accessibilityLabel(placeholder)
+                        }.padding(.horizontal, 9)
+                    }
                 }
-            }.disabled(client.writing)
-            Button(creating ? "创建" : "发送") {
-                client.request(creating ? "task.create" : "task.send",
-                               [creating ? "projectId" : "taskId": scope, "text":text], draft: key)
-            }.buttonStyle(.borderedProminent)
-                .disabled(client.writing || client.uncertain || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.unicodeScalars.count > 12000)
-        }.padding().background(.bar)
+                .font(.body)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .accessibilityLabel(placeholder)
+                .disabled(busy)
+                Button {
+                    client.sendDraft(scope:scope, creating:creating)
+                } label: {
+                    Image(systemName: busy ? "ellipsis" : "arrow.up")
+                        .font(.system(size: 19, weight: .semibold)).frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain).foregroundStyle(.white)
+                .background(canSend(text) ? Color.accentColor : Color(uiColor: .systemGray3))
+                .clipShape(Circle()).accessibilityLabel(creating ? "创建任务" : "发送")
+                .disabled(!canSend(text))
+            }
+        }.padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
+        .sheet(isPresented:$picking) {
+            PhotoPicker(limit:max(1, 4 - photos.count), started:{ preparing = true }) { result in
+                picking = false; preparing = false
+                switch result {
+                case .success(let added): client.draftPhotos[key] = Array((photos + added).prefix(4))
+                case .failure(let error): client.notice = error.localizedDescription
+                }
+            }
+        }
+        .sheet(item:$selectedPhoto) { PhotoViewer(photo:$0) }
     }
+
+    private func canSend(_ text: String) -> Bool {
+        client.online && !busy && !client.uncertain &&
+        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty) && text.unicodeScalars.count <= 12000
+    }
+}
+
+private struct ConversationBottom: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct Conversation: View {
     let detail: Detail
     @EnvironmentObject var client: Client
     @State private var stopping = false
+    @State private var showingChanges = false
+    @State private var following = true
+    @State private var nearBottom = true
     private var task: Summary { detail.task }
+    private var running: Bool { task.phase == "running" || task.phase == "queued" }
+    private var rows: [(id: Int, message: Message)] {
+        detail.messages.enumerated().map { (id: $0.element.index ?? $0.offset, message: $0.element) }
+    }
     var body: some View {
-        List {
-            HStack {
-                Text(task.status).bold()
-                if detail.pendingCount > 0 { Text("排队 " + String(detail.pendingCount)) }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if running { ProgressView().controlSize(.small) }
+                Text(task.status).font(.caption.weight(.medium))
+                if detail.pendingCount > 0 { Text("排队 \(detail.pendingCount)").font(.caption) }
                 Spacer()
-                if task.allowedOps.contains("task.stop") {
-                    Button("停止", role: .destructive) { stopping = true }.disabled(client.writing || client.uncertain)
-                }
-            }
-            if let reason = task.readOnlyReason { Text(reason).foregroundStyle(.secondary).font(.callout) }
-            if let changes = detail.changes {
-                DisclosureGroup(changes.branch ?? "文件变更") {
-                    if changes.files.isEmpty { Text("没有变更") }
-                    ForEach(changes.files, id: \.path) { file in
-                        Text(file.status + "  " + file.path).font(.caption.monospaced())
+                if detail.changes != nil {
+                    Button {
+                        showingChanges = true
+                        client.request("task.get", ["taskId":task.id])
+                    } label: {
+                        Label("变更", systemImage: "doc.text.magnifyingglass").font(.caption)
                     }
-                    if changes.truncated { Text("仅显示部分文件") }
+                }
+                if task.allowedOps.contains("task.stop") {
+                    Button("停止", role: .destructive) { stopping = true }
+                        .font(.caption).disabled(client.writing || client.uploading || client.uncertain)
+                }
+            }.foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 8)
+            if let reason = task.readOnlyReason {
+                Text(reason).foregroundStyle(.secondary).font(.footnote).padding(.horizontal).padding(.bottom, 8)
+            }
+            GeometryReader { viewport in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 22) {
+                            if let before = detail.nextBefore {
+                                Button("加载更早的消息") {
+                                    following = false
+                                    client.request("task.get", ["taskId":task.id, "before":before])
+                                }.font(.footnote).frame(maxWidth: .infinity)
+                            }
+                            ForEach(rows, id: \.id) { row in
+                                if row.message.role == "tool" {
+                                    ToolMessage(message: row.message).id(row.id)
+                                } else {
+                                    ChatMessage(message: row.message, agent: task.agent, taskID:task.id,
+                                                live: task.phase == "running" && row.id == rows.last?.id).id(row.id)
+                                }
+                            }
+                            ForEach(detail.questions) { question in
+                                QuestionForm(question: question, task: task).id(question.id)
+                                    .padding().background(Color(uiColor: .secondarySystemBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                            }
+                            if running && detail.messages.last?.role != "agent" {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text(detail.messages.last?.role == "tool" ? "正在执行…" : "正在回复…")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }.accessibilityElement(children: .combine)
+                            }
+                            Color.clear.frame(height: 1).id("conversation-bottom")
+                                .background(GeometryReader { marker in
+                                    Color.clear.preference(key: ConversationBottom.self,
+                                        value: marker.frame(in: .named("conversation-scroll")).maxY)
+                                })
+                        }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+                    }
+                    .coordinateSpace(name: "conversation-scroll")
+                    .simultaneousGesture(DragGesture().onChanged { _ in following = false }
+                        .onEnded { _ in following = nearBottom })
+                    .onPreferenceChange(ConversationBottom.self) { bottom in
+                        nearBottom = bottom <= viewport.size.height + 40
+                        if following { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                        else if nearBottom { following = true }
+                    }
+                    .onAppear { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                    .onChange(of: detail.messages) { _ in
+                        if following { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                    }
+                    .onChange(of: viewport.size.height) { _ in
+                        if following { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !following && !nearBottom {
+                            Button {
+                                following = true
+                                withAnimation { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                            } label: {
+                                Label("最新消息", systemImage: "arrow.down").font(.caption.weight(.medium))
+                                    .padding(10).background(.regularMaterial, in: Capsule())
+                            }.padding(12)
+                        }
+                    }
                 }
             }
-            if let before = detail.nextBefore {
-                Button("加载更早的消息") { client.request("task.get", ["taskId":task.id, "before":before]) }
-            }
-            ForEach(Array(detail.messages.enumerated()), id: \.offset) { _, message in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(message.role == "user" ? "我" : task.agent).font(.caption.bold()).foregroundStyle(.secondary)
-                    Text(message.text).textSelection(.enabled)
-                    if message.truncated { Text("内容已截断，请在电脑上查看全文。").font(.footnote) }
-                }.padding(.vertical, 4)
-            }
-            ForEach(detail.questions) { question in
-                QuestionForm(question: question, task: task).id(question.id)
-            }
-        }.refreshable { client.refresh() }
-        .safeAreaInset(edge: .bottom) {
+        }
+        .background(Color(uiColor: .systemBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if task.allowedOps.contains("task.send") { Composer(scope: task.id, creating: false) }
+        }
+        .sheet(isPresented: $showingChanges) {
+            navigationContainer {
+                List {
+                    if let changes = detail.changes {
+                        if let branch = changes.branch { Section("分支") { Text(branch).font(.callout.monospaced()) } }
+                        Section("文件变更") {
+                            if changes.files.isEmpty { Text("没有变更").foregroundStyle(.secondary) }
+                            ForEach(changes.files, id: \.path) { file in
+                                Text(file.status + "  " + file.path).font(.caption.monospaced())
+                            }
+                            if changes.truncated { Text("仅显示部分文件").font(.footnote) }
+                        }
+                    }
+                }.navigationTitle("文件变更").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("完成") { showingChanges = false } }
+            }
         }
         .confirmationDialog("确认停止当前任务？", isPresented: $stopping, titleVisibility: .visible) {
             Button("停止任务", role: .destructive) { client.request("task.stop", ["taskId":task.id]) }
         }
+    }
+}
+
+private struct ChatMessage: View {
+    let message: Message
+    let agent: String
+    let taskID: String
+    let live: Bool
+    private var isUser: Bool { message.role == "user" }
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if isUser { Spacer(minLength: 42) }
+            VStack(alignment: .leading, spacing: 6) {
+                if !isUser { Text(agent).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                if let images = message.images, !images.isEmpty { MessagePhotos(images:images, taskID:taskID) }
+                if isUser {
+                    Text(message.text).font(.body).lineSpacing(4).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    StreamingReply(text: message.text, live: live)
+                }
+                if message.truncated {
+                    Text("内容已截断，请在电脑上查看全文。").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(isUser ? 12 : 0)
+            .background(isUser ? Color(uiColor: .secondarySystemBackground) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            if !isUser { Spacer(minLength: 0) }
+        }.frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
     }
 }
 
@@ -308,7 +484,7 @@ struct QuestionForm: View {
                     Button("取消") { answer("cancel") }
                 }.buttonStyle(.bordered)
             }
-        }.disabled(!task.allowedOps.contains("task.answer") || client.writing || client.uncertain)
+        }.disabled(!task.allowedOps.contains("task.answer") || client.writing || client.uploading || client.uncertain)
     }
     func answer(_ action: String) {
         var args: [String:Any] = ["taskId":task.id, "questionId":question.id, "action":action]
