@@ -44,6 +44,7 @@ import type { Workflow, State, Task, Phase, Project, Message, TeamReport, UserMe
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
+const independentTask = (t: Task) => !t.parent && !t.scheduleId
 // ACP requires an absolute launch directory. Never make the home folder or app data a writable chat root.
 const chatLaunchDir = process.platform === 'darwin' ? '/var/empty' : tmpdir()
 const emptyTaskTitle = (seq: number) => '新任务 ' + seq
@@ -460,7 +461,7 @@ export class Engine {
     await link.init()
     if ((!configuring && !active(t.phase)) || this.quitting) throw Error('已取消')
     const wanted = t.model
-    const newChat = !t.session && !t.controls && !t.parent && !t.scheduleId
+    const newChat = !t.session && !t.controls && independentTask(t)
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
     const instructions = this.sessionInstructions(t)
@@ -472,9 +473,10 @@ export class Engine {
     t.supportsResume = link.load
     const offered = (id?: string) => info.models.find(m => m.id === id)?.id
     let model = offered(wanted)
-    if (!wanted && newChat && t.project === 'chat' && info.models.length) {
+    if (!wanted && newChat && info.models.length) {
       model = offered(this.state.chatModelDefaults?.[t.agent])
-      if (!model && t.agent === 'codex') model = offered(codexPreferences().model)
+      // Without a saved choice, let the project adapter honor workspace-specific defaults.
+      if (!model && t.project === 'chat' && t.agent === 'codex') model = offered(codexPreferences().model)
     }
     if (model && model !== t.model) Object.assign(t, await link.setModel(model))
     if (!configuring && wanted && wanted !== t.model) {
@@ -552,14 +554,14 @@ export class Engine {
   stopTask(t: Task) {
     if (this.quitting || this.cleaning.has(t.id) || t.archived || (!active(t.phase) && t.phase !== 'team'))
       throw Error('任务当前未在执行。')
-    this.stop(t)
+    const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
+    this.stop(t, children)
     this.save()
     this.pump()
     return true
   }
-  private stop(t: Task) {
+  private stop(t: Task, children: Task[] = []) {
     const now = Date.now()
-    const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
     for (const task of [t, ...children]) {
       // A member waiting between turns can still have undelivered messages.
       const stoppingCommand = process.platform === 'win32' &&
@@ -1512,6 +1514,10 @@ export class Engine {
         t.pinned = !t.pinned
       } else if (archiving) {
         this.archive(t)
+        // Completed teams still own their members, even after coordination stops.
+        if (!t.parent) {
+          for (const member of this.state.tasks) if (member.parent === t.id) this.archive(member)
+        }
       } else if (d.action === 'restore') {
         t.archived = false
         delete t.folded
@@ -1675,7 +1681,7 @@ export class Engine {
           const link = await this.connect(t, true)
           if (op === 'model') {
             Object.assign(t, await link.setModel(d.model))
-            if (t.project === 'chat' && !t.parent && t.model && t.model === d.model) {
+            if (independentTask(t) && t.model && t.model === d.model) {
               const defaults = this.state.chatModelDefaults ??= {}
               defaults[t.agent] = t.model
             }

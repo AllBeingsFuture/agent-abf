@@ -709,7 +709,6 @@ for (const action of ['stop', 'archive', 'remove']) test(action + ' on a team ca
   await wait(() => !e.jobs.size)
   assert.deepEqual(first.questions, [])
   assert.ok([lead, first, second].every(t => t.phase === 'paused'))
-  assert.equal(!!lead.archived, action !== 'stop')
-  for (const member of [first, second]) assert.equal(!!member.archived, action === 'remove')
+  for (const task of [lead, first, second]) assert.equal(!!task.archived, action !== 'stop')
   assert.equal(e.links.size, 0)
 })

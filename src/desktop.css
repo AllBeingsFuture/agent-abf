@@ -80,7 +80,7 @@
   .desktopContent .sidebarSession:not(:hover, :has(:focus-visible, :popover-open)) > button.sessionMore { opacity: .7; }
 }
 .desktopContent .sidebarSession:hover, .desktopContent .sidebarSession:has(:popover-open) { background: var(--hover); }
-.desktopContent .sidebarSession:has([aria-current]) { background: var(--active); }
+.desktopContent .sidebarSession:has([aria-current], [data-selected-child]) { background: var(--active); }
 .desktopContent .sidebarSession > .sessionMore:hover { color: var(--text); background: var(--white); }
 .desktopContent .project :is(.projectName, .projectToggle):hover { background: transparent; }
 .desktopContent .projectToggle:not(:hover, :focus-visible) svg:first-child { display: block; }
