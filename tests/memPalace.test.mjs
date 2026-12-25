@@ -18,6 +18,82 @@ function memory(t, model = '') {
   return { m, settings }
 }
 
+function recalledRows(prompt) {
+  const line = prompt.split('\n').find(line => line.startsWith('[{'))
+  return line ? JSON.parse(line) : []
+}
+
+test('recall ignores conversational filler but leaves stored history searchable', async t => {
+  const { m } = memory(t)
+  await m.save(note('Hello, thanks!'))
+  await m.save(note('We can help you with CSS gradients.'))
+  await m.save(note('我的支付账号已经更新'))
+  for (const query of ['Hello, thanks!', 'Can you please tell me about PostgreSQL connection pooling?', '我的秘密测试编号是多少？']) {
+    assert.equal(await m.recall(task, query), query)
+  }
+  assert.equal((await m.list({ query: 'Hello, thanks!' })).matches, 1)
+  await m.save(note('PostgreSQL connection pooling uses PgBouncer.'))
+  assert.match(await m.recall(task, 'Can you please tell me about PostgreSQL connection pooling?'), /PgBouncer/)
+})
+
+test('one rare lexical overlap cannot bypass evidence for a longer recall query', async t => {
+  const { m } = memory(t)
+  await m.save(note('galactic muffins'))
+  for (let i = 0; i < 8; i++) await m.save(note('ordinary archive entry ' + i))
+  const query = 'galactic database migration rollback'
+  assert.equal(await m.recall(task, query), query)
+  assert.equal((await m.list({ query })).matches, 1)
+  await m.save(note('database migration rollback uses a backup'))
+  const prompt = await m.recall(task, query)
+  assert.match(prompt, /uses a backup/)
+  assert.doesNotMatch(prompt, /muffins/)
+})
+
+test('recall deduplicates across categories and scopes before filling its four slots', async t => {
+  const { m } = memory(t)
+  const content = 'deployment region is Tokyo'
+  await m.save(note(content, 'global'))
+  const local = await m.save(note(content))
+  await m.save({ ...note('  deployment  region is Tokyo\n'), room: 'imported' })
+  for (const detail of ['rollback uses a backup', 'requires approval', 'uses staging'])
+    await m.save(note('deployment ' + detail))
+  const rows = recalledRows(await m.recall(task, 'deployment'))
+  assert.equal(rows.length, 4)
+  assert.equal(rows.filter(row => /Tokyo/.test(row.content)).length, 1)
+  const selected = rows.find(row => /Tokyo/.test(row.content))
+  assert.equal(selected.scope, 'project')
+  assert.ok(m.drawer(local.id))
+  assert.equal((await m.list({})).total, 6)
+})
+
+test('recall includes provenance and places long excerpts around meaningful query words', async t => {
+  const { m } = memory(t)
+  const saved = await m.save({ ...note('my '.repeat(400) + 'PostgreSQL listens on port 5432.'), source: 'Database setup' })
+  const query = 'What is my PostgreSQL port?'
+  const prompt = await m.recall(task, query)
+  const [row] = recalledRows(prompt)
+  assert.equal(row.id, saved.id)
+  assert.equal(row.source, 'Database setup')
+  assert.equal(row.kind, 'note')
+  assert.equal(row.updated, m.drawer(saved.id).updated)
+  assert.equal(row.truncated, true)
+  assert.match(row.content, /port 5432/)
+  assert.ok(row.content.length <= 750)
+  assert.ok(prompt.endsWith(query))
+})
+
+test('automatic checkpoints preserve speaker attribution and remain within the storage limit', async t => {
+  const { m, settings } = memory(t)
+  settings.autoSave = true
+  await m.checkpoint(task, 'Which editor do I use?', 'I think it is Cedar.')
+  const rows = recalledRows(await m.recall(task, 'editor'))
+  assert.equal(rows[0].kind, 'checkpoint')
+  assert.equal(rows[0].source, task.title)
+  assert.equal(rows[0].content, 'User:\nWhich editor do I use?\n\nAssistant:\nI think it is Cedar.')
+  await m.checkpoint(task, 'q'.repeat(9000), 'a'.repeat(23000))
+  assert.ok((await m.list({})).rows.every(row => row.content.length <= 32000))
+})
+
 test('project + shared recall, Chinese text, expiry, privacy and no model fallback', async t => {
   const { m, settings } = memory(t)
   const { id } = await m.save(note('支付方式默认微信支付。'))

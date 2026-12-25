@@ -295,6 +295,7 @@ export class MemoryGraph {
     return entries.map(f => ({
       scope: memoryScope(f.wing),
       room: 'graph',
+      id: f.id, kind: 'fact', source: f.source.slice(0, 200), updated: f.extracted,
       content: JSON.stringify([f.subject, f.predicate, f.object, f.confidence]),
     }))
   }
