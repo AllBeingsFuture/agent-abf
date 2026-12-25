@@ -8,7 +8,8 @@ type Call = (op: string, data: unknown) => Promise<unknown>
 export function LiveCompactPreferences({ settings, call }: { settings?: LiveCompactSettings; call: Call }) {
   const { enabled, preset } = settings ?? { enabled: false, preset: 'latest' }
   const help = <>
-    <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样，支持 MCP 结果归档和压缩后的回读。</p>
+    <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样。MCP 工具结果仅备份供回读，原文仍进入上下文，不计为节省。</p>
+    <p>归档用于减缓新输出的增长，不会缩减已有对话。检查点只保存摘要。</p>
     <p>{isWindows ? '可在会话菜单暂停工具输出压缩，已有内容仍可回读' : '会话下方显示归档次数和估算节省量。可单独暂停归档，仍可读取已有内容。'}</p>
   </>
   return <>
@@ -45,13 +46,20 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
 
 const format = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
+export function compactSavings(status: Exclude<LiveCompactStatus, { unavailable: string }>) {
+  const raw = status.rawBytes ?? 0, inline = status.inlineBytes ?? raw
+  return raw > 0 ? Math.floor(Math.max(0, 1 - inline / raw) * 100) + '%' : undefined
+}
+
 export function LiveCompactUsage({ status, id, call }: { status: LiveCompactStatus; id: string; call: Call }) {
   const [busy, setBusy] = useState(false)
   if ('unavailable' in status) return <span title={status.unavailable}><Archive size={13} />Live Compact · 未就绪</span>
   const label = status.frozen ? '恢复本会话的归档' : '暂停本会话的归档'
   const tooltip = [
     '回读 ' + status.recalls + ' 次，检查点 ' + status.checkpoints + ' 个，原生压缩 ' + status.compactions + ' 次',
-    '按预览与原文的字节差估算，实际用量以模型为准。',
+    ...(status.rawBytes ? ['已归档输出 ' + format.format(status.rawBytes) + ' B → 发送 ' + format.format(status.inlineBytes ?? status.rawBytes) + ' B，减少 ' + compactSavings(status)] : []),
+    '按原文与预览的字节差估算累计减少的输入量，实际上下文占用和费用以模型为准。',
+    'MCP 结果仅备份，不减少输入。检查点不缩减历史。',
     label,
   ].join('\n')
   return <button className="compactUsage" title={tooltip} disabled={busy} aria-label={label} onClick={async () => {
@@ -59,8 +67,9 @@ export function LiveCompactUsage({ status, id, call }: { status: LiveCompactStat
     try { await call('freezeCompact', { id, frozen: !status.frozen }) }
     finally { setBusy(false) }
   }}>
-    <Archive size={13} />{status.frozen ? '归档已暂停' : '归档 ' + status.archived}
-    {status.estimatedTokens > 0 && ' · 约省 ' + format.format(status.estimatedTokens) + ' tok'}
+    <Archive size={13} />{status.frozen ? '归档已暂停' : status.archived ? '输出归档 ' + status.archived : '等待长输出'}
+    {status.estimatedTokens > 0 ? ' · 累计约省 ' + format.format(status.estimatedTokens) + ' tok' :
+      status.archived > 0 && ' · 尚未减少输入'}
     {status.frozen ? <Play size={12} /> : <Pause size={12} />}
   </button>
 }

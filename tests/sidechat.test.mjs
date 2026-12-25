@@ -71,6 +71,40 @@ test('side chat separates saved Codex completions and keeps them out of follow-u
   assert.doesNotMatch(reply, /browser-complete|Checked playback/)
 })
 
+test('side chat selects older relevant turns, keeps recent replies and avoids repeating the main goal', async ctx => {
+  const { e, t, call, wait } = setup(ctx)
+  await call('state')
+  const insert = e.db.prepare('INSERT INTO sidechat(task,data) VALUES (?,?)')
+  for (const [question, reply] of [['支付方式', 'Useful older evidence'], ['语音设置', 'Unrelated old answer'],
+    ['指纹', 'Recent reply'], ['登录', 'Last reply']])
+    insert.run(t.id, JSON.stringify({ agent: 'codex', name: 'Codex', question, reply }))
+  t.messages.push({ role: 'agent', text: 'Main reply' })
+  await call('send', { text: '支付方式', context: true })
+  const { reply } = await wait()
+  assert.match(reply, /Useful older evidence.*Recent reply.*Last reply/s)
+  assert.doesNotMatch(reply, /Unrelated old answer/)
+  assert.equal(reply.split('task original').length, 2)
+  assert.match(reply, /Main reply/)
+})
+
+test('large side chat histories fit a shared allowance and preserve the current question and quotes', async ctx => {
+  const { e, t, call, wait } = setup(ctx)
+  await call('state')
+  const insert = e.db.prepare('INSERT INTO sidechat(task,data) VALUES (?,?)')
+  for (let i = 0; i < 4; i++) insert.run(t.id, JSON.stringify({
+    agent: 'codex', name: 'Codex', question: '支付方式 ' + i + '内容'.repeat(500),
+    reply: '旧记录 ' + i + '🍊'.repeat(2500) + ' 结论' + i,
+  }))
+  t.messages.push({ role: 'agent', text: '最新进展' + '中'.repeat(5000) + '未解决' })
+  await call('send', { text: '支付方式是否变更', quotes: ['指定引用'], context: true })
+  const { reply } = await wait()
+  assert.match(reply, /结论3/)
+  assert.match(reply, /最新进展.*未解决/s)
+  assert.doesNotMatch(reply, /\uFFFD/)
+  assert.match(reply, /指定引用.*支付方式是否变更$/s)
+  assert.ok(Buffer.byteLength(reply) <= 3000 * 3)
+})
+
 test('independent worker, isolated cwd, denied approvals, stop and duplicate side requests', async ctx => {
   const { e, dir, t, call, wait } = setup(ctx)
   t.agent = 'claude'

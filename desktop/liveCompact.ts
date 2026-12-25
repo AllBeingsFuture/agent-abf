@@ -110,9 +110,11 @@ export function compactStatus(runtime: CompactRuntime, id: string): LiveCompactS
     const file = join(runtime.home, 'live-compact', 'state', session(id) + '.json')
     const data = JSON.parse(readFile(file, 1024 ** 2).toString())
     const count = (n: number) => Number.isSafeInteger(n) && n > 0 ? n : 0
+    const rawBytes = count(data.raw), inlineBytes = count(data.inline)
     return {
       archived: count(data.archived), recalls: count(data.hits), frozen: data.frozen === true,
-      estimatedTokens: Math.max(0, Math.floor((count(data.raw) - count(data.inline)) / 4)),
+      rawBytes, inlineBytes,
+      estimatedTokens: Math.max(0, Math.floor((rawBytes - inlineBytes) / 4)),
       checkpoints: count(data.folds), compactions: count(data.compactions),
     }
   } catch {

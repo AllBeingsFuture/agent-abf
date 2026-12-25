@@ -1,5 +1,6 @@
 import { prompts, teamInstructions } from './prompts.js'
-import type { Task, State, Agent, PlanStep } from './shared.js'
+import type { Task, State, Agent, PlanStep, TeamReport } from './shared.js'
+import { PromptBudget, tokenExcerpt } from './promptContext.js'
 
 export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
   const json = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)
@@ -36,15 +37,27 @@ export function roster(state: State, task: Task) {
   return state.tasks.filter(t => !t.archived && (t.id === root || t.parent === root))
 }
 
-export function teamPrompt(state: State, task: Task, token: string) {
+export function teamPrompt(state: State, task: Task, token: string, budget: PromptBudget) {
   const members = roster(state, task)
   const list = members.map(t => ({
     id: t.seq, title: t.title, role: t.auto ? 'lead' : t.role, phase: t.phase,
-    progress: (task.role === 'lead' || task.auto) && t.parent && t.phase === 'running'
-      ? t.messages.findLast(m => m.role === 'agent')?.text.slice(-600) : undefined,
+    progress: undefined as string | undefined,
   }))
   const parent = members.find(t => t.id === task.parent)
-  return teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token, parent?.seq)
+  const header = () => teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token, parent?.seq)
+  const required = header()
+  if (!budget.include(required)) {
+    budget.remaining = 0
+    return required
+  }
+  if (task.role === 'lead' || task.auto) {
+    for (const [index, member] of members.entries()) {
+      if (!member.parent || member.phase !== 'running') continue
+      const progress = member.messages.findLast(m => m.role === 'agent')?.text.slice(-600)
+      if (progress && budget.include(',"progress":' + JSON.stringify(progress))) list[index].progress = progress
+    }
+  }
+  return header()
 }
 
 export function outgoing(reply: string, token: string) {
@@ -85,13 +98,26 @@ export function boundedReport(text: string) {
   return text.length <= limit ? text : text.slice(0, limit / 2) + gap + text.slice(gap.length - limit / 2)
 }
 
-export function teamResults(state: State, task: Task) {
+function reportHistory(reports: TeamReport[], delivered?: WeakSet<TeamReport>) {
+  const seen = new Set<string>()
+  const parts: string[] = []
+  // Only confirmed repeats in this live context get the smaller replay budget.
+  // Keep distinct corrections in order and retain the original per-worker cap.
+  for (const report of reports.reverse()) {
+    if (seen.has(report.text)) continue
+    seen.add(report.text)
+    parts.unshift(report.status === 'sent' && delivered?.has(report) ? tokenExcerpt(report.text, 200) : report.text)
+  }
+  return boundedReport(parts.join('\n\n')) || prompts.noReport
+}
+
+export function teamResults(state: State, task: Task, delivered?: WeakSet<TeamReport>) {
   return roster(state, task).filter(t => t.parent).map(c => {
-    const reports = task.teamReports?.filter(r => r.from === c.seq && r.status !== 'cancelled').map(r => r.text)
+    const reports = task.teamReports?.filter(r => r.from === c.seq && r.status !== 'cancelled') ?? []
     return {
       id: c.seq, title: c.title, branch: c.branch, phase: c.phase,
       error: c.phase === 'paused' ? prompts.stopped : c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) : undefined,
-      report: reports?.length ? boundedReport(reports.join('\n\n')) : prompts.noReport,
+      report: reportHistory(reports, delivered),
       tests: c.testRun?.status,
     }
   })

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Engine } from '../build/engine.js'
-import { assignment, outgoing } from '../build/team.js'
+import { assignment, outgoing, teamResults } from '../build/team.js'
 async function wait(check) {
   for (let i=0;i<200;i++) {
     if (check()) return
@@ -61,6 +61,21 @@ test('team routing and active leader in a project folder', async ctx=>{
 test('only exact per-turn envelopes at end of reply are routed',()=>{
   assert.equal(outgoing('old {"to":3,"text":"x"}','new').messages.length,0)
   assert.equal(outgoing('new {"to":3,"text":"x"}\nother','new').messages.length,0)
+})
+
+test('verification shortens only confirmed long reports, preserves corrections and keeps the source intact', () => {
+  const original = { from: 2, status: 'sent', text: 'Start ' + 'x'.repeat(1200) + 'Detailed evidence' + 'y'.repeat(1200) + ' End' }
+  const correction = { from: 2, status: 'queued', text: 'Correction\n\nkept\n\nkept\n\nLatest result' }
+  const lead = { id: 'root', teamReports: [original, { ...correction }, correction] }
+  const state = { tasks: [lead, { parent: lead.id, seq: 2 }] }
+  const before = structuredClone(lead.teamReports)
+  const replay = teamResults(state, lead, new WeakSet([original]))[0].report
+  assert.match(replay, /^Start .*End/s)
+  assert.doesNotMatch(replay, /Detailed evidence/)
+  assert.ok(replay.endsWith(correction.text))
+  assert.equal(replay.split('Latest result').length, 2)
+  assert.match(teamResults(state, lead)[0].report, /Detailed evidence/)
+  assert.deepEqual(lead.teamReports, before)
 })
 
 test('Auto only accepts a current, final and valid assignment for a permitted agent', () => {
@@ -279,6 +294,7 @@ test('manual template approval preserves edits and the end of long original requ
   const worker = calls.find(c => c.task.parent === id)
   assert.equal(worker.task.pending.length, plan[0].brief.length)
   assert.ok(worker.text.endsWith(plan[0].brief))
+  assert.equal(worker.text.split(text.slice(0, 4000)).length, plan[0].brief.split(text.slice(0, 4000)).length)
   assert.equal(e.task(id).phase, 'done')
 })
 

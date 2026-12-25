@@ -161,6 +161,75 @@ test('abf injects selected memory without MCP, persists settings and keeps origi
 })
 
 const model = resolve('build/memory-model')
+for (const withModel of [false, true]) test('short follow-ups use the nearest user topic and avoid incidental matches · ' +
+  (withModel ? 'MiniLM' : 'FTS'), { skip: withModel && !existsSync(join(model, 'model_quantized.onnx')) }, async t => {
+  const { m } = memory(t, withModel ? model : '')
+  for (const content of ['修复语音设置布局。', '修复手机图片预览。', '修复 Git 推送权限。', '修复窗口滚动重叠。',
+    '上下文归档默认保留预览。', '登录方式改为指纹。']) await m.save(note(content))
+  if (withModel) assert.equal((await m.list({})).indexed, 6)
+  assert.equal(await m.recall(task, '修复一下吧'), '修复一下吧')
+  const generic = '在排查一下。还有修复的点没 如果没有。就继续修复'
+  assert.equal(await m.recall(task, generic), generic)
+  assert.match(await m.recall(task, '上下文'), /上下文归档/)
+  await m.save(note('C++ 模块使用 CMake'))
+  assert.match(await m.recall(task, 'C++'), /CMake/)
+  const messages = [{ role: 'user', text: '修复登录' }, { role: 'agent', text: '修复语音设置' },
+    { role: 'user', text: '修复一下吧' }]
+  for (const text of ['修复登录', '修复一下吧']) {
+    const prompt = await m.prepare({ ...task, messages, pending: text }, text, text)
+    assert.match(prompt, /指纹/)
+    assert.doesNotMatch(prompt, /语音|手机图片|推送权限|窗口滚动/)
+    assert.ok(prompt.endsWith(text))
+  }
+  assert.ok((await m.list({ query: '修复' })).matches >= 4)
+})
+
+test('active memory dedup resets after compaction and reconnect, with updates and auto-saved turns', async t => {
+  const dir = mkdtempSync(resolve('build/memory-context-'))
+  const log = join(dir, 'requests')
+  const engine = new Engine(dir, offline(dir, ['--record', log, 'modern']), process.execPath, () => {})
+  t.after(() => { engine.shutdown(); engine.db.close(); return removeOffline(dir) })
+  await engine.command('memPalace', { action: 'settings', enabled: true, autoSave: true }, true)
+  const m = engine.memPalace
+  const record = await m.save(note('登录方式改为指纹', 'chat'))
+  const chat = engine.create('chat', 'codex', 'test', '修复登录')
+  const run = async text => {
+    if (text) {
+      chat.pending = text
+      chat.messages.push({ role: 'user', text })
+      chat.phase = 'queued'
+    }
+    await engine.run(chat)
+    assert.equal(chat.phase, 'review', chat.error)
+    return readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      .findLast(r => r.method === 'session/prompt').params.prompt[0].text
+  }
+  assert.match(await run(), /指纹/)
+  assert.equal(await run('修复一下吧'), '修复一下吧')
+  await m.save({ ...note('登录方式改为扫码', 'chat'), id: record.id })
+  assert.match(await run('登录'), /扫码/)
+  assert.equal(await run('登录'), '登录')
+  await run('activity-test')
+  assert.match(await run('登录'), /扫码/)
+  engine.release(chat.id)
+  assert.match(await run('登录'), /扫码/)
+  assert.ok((await m.list({ wing: 'chat' })).rows.some(row => row.kind === 'checkpoint'))
+})
+
+test('automatic memory respects remaining context, including JSON quoting, without truncating the request', async t => {
+  const { m } = memory(t)
+  for (let i = 0; i < 4; i++) await m.save(note('登录 ' + i + ' ' + '引号"\\'.repeat(170)))
+  const query = '登录'
+  const text = '请处理登录问题' + '保留原文'.repeat(50)
+  const prompt = await m.recall(task, text, query)
+  assert.ok(prompt.endsWith(text))
+  assert.match(prompt, /引号/)
+  assert.ok(Buffer.byteLength(prompt) - Buffer.byteLength(text) <= 1200 * 3)
+  assert.equal(await m.recall({ ...task, contextUsage: { used: 127900, size: 128000 } }, text, query), text)
+  const long = '原始要求'.repeat(3000) + '保留最后一句'
+  assert.equal(await m.recall(task, long, query), long)
+})
+
 test('packaged MiniLM computes local embeddings and permits semantic search', {
   skip: !existsSync(join(model, 'model_quantized.onnx')),
 }, async t => {

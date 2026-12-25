@@ -64,7 +64,7 @@ try {
       return r.top > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom < document.querySelector('.usageBar').getBoundingClientRect().top
     }))
     const text = await details.innerText()
-    for (const metric of ['24.2K / 128K tok', '缓存命中', '75%', '预计节省', '已压缩', '1 次']) assert.ok(text.includes(metric), text)
+    for (const metric of ['24.2K / 128K tok', '缓存命中', '75%', '累计预计节省', '已归档', '归档输出缩减', '1 次']) assert.ok(text.includes(metric), text)
     await check(name)
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'hidden' })

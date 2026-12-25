@@ -18,6 +18,7 @@ export type MemoryPage = {
 export type LiveCompactSettings = { enabled: boolean; preset: 'latest' | 'paper-v1' | 'experimental' }
 export type LiveCompactStatus = { unavailable: string } | {
   archived: number; recalls: number; estimatedTokens: number; checkpoints: number; compactions: number; frozen: boolean
+  rawBytes?: number; inlineBytes?: number
 }
 export type ProjectGroup = { id: string; name: string; projects: string[]; revision: number }
 export type Workflow = {

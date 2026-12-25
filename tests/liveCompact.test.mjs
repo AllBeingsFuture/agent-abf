@@ -58,6 +58,8 @@ test('long output becomes a preview with session-scoped search and exact line re
   assert.equal(recall(find).hits[0].line, 4001)
   const status = compactStatus(runtime, 'test')
   assert.equal(status.archived, 1)
+  assert.equal(status.rawBytes, Buffer.byteLength(text))
+  assert.equal(status.inlineBytes, Buffer.byteLength(preview))
   assert.equal(status.estimatedTokens, Math.floor((Buffer.byteLength(text) - Buffer.byteLength(preview)) / 4))
   await freezeCompact(process.execPath, runtime, 'test', true)
   assert.deepEqual(before(), {})
@@ -67,6 +69,20 @@ test('long output becomes a preview with session-scoped search and exact line re
   assert.ok(before().hookSpecificOutput.updatedInput)
   assert.equal(compactStatus(runtime, 'test').recalls, 2)
   assert.ok(!existsSync(join(home, 'config.toml')))
+})
+
+test('MCP retention is reported without claiming any input savings', ctx => {
+  const { runtime, hook, recall } = fixture(ctx)
+  const response = { content: [{ type: 'text', text: 'retained MCP output\n'.repeat(8000) }] }
+  const result = hook('PostToolUse', { tool_name: 'mcp__example__read', tool_response: response })
+  assert.match(result.hookSpecificOutput.additionalContext, /MCP result retained/)
+  assert.equal(result.hookSpecificOutput.updatedMCPToolOutput, undefined)
+  const status = compactStatus(runtime, 'test')
+  assert.equal(status.archived, 1)
+  assert.equal(status.estimatedTokens, 0)
+  assert.equal(status.rawBytes, Buffer.byteLength(JSON.stringify(response)))
+  assert.equal(status.inlineBytes, status.rawBytes)
+  assert.equal(recall({ action: 'stats' }).estimatedTokensSaved, 0)
 })
 
 if (windows) test('PowerShell using declarations work identically before and after Live Compact', ctx => {
