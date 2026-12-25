@@ -46,6 +46,8 @@ test('Swift URLSession + CryptoKit client connects to the actual desktop and rel
   const status = () => mobile.local({action:'status'})
   for (let i=0; i<100 && !(await status()).pairing?.qr; i++) await delay(25)
   assert.ok((await status()).pairing?.qr)
+  // A network interruption before the phone joins must not require another scan.
+  server.server.once('upgrade', (_request, socket) => socket.destroy())
   const result = promisify(execFile)(bin, [], { timeout:40000 })
   result.child.stdin.end(qr+'\n')
   const timer = setInterval(async () => {

@@ -25,7 +25,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var credential: Credential?
     private var invitation: Invitation?
     private var deviceName = ""
-    private var provisional = false
+    @Published private(set) var provisional = false
     private var active = true
     private var attempt = 0
     private var session: URLSession?
@@ -136,13 +136,18 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         pending.removeAll(); writing = false; refreshAfterRead = false
     }
 
-    private func lost(_ ws: URLSessionWebSocketTask) {
+    private func lost(_ ws: URLSessionWebSocketTask, retryJoin: Bool = false) {
         guard socket === ws else { return }
         shutdown()
-        if invitation != nil { abortPair("配对已取消或认证失败，请重新扫码。"); return }
-        guard active, credential != nil else { return }
-        status = provisional ? "正在验证设备…" : "电脑离线 · 等待重连"
-        let delay = min(30, pow(2.0, Double(min(attempt, 6))) * Double.random(in: 0.6...1.2))
+        if let invitation {
+            guard retryJoin else { abortPair("配对已取消或认证失败，请重新扫码。"); return }
+            guard invitation.expiry > Date() else { abortPair("配对超时，请重新扫码。"); return }
+            status = "中转连接失败，正在重试…"
+        } else {
+            guard active, credential != nil else { return }
+            status = provisional ? "等待 Mac 重新连接…" : "电脑离线 · 等待重连"
+        }
+        let delay = min(paired ? 30.0 : 5.0, pow(2.0, Double(min(attempt, 6))) * Double.random(in: 0.6...1.2))
         attempt += 1
         retry = later(delay) { self.connect() }
     }
@@ -160,13 +165,17 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let ws = session.webSocketTask(with: url)
         socket = ws
         ws.maximumMessageSize = 262144
-        timeout = later(10) { self.lost(ws) }
+        timeout = later(20) { self.lost(ws, retryJoin: true) }
         ws.resume()
         Task {
+            var joining = true
             do {
                 try await send(["v":1, "type":"join", "room":auth.room], ws)
                 let ready = try await receive(ws)
+                joining = false
                 guard ready.type == "ready" else { throw WireError.offline }
+                timeout?.cancel()
+                timeout = later(15) { self.lost(ws) }
                 status = "中转已连接 · 正在认证"
                 let peer = try await receive(ws)
                 guard peer.type == "peer", peer.online == true else { throw WireError.offline }
@@ -196,6 +205,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     try await send(try seal(["type":"pair.saved"]), ws)
                     guard socket === ws else { return }
                     provisional = true; credential = device; self.invitation = nil
+                    status = "正在验证设备…"
+                    // Let the Mac close the invitation room after processing pair.saved.
+                    timeout = later(5) { self.lost(ws) }
+                    _ = try? await ws.receive()
+                    guard socket === ws else { return }
                     shutdown()
                     retry = later(0.4) { self.connect() }
                     return
@@ -208,7 +222,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 heartbeat(ws)
                 request("projects.list")
                 while socket === ws { try handle(try await read(ws)) }
-            } catch { lost(ws) }
+            } catch {
+                let domain = (error as NSError).domain
+                lost(ws, retryJoin: joining && (domain == NSURLErrorDomain || domain == NSPOSIXErrorDomain))
+            }
         }
     }
 
