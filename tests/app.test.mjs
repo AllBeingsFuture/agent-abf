@@ -327,6 +327,7 @@ test('running turns receive text and images in order over the existing ACP promp
   assert.equal(t.messages.at(-1).text, 'steered with image/jpeg, image/png')
   assert.deepEqual(t.messages.filter(m => m.role === 'user').map(m => m.text), ['steer-test', '先看布局', '再看截图'])
   assert.equal(t.messages.at(-2).images.length, 2)
+  assert.equal(t.messages.at(-2).draftText, undefined)
   assert.equal(t.outbox, undefined)
   assert.equal((await e.command('draft', { id, action: 'load' }, true)).text, '')
   for (const [i, image] of t.messages.at(-2).images.entries())
@@ -401,6 +402,51 @@ for (const action of ['stop', 'archive']) for (const stage of ['capture', 'steer
   assert.equal(t.outbox, undefined)
   assert.equal(t.phase, 'paused')
   assert.equal(t.messages.filter(m => m.role === 'user').length, 1)
+})
+
+for (const action of ['stop', 'archive', 'shutdown']) test(`${action} keeps queued desktop drafts separate from later edits across restart`, async ctx => {
+  const { e, restart, create } = await setup(ctx)
+  const t = await create('hold-test')
+  const id = t.id
+  await wait(() => !!t.session)
+  const drafts = [
+    { text: '  第一条\n', images: [png], quotes: ['原文'], version: 'v1' },
+    { text: '', images: [screenshot], version: 'v2' },
+  ]
+  for (const draft of drafts) {
+    await e.command('draft', { id, action: 'save', ...draft }, true)
+    await e.command('send', { id, ...draft, draftVersion: draft.version }, true)
+  }
+  assert.equal(t.outbox.length, 2)
+  const later = { text: '继续编辑', images: [png], version: 'v3' }
+  await e.command('draft', { id, action: 'save', ...later }, true)
+  if (action === 'shutdown') e.shutdown()
+  else await e.command(action === 'stop' ? 'stop' : 'session', { id, action }, true)
+  await wait(() => !e.jobs.size)
+  const next = restart()
+  try {
+    if (action === 'archive') await next.command('session', { id, action: 'restore' }, true)
+    assert.deepEqual(await next.command('draft', { id, action: 'load' }, true), later)
+    const resumed = next.task(id)
+    assert.equal(resumed.outbox, undefined)
+    const unsent = resumed.messages.filter(m => m.draftText !== undefined)
+    assert.equal(unsent.length, drafts.length)
+    for (const [i, message] of unsent.entries()) {
+      assert.equal(message.role, 'system')
+      assert.equal(message.draftText, drafts[i].text)
+      assert.deepEqual(message.quotes, drafts[i].quotes)
+      assert.equal(await next.command('messageImage', { id, imageId: message.images[0].id }, true), drafts[i].images[0].data)
+    }
+    next.pump()
+    assert.equal(next.jobs.size, 0)
+    assert.equal(resumed.messages.filter(m => m.role === 'user').length, 1)
+    await next.command('session', { id, action: 'archive' })
+    await next.command('session', { id, action: 'delete', confirm: id })
+    assert.equal(next.db.prepare('SELECT count(*) AS n FROM attachments').get().n, 0)
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
 })
 
 test('shutdown keeps unsent follow-ups visible without replaying them on restart', async ctx => {

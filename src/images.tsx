@@ -159,5 +159,10 @@ export function useImages(toast: (s: string) => void, initial: DraftImage[] = []
     </>
   )
   return { images, loading, thumbnails, add, pick: () => picker.current?.click(),
+    restore: (batch: DraftImage[]) => {
+      if (pending.current) return false
+      update(batch)
+      return true
+    },
     clear: () => update((all) => all.filter((i) => !images.includes(i))) }
 }

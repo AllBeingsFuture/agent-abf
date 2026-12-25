@@ -63,7 +63,9 @@ export type UserMessage = { quotes?: string[]; role: 'user'; text: string; image
 export type TeamMessage = { sender: number; id: string; text: string }
 export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
+export type QueuedMessage = UserMessage & { draftText?: string }
 export type Message = {
+  draftText?: string // Cancelled desktop follow-up, never an instruction to replay.
   memorySaved?: { scope: MemoryScope; duplicate: boolean }
   quotes?: string[]
   turn?: TurnTiming
@@ -135,7 +137,7 @@ export type Task = {
   start: string
   pending: string
   pendingImages?: StoredImage[]
-  outbox?: UserMessage[]
+  outbox?: QueuedMessage[]
   teamInbox?: TeamMessage[]
   session?: string
   contextUsage?: { used: number; size: number }

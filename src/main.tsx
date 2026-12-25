@@ -553,7 +553,8 @@ function CopyMessage({ text, label }: { text: string; label: '回复' | '消息'
 
 const historyPageSize = 80
 
-function Conversation({ t, children, append, fork, rewind, openLink, openFile, quote, sent }: {
+function Conversation({ t, children, append, fork, rewind, openLink, openFile, quote, sent, restore }: {
+  restore: (message: Task['messages'][number]) => void
   sent: number
   openFile: (path: string) => void
   quote: QuoteAction
@@ -644,7 +645,15 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
     for (let i = from; i < end; i++) {
       const m = t.messages[i]
       if (i === failureIndex) continue
-      if (m.rewound) {
+      if (m.role === 'system' && m.draftText !== undefined) {
+        // A cancelled request must remain accessible outside collapsed work logs.
+        const target = markers ?? rows
+        target.push(<div className="system" key={'unsent-' + i}>
+          <SentQuotes quotes={m.quotes} />
+          {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
+          {m.text} <button className="secondary" onClick={() => restore(m)}>恢复到输入框</button>
+        </div>)
+      } else if (m.rewound) {
         rows.push(<React.Suspense key={m.rewound.key} fallback={<p>{m.text}</p>}>
           <RewindHistory id={t.id} record={m.rewound} append={append}/>
         </React.Suspense>)
@@ -870,7 +879,7 @@ function Detail({
   open: (t: Task) => void
   initial: LocalDraft
 }) {
-  const { text, set, input, append, attachments, composerProps, saved, beginSend, quotes, setQuotes } = useDraft(t.id, initial, toast)
+  const { text, set, input, append, attachments, composerProps, saved, beginSend, quotes, setQuotes, restore } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
   const [media, setMedia] = useState<ReplyMedia & { href: string }>()
   const openLink = React.useCallback((href: string) => {
@@ -998,7 +1007,7 @@ function Detail({
           ) : (
             <>
               <Team t={t} state={state} call={call} />
-              <Conversation t={t} sent={sent} quote={quote} openLink={openLink} append={append}
+              <Conversation t={t} sent={sent} restore={restore} quote={quote} openLink={openLink} append={append}
                 openFile={path => { selectFile(path); change('files') }}
                 rewind={t.phase !== 'review' || t.teamInbox?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
                   const version = saved.current.version
