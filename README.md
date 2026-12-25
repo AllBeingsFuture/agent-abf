@@ -30,7 +30,7 @@ Type `@` in the task composer to find files and project skills. Selecting a resu
 
 ### Completion notifications
 
-Use **设置 → 通用 → 测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
+Use **设置 → 通用 → 测试通知** to check notification delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
 
 On macOS, `npm start` applies an ad hoc signature to the local Electron development bundle if it only has a linker signature. Run `npm run build && node --test tests/notifications.test.mjs && node scripts/notifications-smoke.mjs` to check the completion and settings paths with simulated system alerts.
 
@@ -76,9 +76,13 @@ The UI suite uses temporary profiles, mock adapter packages, a local web server 
 
 ### Windows x64
 
-Run `npm run test:windows` to check the desktop window, workspaces, teams, usage and memory with isolated profiles. Run `npm run package:win` to create the unsigned `release/abf-Setup.exe` installer. Set `ABF_PACKAGE_OUT` to change the output directory. Quit abf before upgrading. The default data directory is `%APPDATA%\abf`.
+The offline CLI tests use Git for Windows and Windows PowerShell to launch mock commands. Some file tests require permission to create symbolic links. Run `node scripts/bundle-mempalace.mjs` before `npm test` to include the local semantic search test.
 
-Use **+** beside a project to start a task. The same three modes are available on both platforms: **自动编排**, **单 Agent 执行** and **自定义团队**. Use **Ctrl + S** to save an edited file on Windows.
+Run `npm run test:windows` to check the window, workspaces, teams, usage and memory with isolated profiles. Set `ABF_WINDOWS_SCALE` to `1`, `1.25` or `1.5` to test a specific display scale.
+
+Run `npm run package:win` to create the unsigned `release/abf-Setup.exe` installer. Set `ABF_PACKAGE_OUT` to a different directory to keep a previous build. Quit abf before upgrading.
+
+Use **+** beside a project to start a task. The same three modes are available on both platforms: **自动编排**, **单 Agent 执行** and **自定义团队**.
 
 ### Installing and upgrading on macOS
 
@@ -90,7 +94,7 @@ Set `ABF_PACKAGE_OUT` to change the output directory, not the installation desti
 
 ## Local data
 
-New installations use `~/Library/Application Support/abf/`. If abf finds an existing database in `~/Library/Application Support/Relay/`, it continues to use that directory. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
+New installations use `~/Library/Application Support/abf/` on macOS or `%APPDATA%\abf` on Windows. If abf finds an existing database in the sibling `Relay` directory, it continues to use that directory. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
 
 When upgrading, quit the older version first. The database permits a single writer. Conversations from unavailable agents remain readable. Schedules assigned to those agents are disabled until edited. On startup, abf removes the discontinued daily usage report table and discards saved output from successful setup and test commands. Failed commands retain their diagnostic output.
 
@@ -145,7 +149,7 @@ The command runs under your user account and can modify files even when the agen
 
 ### Sessions and messages
 
-Select a session from the sidebar. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Closing the app keeps pending messages in local history without sending them on restart.
+Select a session from the sidebar. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Stopping, archiving or closing the app keeps queued messages in local history. They are not sent automatically on restart. With the input box empty, choose **恢复到输入框** on an unsent message to restore its text, images and quotes for review.
 
 Each turn shows elapsed time as it runs. When the answer is ready, click the elapsed time to review intermediate messages, commands and plans. The copy button below the final answer copies just that answer. Older turns without timing data use **执行过程** for expandable details.
 
@@ -162,17 +166,17 @@ Standalone chats do not create a workspace, a Git branch or a copy of your files
 
 ### Images and files
 
-Drag folders or non-image files from Finder into the message box, or choose **＋ → 文件和文件夹**. abf adds their local paths to the draft without copying the contents. The agent's existing permissions determine what it can read.
+Drag folders or non-image files from Finder or File Explorer into the message box, or choose **＋ → 文件和文件夹**. abf adds their local paths to the draft without copying the contents. The agent's existing permissions determine what it can read.
 
 Paste, drop, or select up to four images per message, each up to 20 MB. abf limits the longest edge to 2,048 pixels, uses PNG for transparency and JPEG otherwise, and takes the first frame of animations. Click a draft thumbnail to draw, add arrows or text, erase, remove connected areas of similar background color, or resize proportionally. Saving replaces the draft image and leaves the original file intact.
 
 Click a sent thumbnail to view the image. Use the arrow keys to move between images in the same message and **Esc** to close. abf keeps the sent copy locally until you delete the session. Older messages may have only a thumbnail.
 
-Web links in assistant replies open in your default browser. In the current workspace, documents, web pages, audio, archives, disk images, installers and folders open with their default macOS app. Links to `.command` scripts and `.app` bundles show the actual filename and can run the item with one click. Only run items you trust.
+Web links in assistant replies open in your default browser. In the current workspace, documents, web pages, audio, archives, disk images, installers and folders open with their default app. On macOS, links to `.command` scripts and `.app` bundles show the actual filename and can run the item with one click. Only run items you trust.
 
-Local images and videos open in a compact viewer with a Show in Finder button. Source code, configuration files, unrecognized files and unsupported media use macOS Quick Look. Remote images load only when you click their links.
+Local images and videos open in a compact viewer with a button to reveal the file in Finder or File Explorer. Source code, configuration files and unrecognized files open in Quick Look on macOS or are shown in File Explorer on Windows. For unsupported media on Windows, choose **用默认应用打开**. Remote images load only when you click their links.
 
-Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
+Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** on macOS or **Ctrl+S** on Windows to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
 
 ### Settings and schedules
 
