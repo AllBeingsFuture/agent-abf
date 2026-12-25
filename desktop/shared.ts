@@ -142,6 +142,7 @@ export type Task = {
   outbox?: QueuedMessage[]
   teamInbox?: TeamMessage[]
   session?: string
+  sessionPolicyVersion?: number
   contextUsage?: { used: number; size: number }
   liveCompact?: LiveCompactStatus
   turnUsage?: { cacheHit?: number; tokensPerSecond?: number }

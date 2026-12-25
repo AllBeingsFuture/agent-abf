@@ -42,16 +42,12 @@
     & > :first-child { margin-top: 0; }
     & > :last-child, & blockquote > :last-child { margin-bottom: 0; }
     & code { border-radius: 4px; padding: .12em .36em; font-size: .9em; }
-    & .replyCode { border-radius: 10px; background: var(--code); overflow: hidden; }
-    & .codeBar {
-      display: flex; justify-content: space-between; align-items: center; padding: 5px 7px 0 14px;
-      font-size: var(--win-caption); color: var(--grey); user-select: none;
+    /* Scroll long lines inside the code, keeping the shared copy button in place. */
+    & pre.replyCode { border-radius: 10px; tab-size: 4; }
+    & pre.replyCode > code {
+      display: block; overflow-x: auto; white-space: pre; padding: 0;
+      font-size: var(--win-body); line-height: 1.65;
     }
-    & .codeBar button { padding: 6px; border-radius: 5px; }
-    & .codeBar button:hover { background: var(--white); }
-    & pre { margin: 0; padding: 5px 14px 14px; overflow: auto; tab-size: 4; }
-    & pre, & pre code { font-size: var(--win-body); line-height: 1.65; white-space: pre; background: none; }
-    & pre code { padding: 0; }
     & .replyTable { overflow-x: auto; }
     & table { width: 100%; font-size: var(--win-reading); line-height: 1.55; font-variant-numeric: tabular-nums; }
     & th, & td { border: none; border-bottom: 1px solid var(--thin); padding: 8px 12px; min-width: 6em; vertical-align: top; }

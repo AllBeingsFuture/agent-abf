@@ -1027,6 +1027,26 @@ pre,
 .messages pre code {
   padding: 0;
 }
+.messages pre.replyCode {
+  position: relative;
+  padding-right: 44px;
+}
+.replyCode > code:empty + button { display: none; }
+.replyCode > button {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 8px;
+  border-radius: 7px;
+  color: var(--sub);
+  user-select: none;
+}
+.replyCode > button:is(:hover, :focus-visible) {
+  color: var(--text);
+  background: var(--white);
+}
+.replyCode > button[data-result='copied'] { color: var(--green); }
+.replyCode > button[data-result='failed'] { color: var(--red); }
 .messages table {
   border-collapse: collapse;
 }

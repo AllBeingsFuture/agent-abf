@@ -200,7 +200,7 @@ export class Link {
       systemPrompt: this.supportsSystemPrompt,
     }
   }
-  async start(cwd: string, previous?: string, instructions = '') {
+  async start(cwd: string, previous?: string, instructions = '', refreshInstructions = false) {
     if (previous && !this.restoreMethod)
       throw Error('此连接无法恢复。请新建会话或从之前的回复创建分支。')
     const server = this.compact?.server
@@ -211,8 +211,9 @@ export class Link {
         systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: instructions }] },
       } : {}),
     }
-    // Legacy adapters retain the first prompt in the restored conversation.
-    this.firstPromptPrefix = !previous && !this.supportsSystemPrompt && instructions ? instructions + '\n\n' : ''
+    // Legacy adapters retain embedded defaults. Refresh them once when abf changes policy.
+    this.firstPromptPrefix = !this.supportsSystemPrompt && (!previous || refreshInstructions) && instructions
+      ? (previous ? prompts.policyUpdate : '') + instructions + '\n\n' : ''
     const info:
       | import('@agentclientprotocol/sdk/unstable').LoadSessionResponse
       | import('@agentclientprotocol/sdk/unstable').NewSessionResponse = previous

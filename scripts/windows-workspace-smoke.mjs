@@ -118,7 +118,9 @@ try {
   assert.equal(await page.locator('.replyTable tbody tr').count(), 2)
   assert.equal(await page.locator('.thinking').count(), 0)
   const code = page.locator('.replyCode')
-  const source = await code.locator('code').innerText()
+  const source = 'const gap = 8\nconst size = 16'
+  assert.equal(await code.locator('code').textContent(), source + '\n')
+  assert.equal(await code.getByRole('button').count(), 1)
   const copied = await code.getByTitle('复制代码').evaluate(button => {
     const clipboard = navigator.clipboard
     let value
@@ -126,6 +128,14 @@ try {
     try { button.click(); return value } finally { delete clipboard.writeText }
   })
   assert.equal(copied, source)
+  await code.getByTitle('已复制代码').waitFor()
+  await code.getByRole('button').evaluate(button => {
+    const clipboard = navigator.clipboard
+    clipboard.writeText = async () => { throw Error('clipboard unavailable') }
+    try { button.click() } finally { delete clipboard.writeText }
+  })
+  await code.getByTitle('无法复制，请手动选择文本。').waitFor()
+  await code.getByTitle('复制代码', { exact: true }).waitFor()
   await page.mouse.move(40, 40)
   await snap('reading-dark')
   await files.locator('summary').click()

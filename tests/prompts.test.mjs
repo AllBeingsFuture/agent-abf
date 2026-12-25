@@ -33,6 +33,33 @@ test('standalone chats and project workers require explicit README requests and 
   }
 })
 
+test('full access follows runtime permissions without blanket directory or publishing bans', () => {
+  for (const scope of [{ project: 'chat' }, { project: 'folder' }, { project: 'repo', branch: 'abf/task', base: 'main' }]) {
+    for (const mode of ['agent-full-access', 'agent', 'workspace-write', 'read-only']) {
+      const policy = Engine.prototype.sessionInstructions({
+        role: 'worker', ...scope, session: 'existing', controls: [{ kind: 'mode', value: mode }],
+        workflow: { codexMode: mode },
+      })
+      assert.match(policy, /Follow the active runtime permission mode and the user’s requested scope/)
+      assert.match(policy, /Full access permits network access, commands and file operations outside the working directory/)
+      assert.match(policy, /already authorized SSH, remote deployment, publishing or work outside the working directory, proceed/)
+      assert.match(policy, /In restricted modes, respect the actual sandbox and approval limits/)
+      assert.doesNotMatch(policy, /Work only in the current directory|No other publishing|Do not merge, push, open pull requests or publish/)
+    }
+  }
+})
+
+test('full access preserves explicit project rules and read-only scheduled reports', () => {
+  const task = { role: 'worker', project: 'folder', workflow: {
+    codexMode: 'agent-full-access', rules: '仅部署到测试服务器', workerRules: '保留我的规则',
+  } }
+  const policy = Engine.prototype.sessionInstructions(task)
+  assert.match(policy, /仅部署到测试服务器/)
+  assert.match(policy, /保留我的规则/)
+  assert.match(Engine.prototype.sessionInstructions({ ...task, scheduleId: 'report', workflow: { codexMode: 'read-only' } }),
+    /This scheduled report is read-only.*Do not edit files, publish content, or change external state/)
+})
+
 test('abf development rules apply once to its own checkout, not other projects or chats', () => {
   const cwd = resolve(import.meta.dirname, '..')
   const instructions = task => Engine.prototype.sessionInstructions({ cwd, branch: 'abf/task', base: 'main', ...task })
