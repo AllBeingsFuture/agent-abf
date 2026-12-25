@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import QRCode from 'qrcode'
 import type { Engine } from '../engine.js'
 import { MobileAPI, type Policy } from './api.js'
-import { credential, decode, exact, relayURL, type Credential } from './protocol.js'
+import { credential, decode, exact, maxPlain, relayURL, type Credential } from './protocol.js'
 import type { MobileStatus } from './status.js'
 import { Host } from './host.js'
 
@@ -47,6 +47,7 @@ export class MobileService {
   private epoch = 0
   private projectSnapshot = ''
   private taskSnapshots = new Map<string, string>()
+  private watchedTask?: string
   private api: MobileAPI
   private error = ''
   private locked = false
@@ -225,6 +226,8 @@ export class MobileService {
         }
         this.seen()
         this.revision = 0
+        this.api.clearUploads()
+        this.watchedTask = undefined
         this.projectSnapshot = this.snapshot()
         this.changedTasks()
       },
@@ -232,8 +235,12 @@ export class MobileService {
         if (temporary) return this.pairMessage(m)
         if (!this.cfg.device || m?.type !== 'request') throw Error()
         const generation = host.generation, epoch = this.epoch
+        if (m.op === 'tasks.list' || m.op === 'projects.list') this.watchedTask = undefined
         void this.api.handle(m).then(result => {
-          if (host === this.host && generation === host.generation && epoch === this.epoch) host.send(result)
+          if (host === this.host && generation === host.generation && epoch === this.epoch) {
+            if (result.ok && m.op === 'task.get' && m.args.before === undefined) this.watchedTask = m.args.taskId
+            host.send(result)
+          }
         })
       },
       closed: code => {
@@ -278,8 +285,14 @@ export class MobileService {
     const next = new Map<string, string>()
     const ids: string[] = []
     for (const t of this.api.tasks()) {
-      const last = t.messages.at(-1)
-      const summary = JSON.stringify([t.updated, t.phase, t.title, t.branch, t.messages.length, last?.text.length,
+      // Tool output can change while a later reply is already on screen.
+      const recent = []
+      for (let i = t.messages.length - 1; i >= 0 && recent.length < 30; i--) {
+        const m = t.messages[i]
+        if (m.role === 'user' || m.role === 'agent' || m.role === 'tool')
+          recent.push([i, m.text, m.toolKind, m.output, m.toolEdits])
+      }
+      const summary = JSON.stringify([t.updated, t.phase, t.title, t.branch, t.messages.length, recent,
         t.questions.map(q => q.id), t.outbox?.length, t.controls?.find(c => c.kind === 'mode')?.value,
         this.engine.mobileBusy(t)])
       if (this.taskSnapshots.get(t.id) !== summary) ids.push(t.id)
@@ -295,7 +308,12 @@ export class MobileService {
     const changed = this.changedTasks()
     if (name === 'tasks.changed' && !changed) return
     const taskIds = name === 'tasks.changed' ? changed : []
-    this.host.send({ type: 'event', name, revision: ++this.revision, taskIds })
+    // Push the selected conversation while it is being generated. Git status is
+    // only queried by task.get, never on the streaming path.
+    let detail = name === 'tasks.changed' && this.watchedTask && taskIds?.includes(this.watchedTask)
+      ? this.api.liveDetail(this.watchedTask) : undefined
+    if (detail && Buffer.byteLength(JSON.stringify({ detail, taskIds })) > maxPlain - 256) detail = undefined
+    this.host.send({ type: 'event', name, revision: ++this.revision, taskIds, detail })
   }
   changed() {
     if (!this.cfg.device || !this.host?.authenticated || this.batch) return
@@ -304,6 +322,6 @@ export class MobileService {
       const snapshot = this.snapshot()
       this.event(snapshot === this.projectSnapshot ? 'tasks.changed' : 'projects.changed')
       this.projectSnapshot = snapshot
-    }, 300)
+    }, 100)
   }
 }

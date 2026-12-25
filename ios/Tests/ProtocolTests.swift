@@ -3,6 +3,41 @@ import XCTest
 @testable import MobileWire
 
 final class ProtocolTests: XCTestCase {
+    func testToolDetailsDecodeAlongsideOlderMessages() throws {
+        let raw = #"{"role":"tool","text":"printf 'a · b' · 失败","truncated":false,"index":3,"toolKind":"execute","output":"error\nexit 1","outputTruncated":false}"#
+        let tool = try JSONDecoder().decode(Message.self, from: Data(raw.utf8))
+        XCTAssertEqual(tool.toolTitle, "printf 'a · b'")
+        XCTAssertEqual(tool.toolStatus, "失败")
+        XCTAssertEqual(tool.output, "error\nexit 1")
+        XCTAssertTrue(tool.isCommand)
+        let old = try JSONDecoder().decode(Message.self, from: Data(#"{"role":"agent","text":"Hello","truncated":false}"#.utf8))
+        XCTAssertNil(old.output)
+        XCTAssertNil(old.toolStatus)
+        XCTAssertFalse(old.isCommand)
+    }
+
+    func testLiveConversationKeepsHistoryAndReplacesPartialText() throws {
+        let task = Summary(id: "t", projectId: "p", title: "Chat", phase: "running", agent: "codex",
+                           seq: 1, updated: 0, allowedOps: [], readOnlyReason: nil, branch: nil)
+        let history = Detail(task: task, messages: [
+            Message(role: "user", text: "Earlier", truncated: false, index: 0),
+            Message(role: "agent", text: "Part A", truncated: false, index: 2)
+        ], questions: [], changes: Changes(branch: "main", files: [], truncated: false),
+           pendingCount: 0, nextBefore: nil, messageStart: 0, messageCount: 3)
+        let live = Detail(task: task, messages: [
+            Message(role: "agent", text: "Part B", truncated: false, index: 2)
+        ], questions: [], changes: nil, pendingCount: 0, nextBefore: 2, messageStart: 2, messageCount: 3)
+        let merged = live.merging(history, live: true)
+        XCTAssertEqual(merged.messages.map(\.text), ["Earlier", "Part B"])
+        XCTAssertEqual(merged.changes?.branch, "main")
+        XCTAssertNil(merged.nextBefore)
+        XCTAssertEqual(history.merging(merged, olderPage: true).messages.map(\.text), ["Earlier", "Part B"])
+        var rewound = live
+        rewound.messages = [Message(role: "user", text: "Replacement", truncated: false, index: 0)]
+        rewound.messageStart = 0; rewound.messageCount = 1
+        XCTAssertEqual(rewound.merging(merged, live: true).messages.map(\.text), ["Replacement"])
+    }
+
     func fixture(_ name: String) throws -> Data {
         var path = URL(fileURLWithPath: #filePath)
         for _ in 0..<3 { path.deleteLastPathComponent() }

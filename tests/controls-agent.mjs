@@ -11,7 +11,8 @@ function options() {
 }
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, params, id } = JSON.parse(line)
-  if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true,
+    ...(process.argv.includes('--echo-images') ? {promptCapabilities:{image:true}} : {}) } } })
   else if (method === 'session/new' || method === 'session/load')
     send({ id, result: { sessionId: 'session', configOptions: options(), models: {
       currentModelId: 'a', availableModels: [{ modelId: 'a', name: 'Classic' }, { modelId: 'b', name: 'Quick' },
@@ -26,7 +27,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     values[params.configId] = params.value
     send({ id, result: { configOptions: options() } })
   } else if (method === 'session/prompt') {
-    const text = process.argv.includes('--echo-effort') ? values.effort : legacy ? values.model : params.prompt[0].text
+    let text = process.argv.includes('--echo-effort') ? values.effort : legacy ? values.model : params.prompt[0].text
+    if (process.argv.includes('--echo-images')) text += '\nImages received: ' + params.prompt.filter(p=>p.type==='image').length
     send({ method: 'session/update', params: {
       sessionId: 'session', update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
