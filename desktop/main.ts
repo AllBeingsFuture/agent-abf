@@ -8,7 +8,7 @@ import { pollIntake } from './githubIntake.js'
 import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
-import { replyFileAction, replyTarget, type ReplyMedia } from './replyLinks.js'
+import { replyFileAction, replyTarget, type ReplyFile, type ReplyMedia } from './replyLinks.js'
 import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences, safeStorage, powerSaveBlocker } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
@@ -83,6 +83,7 @@ function show() {
     void systemPreferences.askForMediaAccess('microphone').then(cb, () => cb(false))
   })
   win.on('close', e => {
+    if (process.platform === 'darwin') win?.closeFilePreview()
     mobile?.cancelPairing()
     if (process.platform === 'darwin' && !quitting && mobile?.resident) {
       e.preventDefault()
@@ -144,7 +145,7 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     if (target.url !== undefined) return shell.openExternal(target.url)
     if (!task.cwd) throw Error('当前会话的工作区不可用。')
     const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
-    const { full, directory } = await send('replyPath', { id: task.id, path }).catch(() => {
+    const { full, directory, size, mtimeMs } = await send('replyPath', { id: task.id, path }).catch(() => {
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
     const action = d.quickLook ? 'quickLook' : replyFileAction(path, directory)
@@ -155,6 +156,10 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       if (error) throw Error('无法打开 ' + basename(full) + '：' + error)
       return
     }
+    // Keep Quick Look optional so revealing the file never opens a native preview.
+    const canQuickLook = process.platform === 'darwin'
+    if (!d.quickLook) return { kind: 'file', path, size, mtimeMs, canQuickLook } satisfies ReplyFile
+    if (!canQuickLook) return shell.showItemInFolder(full)
     if (!win.isDestroyed()) win.previewFile(full, basename(full))
     return
   }
