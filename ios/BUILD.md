@@ -1,6 +1,6 @@
 # abfMobile 构建
 
-最低 iOS 17，使用 Xcode 16 或更新版本。工程包含共享 Scheme。以下命令在仓库根目录执行。协议测试在 macOS 使用 Swift Package 运行，读取与桌面相同的 v1 样例。
+最低 iOS 15.0，使用 Xcode 16 或更新版本。工程包含共享 Scheme。以下命令在仓库根目录执行。协议测试在 macOS 使用 Swift Package 运行，读取与桌面相同的 v1 样例。
 
 ```sh
 swift test --package-path ios --scratch-path build/swift

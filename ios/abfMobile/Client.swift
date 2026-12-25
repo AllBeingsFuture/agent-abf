@@ -119,7 +119,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     private func later(_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         Task {
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return }
             action()
         }
     }
