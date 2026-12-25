@@ -85,7 +85,23 @@ function check(dir) {
   run('2.0.0')
   assert.ok(!existsSync(desktop), 'Deleted desktop shortcut was recreated')
   assert.ok(readFileSync(start).equals(unrelated), 'Unrelated shortcut changed')
-  console.log('NSIS 1.0.0 → 2.0.0, old uninstall, manual reinstall, deleted links, opt-out and ownership passed')
+  // Final uninstall is different from the keep-shortcuts upgrade path.
+  assert.ok(shell.writeShortcutLink(desktop, 'create', { target: join(installed, executable), args: '--custom', cwd: dir }))
+  const uninstaller = readdirSync(installed).find(name => /^Uninstall.*\.exe$/i.test(name))
+  assert.ok(uninstaller)
+  const data = join(dir, 'APPDATA', product)
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, 'sample'), 'preserved')
+  execFileSync(join(installed, uninstaller), ['/S', '/currentuser'], { windowsHide: true, cwd: dir, timeout: 30000 })
+  // NSIS relaunches its uninstaller in a temporary directory.
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  for (let n = 0; n < 150 && (existsSync(join(installed, executable)) || existsSync(desktop)); n++)
+    Atomics.wait(wait, 0, 0, 100)
+  assert.ok(!existsSync(join(installed, executable)))
+  assert.ok(!existsSync(desktop), 'Owned shortcut was not removed')
+  assert.ok(readFileSync(start).equals(unrelated), 'Unrelated shortcut was removed or changed')
+  assert.equal(readFileSync(join(data, 'sample'), 'utf8'), 'preserved')
+  console.log('NSIS upgrade, reinstall, deleted links, opt-out, final uninstall and shortcut ownership passed')
 }
 
 async function main() {
