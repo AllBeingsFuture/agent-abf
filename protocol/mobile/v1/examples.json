@@ -1,0 +1,187 @@
+{
+  "qr": {
+    "v": 1,
+    "url": "wss://relay.example.com/v1/relay",
+    "room": "AAECAwQFBgcICQoLDA0ODw",
+    "secret": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "expiresAt": 1800000000000
+  },
+  "pair": [
+    {
+      "type": "pair.request",
+      "deviceName": "我的 iPhone",
+      "code": "031426"
+    },
+    {
+      "type": "pair.grant",
+      "room": "cHFyc3R1dnd4eXp7fH1-fw",
+      "secret": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8"
+    },
+    {
+      "type": "pair.saved"
+    }
+  ],
+  "connection": [
+    {
+      "v": 1,
+      "type": "host",
+      "room": "AAECAwQFBgcICQoLDA0ODw"
+    },
+    {
+      "v": 1,
+      "type": "join",
+      "room": "AAECAwQFBgcICQoLDA0ODw"
+    },
+    {
+      "v": 1,
+      "type": "ready"
+    },
+    {
+      "v": 1,
+      "type": "peer",
+      "online": true
+    },
+    {
+      "v": 1,
+      "type": "data",
+      "payload": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8"
+    },
+    {
+      "v": 1,
+      "type": "data",
+      "payload": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8"
+    },
+    {
+      "v": 1,
+      "type": "peer",
+      "online": false
+    },
+    {
+      "v": 1,
+      "type": "error",
+      "code": "offline"
+    }
+  ],
+  "request": {
+    "type": "request",
+    "id": "312b11e7-9c93-42e9-9d49-50326353acbe",
+    "op": "task.send",
+    "args": {
+      "taskId": "t1",
+      "text": "请继续检查构建结果"
+    }
+  },
+  "result": {
+    "type": "result",
+    "id": "312b11e7-9c93-42e9-9d49-50326353acbe",
+    "ok": true,
+    "data": {
+      "taskId": "t1",
+      "status": "accepted"
+    }
+  },
+  "error": {
+    "type": "result",
+    "id": "312b11e7-9c93-42e9-9d49-50326353acbe",
+    "ok": false,
+    "error": {
+      "code": "stale_question",
+      "message": "问题已失效，请刷新。"
+    }
+  },
+  "event": {
+    "type": "event",
+    "name": "tasks.changed",
+    "revision": 42,
+    "taskIds": [
+      "t1"
+    ]
+  },
+  "projects": {
+    "projects": [
+      {
+        "id": "p1",
+        "name": "示例",
+        "access": "control",
+        "canCreate": true
+      }
+    ]
+  },
+  "tasks": {
+    "tasks": [
+      {
+        "id": "t1",
+        "projectId": "p1",
+        "seq": 1,
+        "title": "检查构建",
+        "phase": "waiting",
+        "agent": "codex",
+        "updated": 1797000000000,
+        "branch": "mobile-test",
+        "allowedOps": [
+          "task.stop",
+          "task.answer"
+        ]
+      }
+    ]
+  },
+  "detail": {
+    "task": {
+      "id": "t1",
+      "projectId": "p1",
+      "seq": 1,
+      "title": "检查构建",
+      "phase": "waiting",
+      "agent": "codex",
+      "updated": 1797000000000,
+      "branch": "mobile-test",
+      "allowedOps": [
+        "task.stop",
+        "task.answer"
+      ]
+    },
+    "messages": [
+      {
+        "role": "user",
+        "text": "检查构建",
+        "truncated": false
+      }
+    ],
+    "questions": [
+      {
+        "id": "q1",
+        "title": "选择目标",
+        "detail": "请选择构建目标",
+        "fields": [
+          {
+            "key": "target",
+            "title": "目标",
+            "kind": "string",
+            "required": true,
+            "choices": [
+              {
+                "value": "dev",
+                "title": "开发"
+              },
+              {
+                "value": "prod",
+                "title": "生产"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "changes": {
+      "branch": "mobile-test",
+      "files": [
+        {
+          "path": "src/index.ts",
+          "status": "M"
+        }
+      ],
+      "truncated": false
+    },
+    "pendingCount": 0
+  }
+}

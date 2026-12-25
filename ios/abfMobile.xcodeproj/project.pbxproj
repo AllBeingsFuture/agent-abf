@@ -1,0 +1,108 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		ABF000000000000000000001 = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1600; };
+			buildConfigurationList = ABF00000000000000000000B;
+			developmentRegion = zh-Hans;
+			knownRegions = ("zh-Hans", en, Base);
+			mainGroup = ABF000000000000000000002;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = ABF000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (ABF000000000000000000006);
+		};
+		ABF000000000000000000002 = {
+			isa = PBXGroup;
+			children = (ABF000000000000000000004, ABF000000000000000000011, ABF000000000000000000012, ABF000000000000000000003);
+			sourceTree = "<group>";
+		};
+		ABF000000000000000000003 = {
+			isa = PBXGroup;
+			children = (ABF000000000000000000005);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		ABF000000000000000000004 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = abfMobile;
+			sourceTree = "<group>";
+		};
+		ABF000000000000000000005 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = abfMobile.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		ABF000000000000000000006 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = ABF00000000000000000000C;
+			buildPhases = (ABF000000000000000000007, ABF000000000000000000008, ABF000000000000000000009);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (ABF000000000000000000004);
+			name = abfMobile;
+			productName = abfMobile;
+			productReference = ABF000000000000000000005;
+			productType = "com.apple.product-type.application";
+		};
+		ABF000000000000000000007 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		ABF000000000000000000008 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		ABF000000000000000000009 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (ABF000000000000000000013); runOnlyForDeploymentPostprocessing = 0; };
+		ABF00000000000000000000B = {
+			isa = XCConfigurationList;
+			buildConfigurations = (ABF00000000000000000000D, ABF00000000000000000000E);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		ABF00000000000000000000C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (ABF00000000000000000000F, ABF000000000000000000010);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		ABF00000000000000000000D = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				CLANG_ENABLE_MODULES = YES;
+			};
+			name = Debug;
+		};
+		ABF00000000000000000000E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				CLANG_ENABLE_MODULES = YES;
+			};
+			name = Release;
+		};
+		ABF00000000000000000000F = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = ABF000000000000000000011;
+			buildSettings = {};
+			name = Debug;
+		};
+		ABF000000000000000000010 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = ABF000000000000000000011;
+			buildSettings = { EXCLUDED_SOURCE_FILE_NAMES = "examples.json"; };
+			name = Release;
+		};
+		ABF000000000000000000012 = { isa = PBXFileReference; lastKnownFileType = text.json; path = "../protocol/mobile/v1/examples.json"; sourceTree = SOURCE_ROOT; };
+		ABF000000000000000000013 = { isa = PBXBuildFile; fileRef = ABF000000000000000000012; };
+		ABF000000000000000000011 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Mobile.xcconfig; sourceTree = "<group>"; };
+	};
+	rootObject = ABF000000000000000000001;
+}
