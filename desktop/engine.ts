@@ -1,5 +1,5 @@
 import { withinLimit, type Limit } from './mobile/access.js'
-import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
+import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, sessionPolicyVersion, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
 import { MemPalace } from './memPalace.js'
 import { ResourceUpdater } from './resourceUpdates.js'
@@ -454,7 +454,7 @@ export class Engine {
     const newChat = !t.session && !t.controls && !t.parent && !t.scheduleId
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
-    const info = await link.start(cwd, t.session, this.sessionInstructions(t))
+    const info = await link.start(cwd, t.session, this.sessionInstructions(t), t.sessionPolicyVersion !== sessionPolicyVersion)
     Object.assign(t, info)
     t.liveCompact = link.compact && compactStatus(link.compact, link.session)
     t.supportsResume = link.load
@@ -778,6 +778,7 @@ export class Engine {
         this.notify()
         usage = await this.sendPrompt(t, link, prompts.continueAfterFailure, [])
       }
+      t.sessionPolicyVersion = sessionPolicyVersion
       if (!active(t.phase)) return
       for (const report of reports) report.status = 'sent'
       t.forkContext = undefined

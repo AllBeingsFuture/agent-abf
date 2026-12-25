@@ -5,6 +5,7 @@ import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import { Engine } from '../build/engine.js'
+import { sessionPolicyVersion } from '../build/prompts.js'
 
 test('independent chats have no workspace and retain separate session management', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chats-'))
@@ -68,6 +69,55 @@ test('independent chats have no workspace and retain separate session management
 })
 
 for (const mode of ['modern', 'legacy', 'resume-only']) {
+  test('old project sessions refresh application policy once without losing their session · ' + mode, async ctx => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'abf-policy-update-'))
+    const log = resolve(dir, 'requests')
+    const root = offline(dir, ['--record', log, mode])
+    let engine = new Engine(dir, root, process.execPath, () => {})
+    ctx.after(() => { engine.shutdown(); engine.db.close(); rmSync(dir, { recursive: true, force: true }) })
+    const project = await engine.command('add', { path: dir })
+    const t = engine.create(project, 'codex', 'existing', '', 'worker', {
+      codexMode: 'agent-full-access', workerRules: '仅部署到测试服务器',
+    })
+    Object.assign(t, { session: 'test', cwd: dir, phase: 'review' })
+    const id = t.id
+    // Connecting for settings must not mark an unsent legacy update as delivered.
+    await engine.connect(t, true)
+    assert.equal(t.sessionPolicyVersion, undefined)
+    engine.release(id)
+    async function send(text) {
+      await engine.command('send', { id, text })
+      for (let i = 0; i < 200 && engine.jobs.size; i++) await new Promise(resolve => setTimeout(resolve, 25))
+      assert.equal(engine.task(id).phase, 'review', engine.task(id).error)
+      assert.equal(engine.task(id).session, 'test')
+      assert.equal(engine.task(id).sessionPolicyVersion, sessionPolicyVersion)
+    }
+    await send('我已授权部署')
+    engine.shutdown()
+    engine.db.close()
+    engine = new Engine(dir, root, process.execPath, () => {})
+    assert.equal(engine.task(id).sessionPolicyVersion, sessionPolicyVersion)
+    await send('继续')
+    const requests = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const starts = requests.filter(r => ['session/new', 'session/load', 'session/resume'].includes(r.method))
+    assert.equal(starts.length, 3)
+    assert.ok(starts.every(r => r.method === (mode === 'resume-only' ? 'session/resume' : 'session/load')))
+    const texts = requests.filter(r => r.method === 'session/prompt').map(r => r.params.prompt[0].text)
+    assert.equal(texts.length, 2)
+    assert.equal(texts[1], '继续')
+    const policies = mode === 'modern' ? starts.map(r => r.params.systemPrompt.content[0].text) : [texts[0]]
+    for (const policy of policies) {
+      assert.match(policy, /already authorized SSH, remote deployment, publishing/)
+      assert.match(policy, /仅部署到测试服务器/)
+      assert.doesNotMatch(policy, /Work only in the current directory|No other publishing/)
+    }
+    if (mode === 'modern') assert.equal(texts[0], '我已授权部署')
+    else {
+      assert.match(texts[0], /^Updated abf application instructions follow/)
+      assert.ok(texts[0].endsWith('\n\n我已授权部署'))
+    }
+  })
+
   test('fixed instructions stay out of follow-ups and restored chats · ' + mode, async ctx => {
     const dir = mkdtempSync(resolve(tmpdir(), 'abf-prompts-'))
     const log = resolve(dir, 'requests')
