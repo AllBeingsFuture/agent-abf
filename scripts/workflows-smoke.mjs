@@ -63,7 +63,14 @@ try {
   assert.equal(await main.getByText('项目记忆', { exact: true }).count(), 0)
   assert.doesNotMatch(await main.textContent(), /任务详情|审查|提交工作区|合并到本地|推送|关联已有 PR/)
   await page.getByTitle('打开侧聊').click()
-  await page.getByLabel('侧聊问题').fill('保留草稿')
+  const sideInput = page.getByLabel('侧聊问题')
+  await sideInput.fill('保留草稿')
+  for (const event of process.platform === 'win32' ? [{ isComposing: true }, { isComposing: false, keyCode: 229 }] : [{ isComposing: true }]) {
+    const accepted = await sideInput.evaluate((el, init) => el.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true, ...init,
+    })), event)
+    assert.ok(accepted, 'The IME must retain the Enter key in side chat')
+  }
   await page.getByTitle('收起侧聊').click()
   await page.getByTitle('打开侧聊').click()
   assert.equal(await page.getByLabel('侧聊问题').inputValue(), '保留草稿')

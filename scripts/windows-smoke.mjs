@@ -169,6 +169,8 @@ try {
   await app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setMinimumSize(bounds.minWidth, bounds.minHeight), normal)
   await page.getByLabel('搜索设置').fill('语音')
   assert.equal(await page.locator('.settingsView nav button').count(), 1)
+  await page.getByLabel('搜索设置').dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: false })
+  assert.equal(await page.locator('.settingsView h1').innerText(), '上下文压缩')
   await page.getByLabel('搜索设置').press('Enter')
   await page.locator('.settingsView h1', { hasText: '语音' }).waitFor()
   await page.keyboard.press('Escape')

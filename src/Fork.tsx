@@ -1,4 +1,3 @@
-import { metaGap } from './platform'
 import { useEffect, useRef, useState } from 'react'
 import { GitFork, X } from 'lucide-react'
 import type { Agent, Message, Task } from '../desktop/shared'
@@ -53,13 +52,13 @@ export function Fork({ task, index, agents, close, open }: {
       </div>
       {options ? <>
         <details>
-          <summary>查看将交给新 Agent 的 {options.history.length} 条对话文本{metaGap}AG-{task.seq}</summary>
-          <pre>{options.history.map(m => (m.role === 'user' ? '你' : 'Agent') + metaGap + m.text).join('\n\n')}</pre>
+          <summary>查看将交给新 Agent 的 {options.history.length} 条对话文本 · AG-{task.seq}</summary>
+          <pre>{options.history.map(m => (m.role === 'user' ? '你' : 'Agent') + ' · ' + m.text).join('\n\n')}</pre>
         </details>
         <label>分支类型
           <select value={chat ? 'chat' : 'git'} disabled={saving} onChange={e => setChat(e.target.value === 'chat')}>
-            {options.head && <option value="git">新 Git 工作区{metaGap}当前提交 {options.head.slice(0, 8)}</option>}
-            <option value="chat">独立聊天{metaGap}无工作区</option>
+            {options.head && <option value="git">新 Git 工作区 · 当前提交 {options.head.slice(0, 8)}</option>}
+            <option value="chat">独立聊天 · 无工作区</option>
           </select>
         </label>
         <p className={options.dirty && !chat ? 'hint dirty' : 'hint'}>{chat

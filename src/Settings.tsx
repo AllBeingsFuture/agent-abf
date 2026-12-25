@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Archive, ArrowLeft, Blocks, Boxes, Brain, Minimize2, Mic, Router, Search, Settings2, Sparkles } from 'lucide-react'
-import { isWindows } from './platform'
+import { composing, isWindows } from './platform'
 import { MemPalacePreferences } from './MemPalace'
 import { LiveCompactPreferences } from './LiveCompact'
 import { ModelEnhancementSettings } from './modelEnhancement/Settings'
@@ -53,7 +53,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
   const matches = Object.values(sections).filter(item =>
     (item.name + item.group + item.keywords).toLowerCase().includes(query.trim().toLowerCase()))
   return <div className="settingsView" onKeyDown={e => {
-    if (e.key !== 'Escape' || e.defaultPrevented || (isWindows && e.nativeEvent.isComposing)) return
+    if (e.key !== 'Escape' || e.defaultPrevented || (isWindows && composing(e.nativeEvent))) return
     if (query) search('')
     else close()
   }}>
@@ -63,7 +63,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
       <label className="search">
         <Search size={16} />
         <input placeholder="搜索" aria-label="搜索设置" value={query} onChange={e => search(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && matches.length && !e.nativeEvent.isComposing) select(matches[0]) }} />
+          onKeyDown={e => { if (e.key === 'Enter' && matches.length && !composing(e.nativeEvent)) select(matches[0]) }} />
       </label>
       <nav aria-label="设置分类">
         {matches.map((item, index) => <div key={item.name}>

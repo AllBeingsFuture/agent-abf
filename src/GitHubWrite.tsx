@@ -1,4 +1,3 @@
-import { metaGap } from './platform'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Ellipsis } from 'lucide-react'
@@ -81,7 +80,7 @@ export function GitHubWrite({ project, repo, kind, item, onChange }: Props) {
       onKeyDown={e => e.stopPropagation()}>
       <div className="form">
         <div>
-          <strong>{repo}{metaGap}{pull ? 'PR' : 'Issue'} #{item.number}</strong>
+          <strong>{repo} · {pull ? 'PR' : 'Issue'} #{item.number}</strong>
           <p>{item.title}</p>
           {pull && <code>{sha ? sha.slice(0, 12) : '请刷新提交信息'} → {item.base}</code>}
         </div>
@@ -100,7 +99,7 @@ export function GitHubWrite({ project, repo, kind, item, onChange }: Props) {
         </label>}
         {action === 'resolve' && <label>待解决的讨论
           <select value={thread} disabled={busy} onChange={e => select(e.target.value)}>
-            {threads.map((t, i) => <option key={t.id} value={t.id}>{i + 1}{metaGap}{t.path}</option>)}
+            {threads.map((t, i) => <option key={t.id} value={t.id}>{i + 1} · {t.path}</option>)}
           </select>
           {picked && <pre>{picked.body}</pre>}
         </label>}

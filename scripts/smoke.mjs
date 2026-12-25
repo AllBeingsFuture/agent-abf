@@ -328,7 +328,7 @@ try {
   }
   assert.equal(await copies.count(), previousCopies)
   const initialTime = await summary.innerText()
-  assert.match(initialTime, /用时 /)
+  assert.match(initialTime, process.platform === 'win32' ? /用时 / : /^用时 /)
   await page.waitForFunction(initial => {
     const summary = Array.from(document.querySelectorAll('.turnWork > summary')).at(-1)
     return summary && summary.innerText !== initial

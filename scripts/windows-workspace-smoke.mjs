@@ -191,6 +191,7 @@ try {
   await page.locator('.composer .draftThumb').waitFor({ state: 'detached' })
   await draft.fill('保留现有快捷键')
   await draft.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true, bubbles: true })
+  await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: false })
   assert.equal(await draft.inputValue(), '保留现有快捷键')
   await page.getByTitle('发送补充消息').waitFor()
   await page.waitForFunction(() => /用时 [1-9]/.test(document.querySelector('.thinking')?.innerText))

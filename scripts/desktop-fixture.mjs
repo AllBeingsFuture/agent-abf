@@ -3,12 +3,12 @@ import { join, resolve } from 'node:path'
 import electron from 'electron'
 import { _electron } from 'playwright-core'
 import assert from 'node:assert/strict'
-import { windowSize } from '../build/windowSize.js'
 import { offline } from '../tests/offline.mjs'
 
 export function checkWindowSize({ area, size }) {
-  const { width, height } = windowSize(process.platform === 'win32' ? area : undefined)
-  if (process.platform !== 'win32') return assert.deepEqual(size, [width, height])
+  if (process.platform !== 'win32') return assert.deepEqual(size, [1030, 650])
+  const width = Math.min(area.width - 16, 1180)
+  const height = Math.min(area.height - 16, 780)
   assert.ok(size[0] <= area.width && size[1] <= area.height, 'Window must fit the work area')
   // A 125% display can add up to 5 DIP to the native frame at startup.
   assert.ok(Math.abs(size[0] - width) <= 8 && Math.abs(size[1] - height) <= 8)
@@ -24,7 +24,7 @@ export async function launch(dir, env = {}, args = [], { notifications = false, 
     cpSync(join('build', output), join(root, 'build', output))
   }
   for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'diff', 'ignore', 'fflate', 'saxes', 'rtf-parser', 'unpdf', 'selfsigned', '@agentclientprotocol/sdk', 'codex-live-compact'])
-    if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), 'dir')
+    if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), process.platform === 'win32' ? 'junction' : 'dir')
   const app = await _electron.launch({
     executablePath: electron,
     args: scaleFactor ? ['--force-device-scale-factor=' + scaleFactor, root] : [root],

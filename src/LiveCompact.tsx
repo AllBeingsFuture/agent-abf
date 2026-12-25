@@ -21,7 +21,7 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
         onChange={e => call('liveCompact', { enabled: e.target.checked, preset })} />
     </div>
     <div className="settingRow">
-      <div><h3>默认压缩策略</h3>{!isWindows && <p>决定何时归档较长的工具输出。</p>}</div>
+      <div><h3>默认压缩策略</h3>{!isWindows && <p>决定何时归档较长的工具输出。建议从标准策略开始。</p>}</div>
       <select aria-label="默认压缩策略" disabled={!enabled} value={preset}
         onChange={e => call('liveCompact', { enabled, preset: e.target.value })}>
         <option value="latest">标准</option>

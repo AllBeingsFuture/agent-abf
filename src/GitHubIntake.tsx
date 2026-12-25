@@ -1,4 +1,3 @@
-import { metaGap } from './platform'
 import { useState } from 'react'
 import type { Project } from '../desktop/shared'
 import './githubIntake.css'
@@ -30,7 +29,7 @@ function IntakeForm({ project }: { project: Project }) {
   return <details className="githubIntake">
     <summary>Issue 自动收件
       <span className={options?.error ? 'problem' : enabled ? 'enabled' : ''}>
-        {options?.error || (enabled ? '已启用' + metaGap + options.repo : '已关闭')}
+        {options?.error || (enabled ? '已启用 · ' + options.repo : '已关闭')}
       </span>
     </summary>
     <p>每 5 分钟检查最近 30 条匹配的开放 Issue，每次最多新收 5 条。可在项目侧栏查看，点击「只读分析」后才会启动 Codex。</p>
@@ -41,7 +40,7 @@ function IntakeForm({ project }: { project: Project }) {
     <p>至少填一项，同时填写时需全部匹配。保存后绑定当前 origin，地址变更会停止收件。</p>
     <div className="row wrap">
       <span className="spacer">{enabled && <>
-        {options.checked && <>上次 {stamp(options.checked)}{metaGap}新增 {options.received} 条　</>}
+        {options.checked && <>上次 {stamp(options.checked)} · 新增 {options.received} 条　</>}
         {options.next > Date.now() ? '下次 ' + stamp(options.next) : '等待检查'}
       </>}</span>
       {enabled && <button className="secondary" disabled={busy} onClick={() => change('disable')}>关闭收件</button>}

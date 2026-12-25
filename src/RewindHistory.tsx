@@ -1,4 +1,3 @@
-import { metaGap } from './platform'
 import { useEffect, useState } from 'react'
 import type { Message } from '../desktop/shared'
 import { browserReply } from '../desktop/browserCompletion'
@@ -31,7 +30,7 @@ export default function RewindHistory({ id, record, append }: {
     return () => { current = false }
   }, [open, id, record.key, offset])
   return <details className="agentPlan rewindRecord" onToggle={e => toggle(e.currentTarget.open)}>
-    <summary>会话已回退{metaGap}查看 {record.count} 条原始记录</summary>
+    <summary>会话已回退 · 查看 {record.count} 条原始记录</summary>
     {open && <>
       <p>文件和 Git 提交保留。以下内容已移出当前 Agent 上下文。</p>
       {error ? <p role="alert">{error}</p> : page ? <>

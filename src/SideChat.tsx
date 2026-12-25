@@ -1,4 +1,4 @@
-import { isWindows, metaGap } from './platform'
+import { composing, isWindows, metaGap } from './platform'
 import { drafts } from './prompts'
 import { BrowserCompletions } from './TurnWork'
 import { useEffect, useRef, useState } from 'react'
@@ -149,7 +149,7 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
         <textarea ref={input} value={draft} maxLength={12000} disabled={pending === 'send'}
           onChange={e => setDraft(e.target.value)} aria-label="侧聊问题" placeholder={isWindows ? '提问' : '向侧聊 Agent 提问…'}
           onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !composing(e.nativeEvent)) {
               e.preventDefault()
               void run('send')
             }

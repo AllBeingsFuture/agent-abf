@@ -4,7 +4,7 @@ import { memoryScope, type MemoryEntry, type MemoryPage, type MemoryScope, type 
 import { MemoryGraph } from './MemoryGraph'
 import { MemoryMining } from './MemoryMining'
 import { MemoryTeam } from './MemoryTeam'
-import { isWindows, metaGap } from './platform'
+import { composing, isWindows, metaGap } from './platform'
 import './memory.css'
 import './windows-memory.css'
 
@@ -128,7 +128,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
         <div>
           <h3>启用本地记忆</h3>
           {isWindows ? <p>{enabled
-            ? '“记住：”保存为全局记忆。“项目记住：”或消息旁的保存按钮只保存到当前项目或独立聊天'
+            ? '“记住：”保存为全局记忆。“项目记住：”或消息旁的保存按钮只存到当前项目；在独立聊天中使用时，仅在独立聊天之间共享。'
             : '已暂停引用和共享连接，原有记忆仍保存在本机'}</p> : <>
             <p>发送“记住：…”保存到全局记忆，所有项目和独立聊天都可引用。个人偏好可用这个口令。</p>
             <p>发送“项目记住：…”或点击消息旁的保存按钮，只存到当前项目。在独立聊天中使用时，只在独立聊天之间共享。</p>
@@ -159,7 +159,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
         />
       </div>
       <section className="memoryLibrary" onKeyDown={e => {
-        if (!isWindows || panel !== 'library' || e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return
+        if (!isWindows || panel !== 'library' || e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return
         if (draft || deleting || selected.length || query) {
           e.preventDefault()
           if (draft) return

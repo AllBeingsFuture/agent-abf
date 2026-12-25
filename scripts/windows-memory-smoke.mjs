@@ -51,6 +51,7 @@ try {
   await label('搜索设置').fill('')
   await library.locator('article').nth(1).waitFor()
   assert.ok(await label('启用本地记忆').isChecked())
+  await page.getByText('仅在独立聊天之间共享', { exact: false }).waitFor()
   assert.ok(!await label('自动保存问答').isChecked())
   await check('memory-library')
   await label('启用本地记忆').click()

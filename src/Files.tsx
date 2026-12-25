@@ -4,7 +4,7 @@ import type { Task } from '../desktop/shared'
 import { GitHubArtifact } from './GitHubArtifact'
 import { pathMention, quotedText, type TextSelection } from './References'
 import './files.css'
-import { fileManager, isMac, isWindows } from './platform'
+import { composing, fileManager, isMac, isWindows } from './platform'
 
 type Listing = { rows: { path: string; folder: boolean }[]; truncated: boolean; skipped: number }
 type Content =
@@ -141,7 +141,7 @@ export function Files({ t, action, artifacts, quote, initialPath }: {
           }}
           onKeyDown={(e) => {
             if ((isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
-                !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing && e.key.toLowerCase() === 's') {
+                !e.shiftKey && !e.altKey && !composing(e.nativeEvent) && e.key.toLowerCase() === 's') {
               e.preventDefault()
               void save()
             }

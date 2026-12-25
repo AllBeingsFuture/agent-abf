@@ -1,4 +1,3 @@
-import { isWindows } from './platform'
 import { useRef, useState, useLayoutEffect } from 'react'
 import { Check, ChevronRight, Infinity as InfinityIcon, LoaderCircle } from 'lucide-react'
 import type { Choice, Task, SessionControl } from '../desktop/shared'
@@ -43,8 +42,8 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
   const model = models.find(m => m.id === task.model)?.name ?? task.model
   const effort = efforts.map(c =>
     levelName(c.options.find(o => o.id === c.value) ?? { id: c.value, name: c.value })
-  ).join(isWindows ? '，' : ' · ')
-  const label = [model, effort].filter(Boolean).join(isWindows ? '，' : ' · ') || '选择模型'
+  ).join(' · ')
+  const label = [model, effort].filter(Boolean).join(' · ') || '选择模型'
 
   async function setEffort(control: SessionControl, value: string) {
     if (disabled || pending || control.value === value) return
@@ -66,7 +65,7 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
   return <>
     <button className="modelTrigger" popoverTarget="modelSettings"
       title={disabled ? '当前任务处理中，结束后可切换' : label}
-      aria-label={(isWindows ? '模型设置：' : '模型设置 · ') + label} disabled={disabled || pending} aria-busy={pending}>
+      aria-label={'模型设置 · ' + label} disabled={disabled || pending} aria-busy={pending}>
       {pending && <LoaderCircle size={14} className="modelSpinner" />}
       <span>{model || (models.length || missing ? '选择模型' : '思考强度')}</span>
       {effort && <small>{effort}</small>}

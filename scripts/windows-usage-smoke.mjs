@@ -11,7 +11,8 @@ if (process.platform !== 'win32') process.exit(0)
 const dir = mkdtempSync(join(tmpdir(), 'abf-win-用量 '))
 const env = { HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir, CODEX_HOME: dir, CODEX_CONFIG: '{}' }
 const settings = { enabled: true, preset: 'latest' }
-const app = await launch(dir, env, ['--workspace-edits', '--report-usage'])
+const scaleFactor = Number(process.env.ABF_WINDOWS_SCALE) || 1
+const app = await launch(dir, env, ['--workspace-edits', '--report-usage'], { scaleFactor })
 try {
   // Use the bundled hook and the same session id as the offline adapter.
   const runtime = prepareCompact(electron, env, settings)
@@ -28,6 +29,7 @@ try {
   assert.ok(status().estimatedTokens > 0)
 
   const page = await app.firstWindow()
+  assert.equal(await page.evaluate(() => devicePixelRatio), scaleFactor)
   page.setDefaultTimeout(8000)
   const call = (op, data) => page.evaluate(([op, data]) => window.relay.call(op, data), [op, data])
   const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height])

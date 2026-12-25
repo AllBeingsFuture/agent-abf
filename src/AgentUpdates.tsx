@@ -45,7 +45,7 @@ export function AgentHints({ task, insert }: {
       <b>{n.title}</b>{n.description && <div>{n.description}</div>}
     </aside>)}
     {insert && !!task.suggestions?.length && <div className="agentHints">
-      {!isWindows && <small>添加到草稿</small>}
+      {!isWindows && <small>Agent 建议 · 点选加入草稿</small>}
       {task.suggestions.map((text, i) => <button key={i} title={isWindows ? `添加到草稿：${text}` : text} onClick={() => insert(text)}>{text}</button>)}
     </div>}
   </>

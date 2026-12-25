@@ -1,4 +1,3 @@
-import { isWindows } from './platform'
 import { useId, useState } from 'react'
 import type { QuestionRequest } from '../desktop/shared'
 import { validateAnswer, type Answer, type AnswerResult, type QuestionField } from '../desktop/questions'
@@ -13,7 +12,7 @@ function Field({ field: f, detail, value, edit }: {
   const unit = f.kind === 'array' ? ' 项' : f.kind === 'string' ? ' 个字符' : ''
   return <fieldset className="questionField">
     <legend>
-      {f.title} <small>{f.required ? '必填' : '选填'}{limits && (isWindows ? '，' : ' · ') + limits + unit}</small>
+      {f.title} <small>{f.required ? '必填' : '选填'}{limits && ' · ' + limits + unit}</small>
       {f.choices && value != null && !f.required && <button type="button" onClick={() => edit()}>清除选择</button>}
     </legend>
     {detail && <p className="hint">{detail}</p>}
@@ -72,7 +71,7 @@ export default function Question({ request, submit, busy }: {
           else next[f.key] = value
           set(next); fail('')
         }}/>) }
-      <p className="hint">{isWindows ? '回答可能转给工具，请勿填写密码、密钥或验证码。' : '回答会发给当前 Agent，也可能转给提问的工具。请勿填写密码、密钥或验证码。'}</p>
+      <p className="hint">回答会发给当前 Agent，也可能转给提问的工具。请勿填写密码、密钥或验证码。</p>
       {error && <div role="alert">{error}</div>}
       <div className="row wrap">
         <button type="button" className="primary" onClick={() => reply('accept')}>{request.fields.length ? '提交回答' : '确认请求'}</button>

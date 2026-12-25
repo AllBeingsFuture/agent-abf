@@ -96,7 +96,7 @@ import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quote
 import './style.css'
 import './windows-conversation.css'
 import { DesktopFrame } from './DesktopFrame'
-import { fileManager, isWindows, metaGap } from './platform'
+import { composing, fileManager, isWindows, metaGap } from './platform'
 declare global {
   interface Window {
     relay: Bridge
@@ -266,7 +266,7 @@ function Agents() {
   return (
     <div className="agentSettings">
       <div className="row">
-        <strong>内置助手{metaGap}{agents.length}</strong>
+        <strong>内置 Agent{metaGap}{agents.length}</strong>
         <span className="spacer" />
         <button className="secondary" disabled={scanning} onClick={scan}>
           <RefreshCw className={scanning ? 'spin' : ''} />
@@ -668,7 +668,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
             <div>{detail}</div>
           </details> : <div key={'compact-' + i} role="status" className="compactMarker" data-failed={failed}>{title}</div>)
         } else rows.push(<details key={i} className="agentPlan">
-          <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || '助手未提供摘要。'}</div>
+          <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || 'Agent 未提供摘要。'}</div>
         </details>)
       } else if (m.role === 'tool') {
         const start = i
@@ -794,7 +794,7 @@ const quickPrompts = [
 ]
 
 function sendOnEnter(event: React.KeyboardEvent<HTMLTextAreaElement>, send: () => Promise<void>) {
-  if (event.nativeEvent.isComposing || (isWindows && event.nativeEvent.keyCode === 229) || event.key !== 'Enter' || event.shiftKey) return
+  if (composing(event.nativeEvent) || event.key !== 'Enter' || event.shiftKey) return
   event.preventDefault()
   if (!event.repeat) void send()
 }
@@ -1079,13 +1079,13 @@ function Detail({
                   onSelect={e => references.track(e.currentTarget)}
                   aria-activedescendant={references.index >= 0 ? 'reference-' + references.index :
                     commands.index < 0 ? undefined : 'agent-command-' + commands.index}
-                  title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看助手指令'].filter(Boolean).join(isWindows ? '\n' : ' · ')}
+                  title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(isWindows ? '\n' : ' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
                   placeholder={isWindows ? (sendLocked ? '暂存草稿' : t.phase === 'running' ? '补充要求' : '输入消息')
                     : sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，按回车发送补充消息…' : '输入消息…'}
                   onKeyDown={e => {
-                    if (isWindows && e.nativeEvent.keyCode === 229) return
+                    if (composing(e.nativeEvent)) return
                     if (!references.key(e) && !commands.key(e)) sendOnEnter(e, send)
                   }}
                 />
@@ -1234,7 +1234,7 @@ function SidebarSessions({ tasks, current, open, chat }: {
     if (renaming === t.id) return <form key={t.id} className="renameProject" onSubmit={async e => {
       e.preventDefault()
       if (await call('session', { id: t.id, action: 'rename', title: e.currentTarget.sessionName.value })) rename('')
-    }} onKeyDown={e => { if (e.key === 'Escape' && !(isWindows && e.nativeEvent.isComposing)) rename('') }}>
+    }} onKeyDown={e => { if (e.key === 'Escape' && !(isWindows && composing(e.nativeEvent))) rename('') }}>
       <input autoFocus name="sessionName" aria-label="会话名称" required maxLength={100}
         defaultValue={t.title} onFocus={e => e.target.select()} />
       <button title="保存名称"><Check /></button>
@@ -1338,7 +1338,7 @@ function SidebarProject({
             e.preventDefault()
             void manage('rename', e.currentTarget.projectName.value)
           }} onKeyDown={e => {
-            if (e.key === 'Escape' && !(isWindows && e.nativeEvent.isComposing)) { e.stopPropagation(); edit(false) }
+            if (e.key === 'Escape' && !(isWindows && composing(e.nativeEvent))) { e.stopPropagation(); edit(false) }
           }}>
             <input name="projectName" aria-label="项目名称" autoFocus required maxLength={80}
               defaultValue={project.name} onFocus={e => e.target.select()} />
@@ -1440,7 +1440,7 @@ function App() {
     if (!modal) return
     stopSpeech()
     function close(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented &&
+      if (e.key === 'Escape' && !composing(e) && !e.defaultPrevented &&
           !document.querySelector('dialog[open], :popover-open')) setModal(undefined)
     }
     window.addEventListener('keydown', close)
