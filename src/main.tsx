@@ -1219,6 +1219,47 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
   popup.addEventListener('beforetoggle', () => events.abort(), { once: true })
 }
 
+function sessionGroups(tasks: Task[]) {
+  const visible = tasks.filter(t => !t.archived && !t.folded).sort(recentFirst)
+  const groups = new Map(visible.map(task => [task.id, { task, members: [] as Task[] }]))
+  for (const task of visible) {
+    const parent = task.parent && groups.get(task.parent)
+    // An archived lead must not hide its remaining conversations.
+    if (parent && !parent.task.parent) {
+      parent.members.push(task)
+      groups.delete(task.id)
+    }
+  }
+  return [...groups.values()]
+}
+
+type TeamToggle = { members: Task[]; expanded: boolean; toggle: () => void; selected: boolean }
+
+function SessionGroup({ task, members, current, row }: {
+  task: Task
+  members: Task[]
+  current?: string
+  row: (task: Task, team?: TeamToggle) => React.ReactNode
+}) {
+  const key = 'teamExpanded.' + task.id
+  const selected = members.find(t => t.id === current)?.id
+  const [expanded, expand] = useState(() => !!selected || localStorage.getItem(key) === 'true')
+  React.useLayoutEffect(() => {
+    if (selected) expand(true)
+  }, [selected])
+  function toggle() {
+    if (expanded) localStorage.removeItem(key)
+    else localStorage.setItem(key, 'true')
+    expand(!expanded)
+  }
+  return <>
+    {row(task, { members, expanded, toggle, selected: !!selected })}
+    {expanded && <div className="sessionMembers" role="group" aria-label={task.title + '的子会话'}>
+      {members.map(t => row(t))}
+    </div>}
+  </>
+}
+
 function SidebarSessions({ tasks, current, open, chat }: {
   tasks: Task[]
   current?: string
@@ -1233,8 +1274,8 @@ function SidebarSessions({ tasks, current, open, chat }: {
     const frame = requestAnimationFrame(() => selectedRow.current?.scrollIntoView({ block: 'nearest' }))
     return () => cancelAnimationFrame(frame)
   }, [current])
-  const visible = tasks.filter(t => !t.folded).sort(recentFirst)
-  function row(t: Task) {
+  const groups = sessionGroups(tasks)
+  function row(t: Task, team?: TeamToggle) {
     if (renaming === t.id) return <form key={t.id} className="renameProject" onSubmit={async e => {
       e.preventDefault()
       if (await call('session', { id: t.id, action: 'rename', title: e.currentTarget.sessionName.value })) rename('')
@@ -1244,24 +1285,37 @@ function SidebarSessions({ tasks, current, open, chat }: {
       <button title="保存名称"><Check /></button>
       <button type="button" title="取消重命名" onClick={() => rename('')}><X /></button>
     </form>
+    const hidden = team && !team.expanded ? team.members : []
+    const waiting = t.phase === 'waiting' || hidden.some(m => m.phase === 'waiting')
+    const running = t.phase === 'running' || hidden.some(m => m.phase === 'running')
+    const label = team ? '主会话' : t.parent ? '子会话' : ''
     return (
-      <div className="sidebarSession" key={t.id}>
+      <div className={'sidebarSession' + (team ? ' sessionLead' : '')} key={t.id}>
         <button ref={t.id === current ? selectedRow : undefined} className={t.id === current ? 'selected' : ''}
-          aria-current={t.id === current ? 'page' : undefined} title={t.title} onClick={() => open(t)}>
-          {t.pinned ? <SessionPin className="sessionPin" /> : chat && <Mark id={t.agent} />}
+          aria-current={t.id === current ? 'page' : undefined}
+          data-selected-child={team?.selected && !team.expanded ? true : undefined}
+          title={label ? label + ' AG-' + t.seq + ' · ' + t.title : t.title} onClick={() => open(t)}>
+          {t.pinned ? <SessionPin className="sessionPin" /> : (t.parent || (chat && !team)) && <Mark id={t.agent} />}
           <span>{t.title}</span>
-          {t.phase === 'running' && <i className="runningDot" title="执行中" />}
-          {t.phase === 'waiting' && <em>待回答</em>}
-          {t.phase === 'plan' && <em>待确认</em>}
+          {waiting ? <em title={t.phase === 'waiting' ? '等待回答' : '子任务待回答'}>待回答</em>
+            : t.phase === 'plan' ? <em>待确认</em>
+            : running && <i className="runningDot" title={t.phase === 'running' ? '执行中' : '子任务执行中'} />}
         </button>
-        <SessionMenu task={t} rename={() => rename(t.id)} />
+        {team && <button className="teamToggle" aria-expanded={team.expanded}
+          aria-label={(team.expanded ? '收起' : '展开') + t.title + '的子会话'}
+          title={(team.expanded ? '收起' : '展开') + team.members.length + ' 个子会话'} onClick={team.toggle}>
+          {team.expanded ? <ChevronDown /> : <ChevronRight />}{team.members.length}
+        </button>}
+        <SessionMenu task={t} memberCount={team?.members.length} rename={() => rename(t.id)} />
       </div>
     )
   }
-  return visible.length ? <div className="recent">{visible.map(row)}</div> : null
+  return groups.length ? <div className="recent">{groups.map(({ task, members }) =>
+    members.length ? <SessionGroup key={task.id} task={task} members={members} current={current} row={row} />
+      : row(task))}</div> : null
 }
 
-function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
+function SessionMenu({ task, memberCount, rename }: { task: Task; memberCount?: number; rename: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
   const compact = isWindows && task.liveCompact && 'frozen' in task.liveCompact ? task.liveCompact : undefined
   const [pending, setPending] = useState(false)
@@ -1285,8 +1339,9 @@ function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
         finally { setPending(false) }
       }}>{compact.frozen ? <Play /> : <Pause />}{compact.frozen ? '恢复' : '暂停'}工具输出压缩</button>}
       {isWindows && <hr />}
-      <button title="停止当前任务并关闭会话" onClick={() => change('archive')}>
-        <Archive />归档会话
+      <button title={memberCount ? `停止并归档主会话和 ${memberCount} 个子会话` : '停止当前任务并关闭会话'}
+        onClick={() => change('archive')}>
+        <Archive />{memberCount ? '归档整组会话' : '归档会话'}
       </button>
     </div>
   </>
@@ -1487,8 +1542,7 @@ function App() {
   function choose(id: string, session?: string) {
     select(id)
     if (group && !group.projects.includes(id)) selectGroup('')
-    const next = session || store.getState().state.tasks
-      .filter(t => t.project === id && !t.archived && !t.folded).sort(recentFirst)[0]?.id
+    const next = session || sessionGroups(store.getState().state.tasks.filter(t => t.project === id))[0]?.task.id
     if (id && !next) {
       show({ project: id })
       return

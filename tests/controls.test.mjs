@@ -107,8 +107,9 @@ function isolatedCodexHome(ctx) {
   return dir
 }
 
-test('independent chats restore the selected model before effort and the first prompt after restart', async ctx => {
+test('chats and project tasks share the selected model per agent across restarts', async ctx => {
   const dir = isolatedCodexHome(ctx)
+  writeFileSync(join(dir, 'config.toml'), 'model = "6.3 Astra"')
   const log = join(dir, 'requests')
   const root = offline(dir, ['--record', log])
   const open = () => new Engine(dir, root, process.execPath, () => {})
@@ -130,13 +131,20 @@ test('independent chats restore the selected model before effort and the first p
   e = open()
   assert.equal((await run('chat', { agent: 'claude' })).model, '6.3 Astra')
   const project = await e.command('add', { path: dir })
-  assert.equal((await run('create', { project })).model, '6.3 Astra')
+  const task = await run('create', { project })
+  assert.equal(task.model, 'Fast')
+  const explicit = await run('create', { project, workflow: { model: '6.3 Astra' } })
+  assert.equal(explicit.model, '6.3 Astra')
   assert.equal((await run('send', { id: old.id })).model, '6.3 Astra')
   writeFileSync(log, '')
   assert.equal((await run('chat')).model, 'Fast')
   const requests = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(requests.map(({ method, params }) => params.configId ? [params.configId, params.value] : method),
     ['session/new', ['model', 'Fast'], ['effort', 'high'], 'session/prompt'])
+  await e.command('model', { id: task.id, model: '6.3 Astra' })
+  assert.equal((await run('chat')).model, '6.3 Astra')
+  assert.equal((await run('create', { project })).model, '6.3 Astra')
+  assert.equal((await run('send', { id })).model, 'Fast')
 })
 
 test('independent Codex chats fall back to the active CLI profile only for available models', async ctx => {
