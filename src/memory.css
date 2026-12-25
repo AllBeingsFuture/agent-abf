@@ -1,3 +1,4 @@
+.userActions .memoryReceipt { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; color: var(--sub); font-size: 12px; }
 .memoryLibrary { margin: 22px 0; }
 .memoryLibrary .memoryBar { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .memoryLibrary h3 { font-size: 15px; }

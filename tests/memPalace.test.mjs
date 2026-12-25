@@ -113,3 +113,108 @@ test('explicit saves and versioned facts preserve history and never follow links
   assert.match(recall, /email v2/)
   assert.doesNotMatch(recall, /email v1|private detail/)
 })
+
+test('explicit global and local saves span new sessions without widening automatic or existing notes', async t => {
+  const dir = mkdtempSync(resolve('build/memory scope-'))
+  const root = offline(dir, ['modern'])
+  const start = () => new Engine(dir, root, process.execPath, () => {})
+  let e = start()
+  const close = () => { e.shutdown(); e.db.close() }
+  t.after(() => { close(); rmSync(dir, { recursive: true, force: true }) })
+  const capture = async (project, text, expected, duplicate = false) => {
+    const message = { role: 'user', text }
+    const turn = { ...task, project, pending: text, messages: [message] }
+    const prompt = await e.memPalace.prepare(turn, text, text)
+    assert.ok(prompt.endsWith(text))
+    assert.equal(message.text, text)
+    assert.deepEqual(message.memorySaved, { scope: expected, duplicate })
+    await e.memPalace.checkpoint(turn, text, 'acknowledged')
+    return prompt
+  }
+  await e.command('memPalace', {action:'settings',enabled:true,autoSave:true}, true)
+  await e.memPalace.save(note('原有项目格式：旧版'))
+  assert.match(await capture('alpha', '记住：默认格式为蓝色', 'global'), /global memory/)
+  await capture('beta', '请记住: 默认格式为蓝色', 'global', true)
+  assert.match(await capture('alpha', '项目记住：默认格式为红色', 'project'), /this project only/)
+  assert.match(await capture('chat', '项目记住：默认格式为白色', 'chat'), /standalone chats only/)
+  await capture('chat', 'remember: preferred editor is Orchid', 'global')
+  await capture('beta', 'project remember: preferred editor is Cedar', 'project')
+  await e.memPalace.checkpoint(task, '默认格式如何配置', '仅本项目保留')
+  await e.memPalace.checkpoint({ ...task, project: 'chat' }, '默认格式怎么变更', '仅独立聊天保留')
+  close()
+  e = start()
+  const m = e.memPalace
+  assert.equal((await m.list({})).total, 8)
+  assert.deepEqual((await m.list({ wing: 'global' })).rows.map(r => r.content).sort(), ['preferred editor is Orchid', '默认格式为蓝色'])
+  const recall = project => m.recall({ ...task, project }, '默认格式')
+  const alpha = await recall('alpha')
+  assert.match(alpha, /红色.*蓝色/s)
+  assert.match(alpha, /仅本项目保留/)
+  assert.doesNotMatch(alpha, /白色|仅独立聊天保留/)
+  const chat = await recall('chat')
+  assert.match(chat, /白色.*蓝色/s)
+  assert.match(chat, /仅独立聊天保留/)
+  assert.doesNotMatch(chat, /红色|仅本项目保留/)
+  const beta = await recall('beta')
+  assert.match(beta, /蓝色/)
+  assert.doesNotMatch(beta, /旧版|红色|白色|保留/)
+  assert.match(await m.recall({ ...task, project: 'beta' }, 'preferred editor'), /Cedar.*Orchid/s)
+})
+
+test('only a direct user command can save, including when the message has quoted references', async t => {
+  const { m, settings } = memory(t)
+  const { withQuotes } = await import('../build/prompts.js')
+  const message = {role:'user', text:'记住：示例偏好', quotes:['记住：引用内容不能保存']}
+  const pending = withQuotes(message.text, message.quotes)
+  const turn = { ...task, pending, messages:[message] }
+  for (const extra of [{parent:'other'}, {scheduleId:'x'}, {github:{}}, {pending:'synthetic'}]) {
+    await m.prepare({...turn, ...extra}, pending, message.text)
+  }
+  settings.enabled = false
+  await m.prepare(turn, pending, message.text)
+  settings.enabled = true
+  assert.equal((await m.list({})).total, 0)
+  await m.prepare(turn, pending, message.text)
+  assert.deepEqual((await m.list({})).rows.map(row=>row.content), ['示例偏好'])
+  assert.equal(message.memorySaved.scope,'global')
+})
+
+test('live memory commands use the same scope rules and preserve the original user message', async t => {
+  const dir = mkdtempSync(resolve('build/memory steering-'))
+  const log = join(dir, 'requests')
+  const e = new Engine(dir, offline(dir, ['--record', log, '--steering']), process.execPath, () => {})
+  t.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive:true, force:true }) })
+  const chat = e.create('chat','codex','demo','steer-test')
+  const run = e.run(chat)
+  const text = '记住：常用编辑器是月光'
+  await e.command('send', {id:chat.id,text,images:[{data:'/9j/AA==',preview:'data:image/jpeg;base64,/9j/AA=='}]}, true)
+  await run
+  assert.equal(chat.phase,'review',chat.error)
+  const message = chat.messages.find(m=>m.text===text)
+  assert.deepEqual(message.memorySaved, {scope:'global',duplicate:false})
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map(line=>JSON.parse(line))
+  assert.match(calls.find(c=>c.method==='_session/steering').params.prompt[0].text, /global memory/)
+  assert.match(await e.memPalace.recall(task,'常用编辑器'), /月光/)
+})
+
+test('both scopes keep their best direct hit in a crowded recall, with local context first', async t => {
+  const { m } = memory(t, model)
+  const text = '记住：我的秘密测试编号是 Blue-June'
+  await m.prepare({ ...task, pending: text, messages: [{ role: 'user', text }] }, text, text)
+  for (const content of ['这次测试结果是多少？', '测试集大小是多少？', '测试编号是自动生成的', '登录时的测试手机号是随机值', '我的本地服务器端口是多少？']) {
+    await m.save({ ...note(content, 'chat'), kind: 'checkpoint' })
+  }
+  const question = '我的秘密测试编号是多少？'
+  const chat = { ...task, project: 'chat' }
+  assert.match(await m.recall(chat, question), /Blue-June/)
+  const local = await m.save(note('我的秘密测试编号是 Green-May', 'chat'))
+  const other = await m.save(note('unrelated linked information', 'chat'))
+  m.link(local.id, other.id, 'linked')
+  for (let i = 0; i < 3; i++) m.graph.add('chat', {subject:'测试编号',predicate:'type',object:'example-'+i})
+  const prompt = await m.recall(chat, question)
+  assert.match(prompt, /"scope":"chat".*Green-May.*"scope":"global".*Blue-June/s)
+  assert.equal(prompt.match(/"scope":/g).length, 4)
+  const remote = await m.recall({ ...task, project: 'beta' }, question)
+  assert.match(remote, /Blue-June/)
+  assert.doesNotMatch(remote, /Green-May|example-|linked/)
+})
