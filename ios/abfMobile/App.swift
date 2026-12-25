@@ -127,7 +127,12 @@ struct Home: View {
     var pairing: some View {
         VStack(spacing: 20) {
             Image(systemName: "iphone").font(.system(size: 48)).foregroundStyle(.blue)
-            if !client.code.isEmpty {
+            if client.provisional {
+                ProgressView("Mac 已允许配对，正在验证设备…")
+                Text("请保持此页面打开，连接中断时会自动重试。")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("取消配对") { client.unpair() }
+            } else if !client.code.isEmpty {
                 Text("核对配对码").font(.title2.bold())
                 Text(client.code).monospacedDigit().font(.largeTitle.bold()).tracking(5)
                 Text("请在 Mac 上确认数字和授权范围一致。").foregroundStyle(.secondary)

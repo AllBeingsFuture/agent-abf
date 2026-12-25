@@ -22,10 +22,11 @@ export class Host {
   constructor(url: string, token: string, private auth: Credential, private hooks: Hooks) {
     const ws = this.ws = new WebSocket(url, {
       headers: { Authorization: 'Bearer ' + token }, maxPayload: 262144, perMessageDeflate: false,
-      followRedirects: false, handshakeTimeout: 8000
+      followRedirects: false
     })
     this.deadline()
     ws.on('open', () => {
+      this.deadline()
       this.watch()
       this.frame({ type: 'host', room: auth.room })
     })
@@ -56,7 +57,7 @@ export class Host {
   }
   private deadline() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.ws.terminate(), 10000)
+    this.timer = setTimeout(() => this.ws.terminate(), 15000)
   }
   private reset() {
     clearTimeout(this.timer)
