@@ -896,9 +896,12 @@ export class Engine {
         const text = withQuotes(item.text, item.quotes)
         const current = () => t.outbox?.[0] === item && this.livePrompts.get(t.id) === turn && t.phase === 'running'
         const saved = await this.memPalace.capture(t, item, text, current)
-        if (!current()) return
-        index = t.messages.length
-        injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
+        // A completed prompt can leave the message queued for the next turn.
+        // A cancelled outbox must go through the same draft check as a late steer.
+        if (current()) {
+          index = t.messages.length
+          injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
+        } else if (t.outbox?.[0] === item) return
       } catch (error) {
         // Never replay an unacknowledged request, even if the connection recovers.
         failure = Error('未确认送达 · ' + message(error))
