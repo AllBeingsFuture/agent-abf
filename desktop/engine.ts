@@ -1,6 +1,7 @@
 import { withinLimit, type Limit } from './mobile/access.js'
 import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, sessionPolicyVersion, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
+import { PromptBudget } from './promptContext.js'
 import { MemPalace } from './memPalace.js'
 import { ResourceUpdater } from './resourceUpdates.js'
 import { enhancementSource } from './enhancementResources.js'
@@ -61,6 +62,7 @@ function isAbfSource(cwd: string) {
 
 type Submission = { item: UserMessage; draftVersion?: string }
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined>; reports?: TeamReport[] }
+type SentContext = { policy: string; memories: Set<string>; reports: WeakSet<TeamReport> }
 export class Engine {
   db: DatabaseSync
   private channels: CodexChannels
@@ -81,6 +83,7 @@ export class Engine {
   links = new Map<string, Link>()
   private livePrompts = new Map<string, LivePrompt>()
   private timelines = new WeakMap<Link, Timeline>()
+  private sentContext = new WeakMap<Link, SentContext>()
   jobs = new Set<string>()
   private questions = new Map<string, (answer: AnswerResult) => void>()
   timer?: NodeJS.Timeout
@@ -275,12 +278,13 @@ export class Engine {
     return t
   }
   private sessionInstructions(t: Task) {
-    if (t.project === 'chat') return prompts.chat
+    if (t.project === 'chat') return [prompts.chat, t.auto && prompts.autoPolicy].filter(Boolean).join('\n\n')
     const roleRules = t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
     return [
       t.workflow?.rules && prompts.projectRules + t.workflow.rules,
       t.auto && t.workflow?.plannerRules && prompts.roleRules + t.workflow.plannerRules,
       roleRules && prompts.roleRules + roleRules,
+      t.auto && prompts.autoPolicy,
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
       t.role === 'worker' ? workerPolicy : prompts.host,
@@ -313,6 +317,10 @@ export class Engine {
         turnInstructions: model => enhancementInstructions(this.state, t.agent, model),
         update: (u) => {
           if (this.links.get(t.id) !== link) return
+          if (u.sessionUpdate === 'session_rewound' || u.sessionUpdate === 'compaction_update') {
+            const context = this.sentContext.get(link)
+            if (context) this.sentContext.set(link, { policy: context.policy, memories: new Set(), reports: new WeakSet() })
+          }
           if (link.compact?.home && link.session && Date.now() - lastCompactRead > 1000 &&
               (u.sessionUpdate === 'usage_update' || u.sessionUpdate === 'compaction_update' ||
                 (u.sessionUpdate === 'tool_call_update' && u.status === 'completed'))) {
@@ -455,7 +463,10 @@ export class Engine {
     const newChat = !t.session && !t.controls && !t.parent && !t.scheduleId
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
-    const info = await link.start(cwd, t.session, this.sessionInstructions(t), t.sessionPolicyVersion !== sessionPolicyVersion)
+    const instructions = this.sessionInstructions(t)
+    const info = await link.start(cwd, t.session, instructions, t.sessionPolicyVersion !== sessionPolicyVersion)
+    const policy = link.compact?.server ? instructions + '\n\n' + prompts.liveCompact : instructions
+    this.sentContext.set(link, { policy, memories: new Set(), reports: new WeakSet() })
     Object.assign(t, info)
     t.liveCompact = link.compact && compactStatus(link.compact, link.session)
     t.supportsResume = link.load
@@ -749,7 +760,8 @@ export class Engine {
       const autoToken = t.auto && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
       const available = this.state.agents.filter(a => !t.workflow?.executor || a.id === t.workflow.executor)
       const reports = t.teamReports?.filter(r => r.status === 'queued') ?? []
-      if (t.auto?.verifying) text = verificationPrompt(teamResults(this.state, t))
+      const context = this.sentContext.get(link)
+      if (t.auto?.verifying) text = verificationPrompt(teamResults(this.state, t, context?.reports))
       if (plan) text = this.plan(t)
       t.turnUsage = undefined
       if (t.forkContext)
@@ -758,17 +770,24 @@ export class Engine {
       if (token) {
         const request = leader.auto ? leader.messages.findLast(m => m.role === 'user') : undefined
         const incoming = reports.length && !t.auto?.verifying ? reportPrompt(reports) : ''
-        text = teamPrompt(this.state, t, token) + incoming + prompts.original +
-          (request || leader.messages[0]).text.slice(0, 4000) + prompts.request + text
+        const original = (request || leader.messages[0]).text
+        // A template already appends the full request to each editable brief.
+        const included = text === original || text.endsWith(prompts.original + original)
+        text = incoming + (included ? '' : prompts.original + original.slice(0, 4000)) + prompts.request + text
       }
+      let controls = ''
       if (autoToken) {
         const scope = t.project === 'chat' ? 'chat' : t.branch ? 'worktree' : 'folder'
         const proactive = t.agent === 'codex' && !t.auto?.verifying &&
           t.controls?.some(c => c.kind === 'reasoning' && c.value === 'ultra')
-        text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope, proactive) + prompts.task + text
+        controls = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope, proactive) + prompts.task
       }
       const question = t.messages.findLast(m => m.role === 'user')?.text
-      text = await this.memPalace.prepare(t, text, question)
+      const budget = new PromptBudget([context?.policy ?? this.sessionInstructions(t), controls, text,
+        enhancementInstructions(this.state, t.agent, t.model ?? '')].join('\n\n'), t.contextUsage)
+      text = controls + (token ? teamPrompt(this.state, t, token, budget) : '') + text
+      const selected = new Set<string>()
+      text = await this.memPalace.prepare(t, text, question, { budget, known: context?.memories, selected })
       if (!active(t.phase)) return
       if (t.messages.at(-1)?.memorySaved) this.notify()
       const images = this.attachments.load(t.id, t.pendingImages)
@@ -786,8 +805,17 @@ export class Engine {
         usage = await this.sendPrompt(t, link, prompts.continueAfterFailure, [])
       }
       t.sessionPolicyVersion = sessionPolicyVersion
+      // Only acknowledged sends suppress later injection. A compaction or rewind
+      // during this turn invalidates the old set, even if the prompt succeeds.
       if (!active(t.phase)) return
-      for (const report of reports) report.status = 'sent'
+      if (context) {
+        for (const content of selected) context.memories.add(content)
+        while (context.memories.size > 128) context.memories.delete(context.memories.values().next().value!)
+      }
+      for (const report of reports) {
+        report.status = 'sent'
+        context?.reports.add(report)
+      }
       t.forkContext = undefined
       t.turnUsage = usage
       if (link.compact) t.liveCompact = compactStatus(link.compact, link.session)
@@ -830,7 +858,7 @@ export class Engine {
       } else if (t.role === 'worker') {
         const completed = await this.finishWorker(t)
         if (completed && question && last) {
-          void this.memPalace.checkpoint(t, question, last.text).catch(() => {
+          void this.memPalace.checkpoint(t, question, last.text, context?.memories).catch(() => {
             if (this.quitting) return
             t.messages.push({ role: 'system', text: '本轮未能保存到记忆库。' })
             this.notify()
@@ -901,10 +929,14 @@ export class Engine {
       if (!t.outbox?.length) {
         if (!turn.reports?.length) return
         const batch = turn.reports.splice(0)
+        const context = this.sentContext.get(link)
         // A rejected or late injection leaves the reports pending for the next lead prompt.
         if (await link.steer(reportPrompt(batch), []).catch(() => false)) {
           for (const report of batch) {
-            if (report.status === 'queued') report.status = 'sent'
+            if (report.status === 'queued') {
+              report.status = 'sent'
+              context?.reports.add(report)
+            }
           }
           this.save()
         }

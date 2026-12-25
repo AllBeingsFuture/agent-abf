@@ -1,7 +1,7 @@
 import { Activity, Database } from 'lucide-react'
 import type { Task } from '../desktop/shared'
 import { isWindows } from './platform'
-import { LiveCompactUsage } from './LiveCompact'
+import { LiveCompactUsage, compactSavings } from './LiveCompact'
 
 const tokenCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
@@ -42,7 +42,7 @@ export function UsageBar({ t, call }: { t: Task; call: (op: string, data: unknow
       <button className="usageTrigger" aria-label="查看会话用量" aria-description={fraction != null ? '上下文已用 ' + percent(fraction) : undefined} popoverTarget="usageDetails" title="会话用量">
         {speed && <span>{speed}</span>}
         {cacheHit != null && <span>缓存命中 {percent(cacheHit)}</span>}
-        {saved && <span>约省 {saved}</span>}
+        {saved && <span>累计约省 {saved}</span>}
         {notice && <span>{notice}</span>}
         {fraction != null ? <span className="usageRing" title={'上下文已用 ' + amount}>
           {ring}{percent(fraction)}
@@ -58,12 +58,13 @@ export function UsageBar({ t, call }: { t: Task; call: (op: string, data: unknow
       </dl>
       {compact && <><strong>工具输出压缩</strong><dl>
         {compact.frozen && <><dt>状态</dt><dd>已暂停</dd></>}
-        {saved && <><dt title="按预览和原文的字节差估算">预计节省</dt><dd>{saved}</dd></>}
-        <dt>已压缩</dt><dd>{compact.archived} 次</dd>
+        {saved && <><dt title="按原文与预览的字节差估算累计减少的输入量，实际上下文占用和费用以模型为准">累计预计节省</dt><dd>{saved}</dd></>}
+        <dt>已归档</dt><dd>{compact.archived} 次</dd>
+        {compactSavings(compact) && <><dt>归档输出缩减</dt><dd>{compactSavings(compact)}</dd></>}
         <dt>回读</dt><dd>{compact.recalls} 次</dd>
         <dt>检查点</dt><dd>{compact.checkpoints} 个</dd>
         <dt>原生压缩</dt><dd>{compact.compactions} 次</dd>
-      </dl></>}
+      </dl><p>MCP 结果仅备份，不减少输入。检查点不缩减历史。</p></>}
       {status && 'unavailable' in status && <p>{status.unavailable}</p>}
     </div>
   </>

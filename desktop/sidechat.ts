@@ -2,6 +2,7 @@ import { enhancementInstructions } from './modelEnhancement.js'
 import { validateQuotes } from './shared.js'
 import { prompts, withQuotes } from './prompts.js'
 import { browserReply } from './browserCompletion.js'
+import { PromptBudget, recallQuery, terms, tokenExcerpt } from './promptContext.js'
 import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -87,7 +88,7 @@ function read(e: Engine, id: string): SideState {
 
 // Create a fresh ACP session per question. Sharing only text keeps the task's
 // working directory, permissions and active session independent.
-async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: string) {
+async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: ReturnType<typeof sidechatPrompt>) {
   const cwd = mkdtempSync(join(tmpdir(), 'abf-sidechat-'))
   try {
     const link = job.link = new Link(agent, cwd, e.root, e.host, {
@@ -112,7 +113,7 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
       if (mode.value !== safe) await link.setControl(mode, safe)
     }
     if (active.get(e)?.get(t.id) !== job) return
-    const request = await e.memPalace.recall(t, context, job.turn.question)
+    const request = await e.memPalace.recall(t, context.text, context.query, { budget: context.budget })
     if (active.get(e)?.get(t.id) !== job) return
     await deadline(link.send(request), 300000, '侧聊')
     if (!job.turn.reply.trim()) throw Error('未收到侧聊回复。')
@@ -123,23 +124,50 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: str
   }
 }
 
+function sidechatPrompt(t: Task, turns: Turn[], turn: Turn, includeTask: boolean) {
+  const question = withQuotes(turn.question, turn.quotes)
+  const budget = new PromptBudget(question + prompts.sidechat + prompts.modelEnhancement + ' ' +
+    prompts.checkCompatibility, undefined, 3000)
+  const recent = includeTask ? t.messages.filter(m => m.role === 'user' || m.role === 'agent') : []
+  const successful = turns.filter(item => !item.error).slice(-4)
+  const query = recallQuery(turn.question, successful.map(item => ({ role: 'user', text: item.question })))
+  const keywords = terms(query).slice(0, 48)
+  const related = (text: string) => {
+    const lower = text.normalize('NFKC').toLowerCase()
+    return keywords.some(term => lower.includes(term))
+  }
+  if (!budget.include('{"history":[]}' + prompts.question)) return { text: question, query, budget }
+  const history: string[][] = []
+  const goal = tokenExcerpt(recent[0]?.text ?? '', Math.min(500, budget.remaining))
+  const main = { title: goal.startsWith(t.title) ? undefined : t.title, phase: t.phase, goal, recent: [] as string[][] }
+  const task = includeTask && budget.include(',"task":' + JSON.stringify(main)) ? main : undefined
+  const add = (list: string[][], pair: string[]) => {
+    if (!pair[0] || !pair[1] || list.some(([a, b]) => a === pair[0] && b === pair[1])) return
+    if (budget.include((list.length ? ',' : '') + JSON.stringify(pair))) list.unshift(pair)
+  }
+  // Interleave sources so an older hit cannot crowd out the latest task reply.
+  for (let index = 0; index < 6 && budget.remaining > 0; index++) {
+    const item = successful.at(-1 - index)
+    if (item && (index < 2 || related(item.question + '\n' + item.reply))) {
+      const available = Math.min(700, Math.max(0, budget.remaining - 8))
+      add(history, [tokenExcerpt(item.question, Math.floor(available / 3)),
+        tokenExcerpt(item.reply, Math.floor(available * 2 / 3))])
+    }
+    const m = recent.at(-1 - index)
+    if (task && m && m !== recent[0]) {
+      const clean = browserReply(m).text
+      if (index < 2 || related(clean))
+        add(task.recent, [m.role, tokenExcerpt(clean, Math.min(350, Math.max(0, budget.remaining - 8)))])
+    }
+  }
+  const text = history.length || task ? JSON.stringify({ history, task }) + prompts.question + question : question
+  return { text, query, budget }
+}
+
 async function ask(e: Engine, t: Task, agent: Agent, job: Job, d: Request, turns: Turn[]) {
   try {
-    const recent = t.messages.filter(m => m.role === 'user' || m.role === 'agent')
-    const history = turns.filter(x => !x.error).slice(-4)
-      .map(x => [x.question.slice(0, 1000), x.reply.slice(0, 2000)])
-    const references = {
-      history,
-      task: d.context === true ? {
-        title: t.title, phase: t.phase, goal: recent[0]?.text.slice(0, 2000),
-        recent: recent.slice(-6).map(x => [x.role, browserReply(x).text.slice(-1600)]),
-      } : undefined,
-    }
     if (active.get(e)?.get(t.id) !== job) return
-    const question = withQuotes(job.turn.question, job.turn.quotes)
-    const prompt = !history.length && !references.task ? question :
-      JSON.stringify(references) + prompts.question + question
-    await respond(e, t, agent, job, prompt)
+    await respond(e, t, agent, job, sidechatPrompt(t, turns, job.turn, d.context === true))
     finish(e, t.id, job)
   } catch (error: any) {
     finish(e, t.id, job, String(error.message || error).slice(0, 500))

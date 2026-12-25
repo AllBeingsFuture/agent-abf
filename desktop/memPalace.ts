@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { memoryScope, type MemPalaceSettings, type MemoryEntry, type MemoryPage, type MemoryScope, type Message, type Task } from './shared.js'
 import { atomic, clean } from './memoryCommon.js'
@@ -7,21 +7,17 @@ import { MemoryMiner } from './memoryMiner.js'
 import { MemoryTeam } from './memoryTeam.js'
 import { MemoryVectors } from './memoryVectors.js'
 import { memoryPrompt, savedMemoryPrompt, withQuotes } from './prompts.js'
+import { estimateTokens, PromptBudget, recallQuery, terms } from './promptContext.js'
 
 type MemoryLink = MemoryEntry & MemoryPage['links'][number]
 type Draft = Pick<MemoryEntry, 'wing' | 'room' | 'content' | 'kind'> & Partial<Pick<MemoryEntry, 'id' | 'source'>>
+type RecallOptions = { budget?: PromptBudget; known?: ReadonlySet<string>; selected?: Set<string>; history?: Message[] }
 const explicit = /^\s*(?:(?<local>请?本?项目记住|project\s+remember|remember\s+for\s+this\s+project)|请?记住|remember)\s*[:：]\s*(?<content>\S[\s\S]*)$/iu
 const fields = 'id, wing, room, content, kind, source, created, updated, ended'
 const types = ['note', 'checkpoint', 'diary', 'file', 'fact']
-function terms(text: string) {
-  const result: string[] = []
-  for (const token of text.toLowerCase().match(/[\p{Script=Han}]+|[\p{L}\p{N}_]+/gu) ?? []) {
-    if (/\p{Script=Han}/u.test(token)) {
-      if (token.length === 1) result.push(token)
-      for (let i = 1; i < token.length; i++) result.push(token.slice(i - 1, i + 1))
-    } else if (token.length > 1) result.push(token)
-  }
-  return result
+// Keep only fingerprints in a live connection, never another copy of the chat.
+function memoryKey(scope: MemoryScope, content: string) {
+  return scope + ':' + createHash('sha256').update(content).digest('hex')
 }
 
 function cosine(a?: Float32Array, bytes?: Uint8Array | null) {
@@ -234,13 +230,20 @@ export class MemPalace {
     }
     const hits: { id: string; score: number; local: boolean }[] = []
     const candidates = this.db.prepare('SELECT id, wing, vector, instr(lower(content), lower(?)) AS exact' + table + sort)
-    const minimum = /\p{Script=Han}/u.test(query) ? 0.68 : 0.46
+    const han = /\p{Script=Han}/u.test(query)
+    const minimum = han ? 0.68 : 0.46
     for (const row of candidates.iterate(query, ...values)) {
       const id = String(row.id)
       const lexical = matches.get(id) ?? 0
       const semantic = cosine(vector, row.vector as Uint8Array | null)
       if (!row.exact && !lexical && semantic < minimum + (recall ? 0.06 : 0)) continue
-      if (recall && !row.exact && semantic < minimum && keys.length > 3 && lexical < 0.1) {
+      // MiniLM can assign identical vectors to unrelated short Chinese queries.
+      // Require a textual anchor for automatic recall; manual search stays broad.
+      if (recall && han && !row.exact && keys.length <= 3) {
+        if (!lexical) continue
+        const content = this.drawer(id).content.toLowerCase()
+        if (keys.filter(term => content.includes(term)).length < Math.min(2, keys.length)) continue
+      } else if (recall && !row.exact && semantic < minimum && keys.length > 3 && lexical < 0.1) {
         // FTS5 gives terms seen in most documents a tiny IDF. In a new
         // palace multiple matching words are still useful evidence.
         const content = this.drawer(id).content.toLowerCase()
@@ -350,13 +353,13 @@ export class MemPalace {
     }
   }
 
-  async prepare(task: Task, text: string, question?: string) {
+  async prepare(task: Task, text: string, question?: string, options: RecallOptions = {}) {
     const message = task.messages.at(-1)
     if (question && message?.text === question && task.pending === withQuotes(question, message.quotes)) {
       const saved = await this.capture(task, message, text, () => task.messages.at(-1) === message && !task.archived)
       if (saved) return saved
     }
-    return this.recall(task, text, question || task.pending)
+    return this.recall(task, text, question || task.pending, { ...options, history: task.messages })
   }
 
   private async sharedSnapshot(wing: string, query: string) {
@@ -374,7 +377,8 @@ export class MemPalace {
         lower = content.toLowerCase()
       const lexical = keys.filter(word => lower.includes(word)).length
       const semantic = cosine(vector, row.vector as Uint8Array | null)
-      if (!lower.includes(query.toLowerCase()) && lexical < Math.min(2, keys.length || 1) && semantic < 0.7) continue
+      if (!lower.includes(query.toLowerCase()) && lexical < Math.min(2, keys.length || 1) &&
+          (semantic < 0.7 || (keys.length <= 3 && /\p{Script=Han}/u.test(query)))) continue
       if (lexical + semantic + 1 > score) {
         score = lexical + semantic + 1
         match = { scope: memoryScope(wing), room: 'team/' + row.label, content: snippet(content, query) }
@@ -383,26 +387,32 @@ export class MemPalace {
     return match
   }
 
-  async recall(task: Task, request: string, query = request) {
+  async recall(task: Task, request: string, query = request, options: RecallOptions = {}) {
     if (!this.settings()?.enabled || !query?.trim() || task.github || task.scheduleId || /^\s*\//.test(request))
       return request
     try {
       if (!task.project) return request
-      const prompt = query.slice(0, 1000)
-      const { rows } = await this.search(prompt, task.project, '', true)
+      const budget = options.budget ?? new PromptBudget(request, task.contextUsage)
+      if (!budget.remaining) return request
+      const prompt = recallQuery(query, options.history)
+      if (!prompt) return request
+      const hits = await this.search(prompt, task.project, '', true)
+      const alreadyInChat = (row: MemoryEntry) => row.kind === 'checkpoint' &&
+        options.known?.has(memoryKey(memoryScope(row.wing), row.content))
+      const rows = hits.rows.filter(row => !alreadyInChat(row))
       if (this.closed) return request
       const snapshot = await this.sharedSnapshot(task.project, prompt)
       if (!this.settings()?.enabled || this.closed) return request
-      const direct = rows.map(row => ({ scope: memoryScope(row.wing), room: row.room, content: snippet(row.content, query) }))
+      const direct = rows.map(row => ({ scope: memoryScope(row.wing), room: row.room, content: snippet(row.content, prompt) }))
       const context: { scope: MemoryScope; room: string; content: string; relation?: string }[] = direct.slice(0, 2)
       const seen = new Set(rows.map(row => row.id))
       for (const row of rows.slice(0, 2)) {
-        const related = this.related(row.id).filter(item => !item.ended && !seen.has(item.id))
+        const related = this.related(row.id).filter(item => !item.ended && !seen.has(item.id) && !alreadyInChat(item))
         const neighbor = related.find(item => item.wing === task.project) ?? related.find(item => item.wing === 'global')
         if (neighbor) {
           context.push({
             scope: memoryScope(neighbor.wing), room: neighbor.room,
-            content: snippet(neighbor.content, query), relation: neighbor.label,
+            content: snippet(neighbor.content, prompt), relation: neighbor.label,
           })
           seen.add(neighbor.id)
         }
@@ -410,7 +420,22 @@ export class MemPalace {
       context.push(...direct.slice(2))
       const extra = this.graph.recall(task.project, prompt)
       if (snapshot) extra.unshift(snapshot)
-      const selected = [...context.slice(0, 2), ...extra, ...context.slice(2)].slice(0, 4)
+      const candidates = [...context.slice(0, 2), ...extra, ...context.slice(2)]
+      const selected: typeof candidates = []
+      const seenContent = new Set<string>()
+      let memoryTokens = 0
+      for (const row of candidates) {
+        const key = memoryKey(row.scope, row.content)
+        if (seenContent.has(row.content) || options.known?.has(key) || request.includes(row.content)) continue
+        const addition = selected.length ? ',' + JSON.stringify(row) : memoryPrompt([row], '')
+        const cost = estimateTokens(addition)
+        if (memoryTokens + cost > 1200 || !budget.include(addition)) continue
+        selected.push(row)
+        seenContent.add(row.content)
+        options.selected?.add(key)
+        memoryTokens += cost
+        if (selected.length === 4) break
+      }
       selected.sort((a, b) => Number(a.scope === 'global') - Number(b.scope === 'global'))
       return memoryPrompt(selected, request)
     } catch {
@@ -418,7 +443,7 @@ export class MemPalace {
     }
   }
 
-  async checkpoint(task: Task, question: string, answer: string) {
+  async checkpoint(task: Task, question: string, answer: string, known?: Set<string>) {
     const settings = this.settings()
     if (
       !settings?.enabled ||
@@ -434,15 +459,17 @@ export class MemPalace {
       /^\s*\//.test(question)
     )
       return
-    await this.save(
+    const content = question.slice(0, 8000) + '\n\n' + answer.slice(0, 22000)
+    const saved = await this.save(
       {
         wing: task.project,
         room: 'chat',
         kind: 'checkpoint',
         source: task.title,
-        content: question.slice(0, 8000) + '\n\n' + answer.slice(0, 22000),
+        content,
       },
       () => !!this.settings()?.enabled && !!this.settings()?.autoSave,
     )
+    if (saved) known?.add(memoryKey(memoryScope(task.project), content))
   }
 }
