@@ -152,7 +152,9 @@ function AgentName({ id }: { id: string }) {
     </span>
   )
 }
-function AgentSelect({ value, set, label }: { value: string; set: (id: string) => void; label?: string }) {
+function AgentSelect({ value, set, label, marks }: {
+  value: string; set: (id: string) => void; label?: string; marks?: boolean
+}) {
   const agents = store((s) => s.state.agents)
   return (
     <div className="aselect">
@@ -161,7 +163,7 @@ function AgentSelect({ value, set, label }: { value: string; set: (id: string) =
         {!agents.some(a => a.id === value) && <option value={value} disabled>请重新选择 Agent</option>}
         {agents.map((a) => (
           <option key={a.id} value={a.id}>
-            {a.name}
+            {marks && <span aria-hidden="true"><Mark id={a.id} /></span>}{a.name}
           </option>
         ))}
       </select>
@@ -1129,6 +1131,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const [auto, setAuto] = useState(false)
   const [mode, setMode] = useState<CodexMode>(defaultChatMode)
   const usesCodex = agent === 'codex' || auto
+  const permissionHint = usesCodex && mode === 'agent-full-access'
+    ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
+    : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail : undefined
   const [sending, setSending] = useState(false)
   const voice = useDictation(input, setDraft, toast, sending)
   const canSend = !sending && !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
@@ -1165,11 +1170,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
           <g fill="white"><circle cx="34" cy="44" r="3"/><circle cx="46" cy="44" r="3"/><circle cx="58" cy="44" r="3"/></g>
         </g>
       </svg>
-      <h1>新聊天</h1>
-      <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
-        ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
-        : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail
-        : '可直接拖入文件、文件夹或图片。'}</p>
+      <h1>{isWindows ? '今天想让我帮你完成什么？' : '新聊天'}</h1>
+      {isWindows ? permissionHint && <p>{permissionHint}</p>
+        : <p>不创建工作区。{permissionHint ?? '可直接拖入文件、文件夹或图片。'}</p>}
       <div className="composer" {...composerProps}>
         <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'} workers={auto}
           disabled={sending} update={value => configure({ ...workflow, ...value })}/>
@@ -1178,7 +1181,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
           onChange={e => setDraft(e.target.value)} onKeyDown={e => sendOnEnter(e, send)} />
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
-          <AgentSelect value={agent} set={setAgent} label="聊天助手" />
+          <AgentSelect value={agent} set={setAgent} label="聊天助手" marks={isWindows} />
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认">
             <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排
           </label>
@@ -1553,8 +1556,8 @@ function App() {
           {group && <button title="编辑项目组" onClick={() => editGroup('edit')}><Pencil size={14} /></button>}
           {projects.filter(p => p.base).length >= 2 &&
             <button title="新建项目组" onClick={() => editGroup('new')}><Boxes size={15} /></button>}
-          <button title="打开项目" onClick={add}>
-            {projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
+          <button title="打开项目" aria-label="打开项目" onClick={add}>
+            {isWindows || projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
           </button>
         </div>
         <nav className="projects">

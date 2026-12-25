@@ -65,7 +65,7 @@
   & :is(.form, .settingRow) select { cursor: pointer; }
   & :is(.form, .settingRow) select:not(.taskPermission select) { min-width: 0; }
   @media (forced-colors: none) {
-    & :is(.form, .settingRow, .newChat .aselect) select:not([multiple], [size]) {
+    & :is(.form, .settingRow) select:not([multiple], [size]) {
       appearance: none;
       background-image: var(--win-chevron);
       background-repeat: no-repeat;
@@ -74,7 +74,35 @@
       text-overflow: ellipsis;
     }
     & .form .aselect { padding-right: 0; }
-    & .newChat .aselect select { padding-right: 24px; background-position: right 3px center; }
+    /* Keep native focus, type-ahead and dismissal while styling the picker itself. */
+    & .newChat .aselect {
+      position: relative; padding: 0; border-radius: var(--win-field-radius);
+      & > :first-child { position: absolute; left: 8px; pointer-events: none; }
+      &:hover, &:has(select:open) { background: var(--hover); }
+      &:has(select:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
+      & select, & select::picker(select) { appearance: base-select; }
+      & select {
+        align-items: center; gap: 8px; height: 100%; padding-inline: 32px 8px; outline: none;
+        color: var(--text); font-size: var(--win-body);
+      }
+      & select::picker-icon { content: ''; width: 14px; height: 14px; background: var(--win-chevron) center no-repeat; }
+      & select:open::picker-icon { rotate: 180deg; }
+      & select::picker(select) {
+        min-width: 174px; padding: 5px; margin-block: 5px;
+        position-area: bottom span-right; position-try: normal flip-block, flip-inline;
+        border: 1px solid var(--line); border-radius: var(--win-panel-radius);
+        box-shadow: var(--win-popup-shadow); background: var(--white); color: var(--text);
+      }
+      & option {
+        padding: 7px 10px; min-height: var(--win-control); border-radius: var(--win-item-radius);
+        background: transparent; cursor: pointer; font-weight: 400;
+      }
+      & option > span { display: inline-flex; width: 17px; }
+      & option:checked { background: var(--note); color: var(--blue); font-weight: 600; }
+      & option::checkmark { order: 1; margin-left: auto; }
+      & option:enabled:hover { background: var(--hover); }
+      & option:focus-visible { outline: 1px solid var(--win-focus-line); outline-offset: -1px; }
+    }
   }
   & :is(.form, .settingRow) :is(input, textarea, select):disabled { color: var(--sub); background-color: var(--side); cursor: default; }
   & :is(.form, .settingRow) :is(input, textarea)::placeholder { color: var(--sub); }

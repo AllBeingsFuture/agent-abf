@@ -8,7 +8,7 @@ abf is an Electron coding workbench for Apple Silicon Macs and Windows x64. It r
 
 > **Codex runs with Full Access by default on new project tasks.** It can use the network, run commands without individual approval, and read or write files outside the workspace wherever your user account has access. Use this mode only for trusted tasks. Task details and code may be sent to the services you select.
 
-1. Open abf. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
+1. Open abf. Start a standalone conversation in **新聊天**, or choose **打开项目** (**+** next to **项目** on Windows) for a trusted repository or folder.
 2. Open **设置 → Agent 管理** to sign in or check a connection. Expand the agent to see the local CLI path and adapter capabilities. Other detected CLIs are listed for reference.
 3. Select **新建任务** from the project's **…** menu in the sidebar. Check the project, branch, agent, permissions and optional commands. Press **Return** in the description field to start or **Shift + Return** for a new line. With no text or images, abf opens the workspace and waits for your first message before running setup or contacting the agent.
 4. Use the sidebar to open a session. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
