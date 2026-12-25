@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { memoryScope, type MemPalaceSettings, type MemoryEntry, type MemoryPage, type MemoryScope, type Message, type Task } from './shared.js'
+import { memoryScope, type MemPalaceSettings, type MemoryEntry, type MemoryPage, type Message, type Task } from './shared.js'
 import { atomic, clean } from './memoryCommon.js'
 import { MemoryGraph } from './memoryGraph.js'
 import { MemoryMiner } from './memoryMiner.js'
 import { MemoryTeam } from './memoryTeam.js'
 import { MemoryVectors } from './memoryVectors.js'
-import { memoryPrompt, savedMemoryPrompt, withQuotes } from './prompts.js'
+import { memoryCheckpoint, memoryPrompt, savedMemoryPrompt, withQuotes, type RecalledMemory } from './prompts.js'
 
 type MemoryLink = MemoryEntry & MemoryPage['links'][number]
 type Draft = Pick<MemoryEntry, 'wing' | 'room' | 'content' | 'kind'> & Partial<Pick<MemoryEntry, 'id' | 'source'>>
@@ -24,6 +24,18 @@ function terms(text: string) {
   return result
 }
 
+const filler = new Set(('a an the and or but is are was were be been being to of for in on at as by with from ' +
+  'this that these those it its my our your their we you me us they them what which who when where why how ' +
+  'can could would should will do does did have has had please tell about remember recall hello hi thank thanks').split(' '))
+function recallTerms(text: string) {
+  // Remove conversational framing before making Chinese bigrams. Filtering only
+  // afterwards leaves pairs spanning the boundary between filler and a topic.
+  const topic = text.replace(/你好|谢谢|请问|麻烦|能不能|可不可以|可以|请|帮我|帮忙|告诉我|一下|什么|怎么|如何|是否|是多少|多少|我们|咱们|你们|他们|我的|你的|这个|那个|这些|那些|现在|之前|还有/gu, ' ')
+  return [...new Set(terms(topic).filter(term => !filler.has(term)))].slice(0, 48)
+}
+
+const contentKey = (text: string) => text.normalize('NFKC').replace(/\s+/gu, ' ').trim()
+
 function cosine(a?: Float32Array, bytes?: Uint8Array | null) {
   if (!a || bytes?.byteLength !== a.byteLength) return 0
   const b = new Float32Array(bytes.buffer, bytes.byteOffset, a.length)
@@ -39,11 +51,18 @@ function indexTerms(text: string) {
 }
 
 function snippet(content: string, query: string) {
-  if (content.length <= 750) return content
+  if (content.length <= 750) return { content }
   const lower = content.toLowerCase()
-  const positions = [query.toLowerCase(), ...terms(query)].map(t => lower.indexOf(t))
+  const positions = [query.toLowerCase(), ...recallTerms(query)].map(t => lower.indexOf(t))
   const start = Math.max(0, (positions.find(p => p >= 0) ?? 0) - 180)
-  return content.slice(start, start + 750)
+  return { content: content.slice(start, start + 750), truncated: true }
+}
+
+function recalled(row: MemoryEntry, query: string): RecalledMemory {
+  return {
+    scope: memoryScope(row.wing), room: row.room, id: row.id, kind: row.kind,
+    source: row.source.slice(0, 200), updated: row.updated, ...snippet(row.content, query),
+  }
 }
 
 export class MemPalace {
@@ -225,31 +244,43 @@ export class MemPalace {
     }
     const vector = await this.vectors.encode(query)
     if (this.closed) return { rows: [], matches: 0, semantic: false }
-    const keys = [...new Set(terms(query).slice(0, 48))]
+    const keys = recall ? recallTerms(query) : [...new Set(terms(query))].slice(0, 48)
     const matches = new Map<string, number>()
     if (keys.length) {
       const fts = keys.map(term => '"' + term + '"').join(' OR ')
       for (const hit of this.db.prepare('SELECT id, rank FROM memory_index WHERE words MATCH ?').iterate(fts))
         matches.set(String(hit.id), -Number(hit.rank))
     }
-    const hits: { id: string; score: number; local: boolean }[] = []
+    let hits: { id: string; score: number; local: boolean; content: string }[] = []
     const candidates = this.db.prepare('SELECT id, wing, vector, instr(lower(content), lower(?)) AS exact' + table + sort)
+    const contents = this.db.prepare('SELECT content FROM memory_drawers WHERE id=?')
     const minimum = /\p{Script=Han}/u.test(query) ? 0.68 : 0.46
     for (const row of candidates.iterate(query, ...values)) {
       const id = String(row.id)
       const lexical = matches.get(id) ?? 0
       const semantic = cosine(vector, row.vector as Uint8Array | null)
       if (!row.exact && !lexical && semantic < minimum + (recall ? 0.06 : 0)) continue
-      if (recall && !row.exact && semantic < minimum && keys.length > 3 && lexical < 0.1) {
-        // FTS5 gives terms seen in most documents a tiny IDF. In a new
-        // palace multiple matching words are still useful evidence.
-        const content = this.drawer(id).content.toLowerCase()
-        if (keys.filter(term => content.includes(term)).length < 2) continue
+      // Load text only for recall candidates that passed the first filter;
+      // browsing the library does not need full documents until pagination.
+      const content = recall ? String(contents.get(id)!.content) : ''
+      if (recall && !row.exact && semantic < minimum + 0.06) {
+        // A rare word can have a high BM25 score without being enough evidence
+        // for a multi-topic request. Category names alone are not evidence.
+        const lower = content.toLowerCase()
+        if (keys.filter(term => lower.includes(term)).length < (keys.length > 3 ? 2 : 1)) continue
       }
       const score = (row.exact ? 2 : 0) + Math.log1p(lexical * 1e6) / 20 + Math.max(0, semantic)
-      hits.push({ id, score, local: recall && row.wing === wing })
+      hits.push({ id, score, local: recall && row.wing === wing, content })
     }
     hits.sort((a, b) => b.score - a.score)
+    if (recall) {
+      const unique = new Map<string, typeof hits[number]>()
+      for (const hit of hits) {
+        const key = contentKey(hit.content), previous = unique.get(key)
+        if (!previous || (hit.local && !previous.local)) unique.set(key, hit)
+      }
+      hits = [...unique.values()].sort((a, b) => b.score - a.score)
+    }
     let page = hits.slice(offset, offset + (recall ? 4 : 30))
     if (recall) {
       // Keep the strongest direct match in each scope before adding links or graph facts.
@@ -364,7 +395,7 @@ export class MemPalace {
     const first = replicas.next()
     if (first.done) return
     replicas.return?.()
-    const keys = [...new Set(terms(query).slice(0, 48))]
+    const keys = recallTerms(query)
     const vector = await this.vectors.encode(query)
     if (this.closed) return
     let score = 0,
@@ -377,7 +408,7 @@ export class MemPalace {
       if (!lower.includes(query.toLowerCase()) && lexical < Math.min(2, keys.length || 1) && semantic < 0.7) continue
       if (lexical + semantic + 1 > score) {
         score = lexical + semantic + 1
-        match = { scope: memoryScope(wing), room: 'team/' + row.label, content: snippet(content, query) }
+        match = { scope: memoryScope(wing), room: 'team/' + row.label, kind: 'team', ...snippet(content, query) }
       }
     }
     return match
@@ -389,28 +420,33 @@ export class MemPalace {
     try {
       if (!task.project) return request
       const prompt = query.slice(0, 1000)
+      if (!recallTerms(prompt).length) return request
       const { rows } = await this.search(prompt, task.project, '', true)
       if (this.closed) return request
       const snapshot = await this.sharedSnapshot(task.project, prompt)
       if (!this.settings()?.enabled || this.closed) return request
-      const direct = rows.map(row => ({ scope: memoryScope(row.wing), room: row.room, content: snippet(row.content, query) }))
-      const context: { scope: MemoryScope; room: string; content: string; relation?: string }[] = direct.slice(0, 2)
+      const direct = rows.map(row => recalled(row, prompt))
+      const context: RecalledMemory[] = direct.slice(0, 2)
       const seen = new Set(rows.map(row => row.id))
       for (const row of rows.slice(0, 2)) {
         const related = this.related(row.id).filter(item => !item.ended && !seen.has(item.id))
         const neighbor = related.find(item => item.wing === task.project) ?? related.find(item => item.wing === 'global')
         if (neighbor) {
           context.push({
-            scope: memoryScope(neighbor.wing), room: neighbor.room,
-            content: snippet(neighbor.content, query), relation: neighbor.label,
+            ...recalled(neighbor, prompt), relation: neighbor.label,
           })
           seen.add(neighbor.id)
         }
       }
       context.push(...direct.slice(2))
-      const extra = this.graph.recall(task.project, prompt)
+      const extra: RecalledMemory[] = this.graph.recall(task.project, prompt)
       if (snapshot) extra.unshift(snapshot)
-      const selected = [...context.slice(0, 2), ...extra, ...context.slice(2)].slice(0, 4)
+      const unique = new Map<string, RecalledMemory>()
+      for (const item of [...context.slice(0, 2), ...extra, ...context.slice(2)]) {
+        const key = contentKey(item.content), previous = unique.get(key)
+        if (!previous || (previous.scope === 'global' && item.scope !== 'global')) unique.set(key, item)
+      }
+      const selected = [...unique.values()].slice(0, 4)
       selected.sort((a, b) => Number(a.scope === 'global') - Number(b.scope === 'global'))
       return memoryPrompt(selected, request)
     } catch {
@@ -440,7 +476,7 @@ export class MemPalace {
         room: 'chat',
         kind: 'checkpoint',
         source: task.title,
-        content: question.slice(0, 8000) + '\n\n' + answer.slice(0, 22000),
+        content: memoryCheckpoint(question, answer),
       },
       () => !!this.settings()?.enabled && !!this.settings()?.autoSave,
     )
