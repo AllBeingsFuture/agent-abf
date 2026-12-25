@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, CircleAlert, Copy } from 'lucide-react'
-import Markdown from 'react-markdown'
+import Markdown, { type Components } from 'react-markdown'
+import { isWindows } from './platform'
 import remarkGfm from 'remark-gfm'
 import { mediaKind, replyFileAction, replyTarget } from '../desktop/replyLinks'
 
@@ -39,7 +40,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 function Link({ href, children, image }: { href?: string; children: ReactNode; image?: boolean }) {
   const open = useContext(OpenLink)
-  const target = replyTarget(href)
+  const target = replyTarget(href, isWindows)
   if (!href || !open || !target) return <span>{children}</span>
   const action = target.path !== undefined ? replyFileAction(target.path) : mediaKind(new URL(target.url).pathname)
   const media = action === 'image' || action === 'video' || (image && action !== 'run')
@@ -53,10 +54,15 @@ function Link({ href, children, image }: { href?: string; children: ReactNode; i
   </a>
 }
 
+const readingBlocks: Components = isWindows ? {
+  table: ({ children }) => <div className="replyTable"><table>{children}</table></div>,
+} : {}
+
 export default function ReplyContent({ text, openLink }: { text: string; openLink: (href: string) => void }) {
   return <OpenLink value={openLink}>
-    <Markdown remarkPlugins={[remarkGfm]} urlTransform={url => replyTarget(url) ? url : ''} components={{
+    <Markdown remarkPlugins={[remarkGfm]} urlTransform={url => replyTarget(url, isWindows) ? url : ''} components={{
       pre: CodeBlock,
+      ...readingBlocks,
       // Let the user open an image explicitly, without fetching remote content.
       img: ({ src, alt }) => <Link image href={typeof src === 'string' ? src : undefined}>{alt || '查看图片'}</Link>,
       a: ({ href, children }) => <Link href={href}>{children}</Link>,

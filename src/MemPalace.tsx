@@ -4,7 +4,9 @@ import { memoryScope, type MemoryEntry, type MemoryPage, type MemoryScope, type 
 import { MemoryGraph } from './MemoryGraph'
 import { MemoryMining } from './MemoryMining'
 import { MemoryTeam } from './MemoryTeam'
+import { composing, isWindows, metaGap } from './platform'
 import './memory.css'
+import './windows-memory.css'
 
 type Props = {
   onTask: (project: string, text: string) => void
@@ -29,6 +31,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
   const [target, bind] = useState(project?.id || 'chat')
   const [source, attach] = useState<MemoryEntry>()
   function open(next: Panel, row?: MemoryEntry) {
+    if (isWindows) { select([]); confirm(false); name(''); report('') }
     if (row) bind(row.wing)
     else if (panel === 'library' && wing) bind(wing)
     if (next === 'library') refresh(n => n + 1)
@@ -58,6 +61,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
   ))
   const action = (action: string, data = {}) => call('memPalace', { ...data, action })
   const reset = () => {
+    if (isWindows) { select([]); name('') }
     skip(0)
     expand('')
     confirm(false)
@@ -123,9 +127,13 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
       <div className="settingRow">
         <div>
           <h3>启用本地记忆</h3>
-          <p>发送“记住：…”保存到全局记忆，所有项目和独立聊天都可引用。个人偏好可用这个口令。</p>
-          <p>发送“项目记住：…”或点击消息旁的保存按钮，只存到当前项目。在独立聊天中使用时，只在独立聊天之间共享。</p>
-          <p>abf 优先将当前范围的相关记忆提供给模型，再补充全局记忆。向量检索在本机运行，关闭后保留数据。</p>
+          {isWindows ? <p>{enabled
+            ? '“记住：”保存为全局记忆。“项目记住：”或消息旁的保存按钮只存到当前项目；在独立聊天中使用时，仅在独立聊天之间共享。'
+            : '已暂停引用和共享连接，原有记忆仍保存在本机'}</p> : <>
+            <p>发送“记住：…”保存到全局记忆，所有项目和独立聊天都可引用。个人偏好可用这个口令。</p>
+            <p>发送“项目记住：…”或点击消息旁的保存按钮，只存到当前项目。在独立聊天中使用时，只在独立聊天之间共享。</p>
+            <p>abf 优先将当前范围的相关记忆提供给模型，再补充全局记忆。向量检索在本机运行，关闭后保留数据。</p>
+          </>}
         </div>
         <input
           type="checkbox"
@@ -138,7 +146,8 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
       <div className="settingRow">
         <div>
           <h3>自动保存问答</h3>
-          <p>按当前项目或独立聊天分别保存用户消息和最终回复，可能包含敏感信息。不会保存工具输出。删除会话不会删除已存记忆。</p>
+          <p>{isWindows ? '按项目或独立聊天保存提问和最终回复，可能含隐私。删除会话后记忆仍保留'
+            : '按当前项目或独立聊天分别保存用户消息和最终回复，可能包含敏感信息。不会保存工具输出。删除会话不会删除已存记忆。'}</p>
         </div>
         <input
           type="checkbox"
@@ -149,7 +158,16 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
           onChange={e => action('settings', { enabled, autoSave: e.target.checked })}
         />
       </div>
-      <section className="memoryLibrary">
+      <section className="memoryLibrary" onKeyDown={e => {
+        if (!isWindows || panel !== 'library' || e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return
+        if (draft || deleting || selected.length || query) {
+          e.preventDefault()
+          if (draft) return
+          if (deleting) confirm(false)
+          else if (selected.length) select([])
+          else { search(''); reset() }
+        }
+      }}>
         <div className="memoryBar mpTabs">
           {(Object.keys(panels) as Panel[]).map(key => (
             <button key={key} aria-pressed={panel === key} disabled={!!draft} onClick={() => open(key)}>
@@ -188,7 +206,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
           <>
             <div className="memoryBar">
               <h3>记忆库</h3>
-              <span>{page && page.total + ' 条 · ' + page.indexed + ' 条已向量化'}</span>
+              <span>{page && page.total + ' 条' + metaGap + page.indexed + ' 条已向量化'}</span>
               <button className="secondary" disabled={!!draft} onClick={() => file.current?.click()}>
                 <FileUp />
                 导入文本
@@ -272,7 +290,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
                 />
                 <div className="memoryBar">
                   <span>
-                    {draft.source && draft.source + ' · '}
+                    {draft.source && draft.source + metaGap}
                     {draft.content.length} / 32000
                   </span>
                   <button type="button" disabled={busy} onClick={() => edit(undefined)}>
@@ -326,7 +344,7 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
             </div>
             <div role="status">
               {notice ||
-                (query && page ? page.matches + ' 条匹配 · ' + (page.semantic ? '混合检索' : '关键词检索') : '')}
+                (query && page ? page.matches + ' 条匹配' + metaGap + (page.semantic ? '混合检索' : '关键词检索') : '')}
             </div>
             {selected.length > 0 && (
               <div className="memoryBar memorySelect">
@@ -387,10 +405,10 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
                     }}
                   />
                   <span>
-                    {scopes.find(s => s.id === row.wing)?.name || '已移除项目'} · {row.room} · {kinds[row.kind]} ·{' '}
+                    {scopes.find(s => s.id === row.wing)?.name || '已移除项目'}{metaGap}{row.room}{metaGap}{kinds[row.kind]}{metaGap}
                     {new Date(row.updated).toLocaleDateString()}
-                    {row.ended ? ' · 已失效' : ''}
-                    {row.source && ' · ' + row.source}
+                    {row.ended ? metaGap + '已失效' : ''}
+                    {row.source && metaGap + row.source}
                   </span>
                   {page.links.some(l => l.a === row.id || l.b === row.id) && <Link2 size={14} />}
                   <button title="编辑记忆" disabled={!!draft || !!row.ended} onClick={() => edit(row)}>

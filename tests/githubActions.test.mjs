@@ -1,6 +1,7 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getRun, jobLog, listRuns, runJobs } from '../build/githubActions.js'
@@ -13,7 +14,7 @@ function fixture(ctx) {
     process.env.PATH = path
     rmSync(cwd, { recursive: true, force: true })
   })
-  writeFileSync(join(cwd, 'gh'), `#!/usr/bin/env node
+  writeCli(join(cwd, 'gh'), `#!/usr/bin/env node
     const assert = require('node:assert/strict')
     assert.deepEqual(process.argv.slice(2, 7), ['api', '--hostname', 'github.com', '--method', 'GET'])
     const endpoint = new URL(process.argv.at(-1), 'https://api.github.com')
@@ -52,7 +53,7 @@ function fixture(ctx) {
       console.log('last step')
     } else throw Error('Unexpected request')
   `, { mode: 0o755 })
-  process.env.PATH = cwd + ':' + path
+  process.env.PATH = ghPath(cwd)
   return cwd
 }
 

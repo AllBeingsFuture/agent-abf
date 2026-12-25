@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { cliPath, discover, macPath } from '../build/discovery.js'
+import { executable, writeCli } from './cli-fixture.mjs'
+import { cliPath, discover, macPath, unixSearchPath } from '../build/discovery.js'
 
 function fixture(ctx) {
   const home = mkdtempSync(join(tmpdir(), 'relay cli-'))
@@ -11,6 +12,7 @@ function fixture(ctx) {
   const file = (part, content, mode = 0o755) => {
     const path = join(home, part)
     mkdirSync(dirname(path), { recursive: true })
+    if (content.startsWith('#!')) return writeCli(path, content, { mode })
     writeFileSync(path, content, { mode })
     return path
   }
@@ -41,17 +43,49 @@ if [ "$1" = --version ]; then echo '2.4.6 (Claude Code)'; else echo '{"loggedIn"
 test('NVM default precedes higher versions, PATH and overrides take priority', (ctx) => {
   const { home, file } = fixture(ctx)
   file('.nvm/alias/default', '20')
-  const preferred = file('.nvm/versions/node/v20.1.0/bin/codex', '')
-  file('.nvm/versions/node/v24.0.0/bin/codex', '')
-  const other = file('bin/codex', '')
-  const path = macPath(home, { PATH: 'relative:' + home + '/node_modules/.bin' })
-  const dirs = path.split(':').filter((d) => d.startsWith(home))
-  assert.ok(!path.includes('relative') && !path.includes('node_modules/.bin'))
-  assert.equal(cliPath('codex', dirs.join(':'), home, {}), preferred)
-  const full = dirname(other) + ':' + path
+  const preferred = file(executable('.nvm/versions/node/v20.1.0/bin/codex'), '')
+  file(executable('.nvm/versions/node/v24.0.0/bin/codex'), '')
+  const other = file(executable('bin/codex'), '')
+  const search = process.platform === 'win32' ? unixSearchPath : macPath
+  const path = search(home, { PATH: 'relative' + delimiter + join(home, 'node_modules/.bin') })
+  const dirs = path.split(delimiter).filter((d) => d.startsWith(home))
+  assert.ok(!path.includes('relative') && !path.includes(join('node_modules', '.bin')))
+  assert.equal(cliPath('codex', dirs.join(delimiter), home, {}), preferred)
+  const full = dirname(other) + delimiter + path
   assert.equal(cliPath('codex', full, home, {}), other)
   assert.equal(cliPath('codex', full, home, { CODEX_PATH: preferred }), preferred)
   assert.equal(cliPath('arbitrary', full, home, {}), undefined)
+})
+
+if (process.platform === 'win32') test('Windows keeps PATH executables ahead of the user bin and ignores project shims', ctx => {
+  const { home, file } = fixture(ctx)
+  const local = file('.local/bin/codex.exe', '')
+  const other = file('bin/codex.exe', '')
+  const path = macPath(home, { PATH: ['relative', join(home, 'node_modules/.bin'), dirname(other)].join(';') })
+  assert.deepEqual(path.split(';'), [dirname(other), dirname(local)])
+  assert.equal(cliPath('codex', path, home, {}), other)
+  assert.equal(cliPath('codex', path, home, { CODEX_PATH: local }), local)
+})
+
+if (process.platform === 'win32') for (const ext of ['cmd', 'ps1']) test(`Codex npm .${ext} installation is probed before a later exe`, async ctx => {
+  const { home, file } = fixture(ctx)
+  const prefix = join(home, 'global npm')
+  const shim = file(`global npm/codex.${ext}`, 'not a native executable')
+  const entry = join(prefix, 'node_modules/@openai/codex/bin/codex.js')
+  mkdirSync(dirname(entry), { recursive: true })
+  writeFileSync(entry, `#!/usr/bin/env node
+if (process.argv[2] === '--version') console.log('codex-cli 1.2.3')
+else if (process.argv.slice(2).join(' ') === 'login status') console.log('Logged in')`)
+  const other = file('later/codex.exe', '')
+  const path = [prefix, dirname(other), dirname(process.execPath)].join(delimiter)
+  assert.equal(cliPath('codex', path, home, {}), entry)
+  assert.equal(cliPath('codex', path, home, { CODEX_PATH: shim }), entry)
+  assert.equal(cliPath('codex', path, home, { CODEX_PATH: other }), other)
+  const [codex] = await discover(path, home, {})
+  assert.equal(codex.version, '1.2.3')
+  assert.equal(codex.auth, 'in')
+  rmSync(shim)
+  assert.equal(cliPath('codex', path, home, {}), other)
 })
 
 test('unknown login output never implies authenticated', async (ctx) => {
@@ -94,7 +128,7 @@ test('short CLI names only suggest paths', async ctx => {
   for (const short of ['dsh', 'fx', 'kilo']) file(short, '#!/bin/sh\n/usr/bin/touch "' + marker + '"')
   const scan = await discover(home, home, {})
   assert.deepEqual(scan.map(c => [c.path, c.unverified]), [
-    [join(home, 'kilo'), true], [join(home, 'dsh'), true], [join(home, 'fx'), true],
+    [executable(join(home, 'kilo')), true], [executable(join(home, 'dsh')), true], [executable(join(home, 'fx')), true],
   ])
   assert.equal(existsSync(marker), false)
   const defaultPath = file('kilocode', '#!/bin/sh\necho 7.7.5')

@@ -52,7 +52,7 @@ test('extension manager rejects traversal and linked files or directories', (t) 
 
 function userHome(t) {
   const home = project(t).path
-  for (const key of ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) {
+  for (const key of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) {
     const original = process.env[key]
     t.after(() => {
       if (original == null) delete process.env[key]
@@ -60,6 +60,7 @@ function userHome(t) {
     })
   }
   process.env.HOME = home
+  if (process.platform === 'win32') process.env.USERPROFILE = home
   delete process.env.CODEX_HOME
   delete process.env.CLAUDE_CONFIG_DIR
   assert.equal(homedir(), home)
@@ -71,9 +72,10 @@ const saveGlobal = (path, text, version = '') => globalConfig({ action: 'save', 
 
 test('desktop settings manage global skills without projects and isolate matching project skills', async t => {
   const home = userHome(t)
+  let e
+  t.after(() => { e?.shutdown(); e?.db.close() })
   const dir = project(t).path
-  const e = new Engine(dir, dir, process.execPath, () => {})
-  t.after(() => { e.shutdown(); e.db.close() })
+  e = new Engine(dir, dir, process.execPath, () => {})
   const path = '.agents/skills/review/SKILL.md'
   const save = { action: 'save', scope: 'global', version: '', path, text: 'global', confirmed: true }
   await assert.rejects(e.command('extensions', save), /应用设置/)

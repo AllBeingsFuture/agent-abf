@@ -2,6 +2,8 @@ import { MobileService, vault } from './mobile/service.js'
 import { Engine } from './engine.js'
 import { pendingStops } from './children.js'
 import { PreviewAgent } from './previewAgent.js'
+import { windowSize } from './windowSize.js'
+import { Menu, screen } from 'electron'
 import { tickSchedules } from './schedules.js'
 import { pollGitHub } from './githubObserver.js'
 import { pollIntake } from './githubIntake.js'
@@ -9,17 +11,19 @@ import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
 import { replyFileAction, replyTarget, type ReplyFile, type ReplyMedia } from './replyLinks.js'
+import { workspaceReplyPath } from './files.js'
 import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences, safeStorage, powerSaveBlocker } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync } from 'node:fs'
 process.umask(0o077)
 const root = app.getAppPath()
 const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
+const windows = process.platform === 'win32'
 const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
@@ -34,6 +38,7 @@ let previews: Previews
 let lock: DatabaseSync
 let quitting = false
 app.setName('abf')
+if (windows) app.setAppUserModelId('local.abf.relay')
 if (!app.isPackaged && process.env.RELAY_DATA) app.setPath('userData', process.env.RELAY_DATA)
 else if (!app.commandLine.hasSwitch('user-data-dir')) {
   // Reuse existing installations without moving their databases or workspaces.
@@ -49,13 +54,12 @@ function show() {
   }
   win = new BrowserWindow({
     icon: appIcon,
-    width: 1030,
-    height: 650,
+    ...windowSize(windows ? screen.getPrimaryDisplay().workAreaSize : undefined),
     center: true,
-    minWidth: 1030,
-    minHeight: 650,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 19, y: 20 },
+    titleBarStyle: windows ? 'hidden' : 'hiddenInset',
+    ...(windows
+      ? { titleBarOverlay: { color: '#f3f5fa', symbolColor: '#24252a', height: 40 }, autoHideMenuBar: true }
+      : { trafficLightPosition: { x: 19, y: 20 } }),
     backgroundColor: '#f7f8fa',
     show: false,
     webPreferences: {
@@ -66,6 +70,7 @@ function show() {
       webviewTag: false,
     },
   })
+  if (windows) win.setMenuBarVisibility(false)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   const appUrl = pathToFileURL(index).href
@@ -129,26 +134,43 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       : { title: '导入 MemPalace 知识图谱', properties: ['openFile'], filters: [{ name: 'SQLite', extensions: ['db','sqlite','sqlite3'] }] })
     return result.canceled ? null : send(op, { ...d, path: result.filePaths[0] })
   }
+  if (windows && op === 'windowMenu') {
+    Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 40 })
+    return
+  }
+  if (op === 'windowTheme') {
+    if (d?.theme !== 'light' && d?.theme !== 'dark') throw Error('无效的窗口主题。')
+    if (windows) win.setTitleBarOverlay(d.theme === 'dark'
+      ? { color: '#191c23', symbolColor: '#e8e8ed' }
+      : { color: '#f3f5fa', symbolColor: '#24252a' })
+    return
+  }
   if (op === 'testNotification') {
     const settings = engine.state.notifications
     if (settings?.enabled === false) throw Error('请先开启任务完成通知。')
     return sendNotification('测试通知', '任务完成时会在这里显示会话标题。', settings?.sound !== false, activateNotification)
   }
-  if (op === 'openNotificationSettings')
-    return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+  if (op === 'openNotificationSettings') {
+    if (windows) return shell.openExternal('ms-settings:notifications')
+    if (process.platform === 'darwin')
+      return shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+    throw Error('请在系统设置中打开通知设置。')
+  }
   if (op === 'preview') return previews.command(win, d)
   if (op === 'speech') return speech.command(d, frame => e.senderFrame?.send('relay:speech', d.id, frame))
   if (op === 'openReplyLink') {
     const task = engine.task(d.id)
-    const target = replyTarget(d.href)
+    const target = replyTarget(d.href, windows)
     if (!target) throw Error('不支持此链接。')
     if (target.url !== undefined) return shell.openExternal(target.url)
     if (!task.cwd) throw Error('当前会话的工作区不可用。')
-    const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
+    const path = workspaceReplyPath(task.cwd, target.path)
     const { full, directory, size, mtimeMs } = await send('replyPath', { id: task.id, path }).catch(() => {
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
-    const action = d.quickLook ? 'quickLook' : replyFileAction(path, directory)
+    const kind = replyFileAction(path, directory)
+    const openMedia = process.platform !== 'darwin' && (kind === 'image' || kind === 'video')
+    const action = d.quickLook ? (openMedia ? 'open' : 'quickLook') : kind
     if (action === 'image' || action === 'video')
       return { kind: action, path, src: pathToFileURL(full).href } satisfies ReplyMedia
     if (action === 'open' || action === 'run') {

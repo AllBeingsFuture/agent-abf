@@ -8,11 +8,15 @@
   "type": "module",
   "main": "build/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.desktop.json && tsc --noEmit -p tsconfig.json && vite build --base=./",
+    "build": "node scripts/build-windows-job.mjs && tsc -p tsconfig.desktop.json && tsc --noEmit -p tsconfig.json && vite build --base=./",
     "start": "npm run build && node scripts/bundle-mempalace.mjs && node scripts/prepare-electron.mjs && electron .",
     "test": "npm run build && node --test tests/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "package:win": "npm run package -- --win",
+    "icon:win": "electron scripts/windows-icon.cjs",
+    "test:windows": "npm run build && node scripts/windows-smoke.mjs && node scripts/windows-workspace-smoke.mjs && node scripts/windows-team-smoke.mjs && node scripts/windows-usage-smoke.mjs && node scripts/windows-memory-smoke.mjs",
+    "test:windows-upgrade": "node scripts/windows-upgrade-smoke.cjs",
+    "test:windows-shortcuts": "electron scripts/windows-shortcuts-smoke.cjs",
     "install:mac": "npm run package -- --install",
     "test:ui": "npm run build && node scripts/smoke.mjs && node scripts/preview-smoke.mjs && node scripts/github-smoke.mjs && node scripts/workbench-smoke.mjs && node scripts/workflows-smoke.mjs && node scripts/integrations-smoke.mjs"
   },

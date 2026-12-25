@@ -2,22 +2,33 @@ import { existsSync, mkdirSync, cpSync, readdirSync, symlinkSync, writeFileSync 
 import { join, resolve } from 'node:path'
 import electron from 'electron'
 import { _electron } from 'playwright-core'
+import assert from 'node:assert/strict'
 import { offline } from '../tests/offline.mjs'
 
-export async function launch(dir, env = {}, args = [], { notifications = false } = {}) {
+export function checkWindowSize({ area, size }) {
+  if (process.platform !== 'win32') return assert.deepEqual(size, [1030, 650])
+  const width = Math.min(area.width - 16, 1180)
+  const height = Math.min(area.height - 16, 780)
+  assert.ok(size[0] <= area.width && size[1] <= area.height, 'Window must fit the work area')
+  // A 125% display can add up to 5 DIP to the native frame at startup.
+  assert.ok(Math.abs(size[0] - width) <= 8 && Math.abs(size[1] - height) <= 8)
+}
+
+export async function launch(dir, env = {}, args = [], { notifications = false, scaleFactor } = {}) {
   const root = offline(dir, args)
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'abf-test', type: 'module', main: 'build/main.js' }))
   cpSync('dist', join(root, 'dist'), { recursive: true })
   mkdirSync(join(root, 'build'), { recursive: true })
-  for (const file of readdirSync('desktop').filter(name => /\.c?ts$/.test(name) && !name.endsWith('.d.ts'))) {
+  for (const file of readdirSync('desktop', { recursive: true }).filter(name => /\.c?ts$/.test(name) && !name.endsWith('.d.ts'))) {
     const output = file.replace(/\.(c?)ts$/, '.$1js')
     cpSync(join('build', output), join(root, 'build', output))
   }
-  for (const name of ['smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'ignore', 'fflate', 'saxes', 'rtf-parser', 'unpdf', 'selfsigned', '@agentclientprotocol/sdk', 'codex-live-compact'])
-    if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), 'dir')
+  if (process.platform === 'win32') cpSync('build/abf-job.exe', join(root, 'build/abf-job.exe'))
+  for (const name of ['qrcode', 'ws', 'smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'diff', 'ignore', 'fflate', 'saxes', 'rtf-parser', 'unpdf', 'selfsigned', '@agentclientprotocol/sdk', 'codex-live-compact'])
+    if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), process.platform === 'win32' ? 'junction' : 'dir')
   const app = await _electron.launch({
     executablePath: electron,
-    args: [root],
+    args: scaleFactor ? ['--force-device-scale-factor=' + scaleFactor, root] : [root],
     env: { ...process.env, ...env, RELAY_DATA: dir },
     timeout: 20000,
   })

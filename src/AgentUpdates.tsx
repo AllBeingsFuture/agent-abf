@@ -1,33 +1,39 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Circle, CircleCheck, CircleDot } from 'lucide-react'
 import type { Task } from '../desktop/shared'
+import { isWindows } from './platform'
 import './agent-updates.css'
 
-function Steps({ steps }: { steps: Task['progress'] }) {
+function Steps({ steps, active }: { steps: Task['progress']; active?: boolean }) {
   if (!steps?.length) return null
   const done = steps.filter(s => s.status === 'completed').length
-  const current = steps.find(s => s.status === 'in_progress')
-  return <details className="agentPlan">
+  const current = !isWindows && steps.find(s => s.status === 'in_progress')
+  return <details className="agentPlan" open={active}>
     <summary>
-      执行计划 · {done}/{steps.length}
+      执行计划{isWindows ? <small>{done}/{steps.length}</small> : ` · ${done}/${steps.length}`}
       {current && <span title={current.content}>{current.content}</span>}
     </summary>
     <progress max={steps.length} value={done} aria-label="已完成步骤" />
     <ol>{steps.map((step, i) => {
-      const Icon = step.status === 'completed' ? CircleCheck : step.status === 'in_progress' ? CircleDot : Circle
-      return <li key={i} className={step.status} title={step.priority === 'high' ? '高优先级' : undefined}>
+      // A stopped agent can leave its last step marked in progress.
+      const status = isWindows && !active && step.status === 'in_progress' ? 'pending' : step.status
+      const Icon = status === 'completed' ? CircleCheck : status === 'in_progress' ? CircleDot : Circle
+      return <li key={i} className={status} title={step.priority === 'high' ? '高优先级' : undefined}>
         <Icon size={14} />{step.content}
       </li>
     })}</ol>
   </details>
 }
 
-export function AgentProgress({ task }: { task: Pick<Task, 'progress' | 'plans'> }) {
+export function AgentProgress({ task, expandCurrent }: {
+  task: Pick<Task, 'progress' | 'plans'>; expandCurrent?: boolean
+}) {
+  const current = expandCurrent && !task.progress?.length && task.plans?.findLast(p => p.entries?.length)
   return <>
-    <Steps steps={task.progress}/>
+    <Steps steps={task.progress} active={expandCurrent}/>
     {task.plans?.map(p => p.text ? <details key={p.id} className="agentPlan">
       <summary>执行计划</summary><div className="planText">{p.text}</div>
-    </details> : <Steps key={p.id} steps={p.entries}/>)}
+    </details> : <Steps key={p.id} steps={p.entries} active={p === current}/>)}
   </>
 }
 
@@ -39,8 +45,8 @@ export function AgentHints({ task, insert }: {
       <b>{n.title}</b>{n.description && <div>{n.description}</div>}
     </aside>)}
     {insert && !!task.suggestions?.length && <div className="agentHints">
-      <small>Agent 建议 · 点选加入草稿</small>
-      {task.suggestions.map((text, i) => <button key={i} title={text} onClick={() => insert(text)}>{text}</button>)}
+      {!isWindows && <small>Agent 建议 · 点选加入草稿</small>}
+      {task.suggestions.map((text, i) => <button key={i} title={isWindows ? `添加到草稿：${text}` : text} onClick={() => insert(text)}>{text}</button>)}
     </div>}
   </>
 }

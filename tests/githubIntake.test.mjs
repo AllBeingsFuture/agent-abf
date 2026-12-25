@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -24,14 +25,14 @@ function fixture(ctx) {
   git('init', '-q')
   git('remote', 'add', 'origin', 'git@github.com:test/app.git')
   const previous = process.env.PATH
-  process.env.PATH = dir + ':' + previous
+  process.env.PATH = ghPath(dir)
   const engine = new Engine(dir, process.cwd(), process.execPath, () => {})
   const project = { id: 'p', path, base: 'main', name: 'sample',
     workflow: { executor: 'claude', codexMode: 'agent-full-access', testCommand: 'echo test', autoCI: true } }
   engine.state.projects.push(project)
   engine.connect = async () => assert.fail('intake must never call the Agent')
   const file = name => join(path, name)
-  writeFileSync(join(dir, 'gh'), '#!/bin/sh\necho "$*" >> calls\n[ ! -f fail ] || exit 1\n[ ! -f slow ] || sleep 0.2\ncat response\n', { mode: 0o755 })
+  writeCli(join(dir, 'gh'), '#!/bin/sh\necho "$*" >> calls\n[ ! -f fail ] || exit 1\n[ ! -f slow ] || sleep 0.2\ncat response\n', { mode: 0o755 })
   ctx.after(() => {
     engine.shutdown()
     engine.db.close()

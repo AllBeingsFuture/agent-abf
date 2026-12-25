@@ -64,7 +64,7 @@ export function useDictation(input: RefObject<HTMLTextAreaElement | null>, set: 
     try {
       const status = await window.relay.call<SpeechStatus>('speech', { action: 'status' })
       if (signal.aborted) return
-      if (!status.configured[status.input]) throw Error('请先在「设置 → 语音」中填写语音转文字的 API Key。')
+      if (!status.configured[status.input]) throw Error('请先在「设置 → 通用 → 语音」中填写语音转文字的 API Key。')
       const finish = await startRecording(signal, () => fail(Error('麦克风已断开或录音被中断。')))
       if (signal.aborted) return
       setPhase('recording')

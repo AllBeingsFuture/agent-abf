@@ -1266,7 +1266,7 @@ pre,
   font-size: 13px;
 }
 @position-try --tools-at-top {
-  top: 8px;
+  top: calc(var(--titlebar-height, 0px) + 8px);
   bottom: auto;
 }
 #composerTools strong {

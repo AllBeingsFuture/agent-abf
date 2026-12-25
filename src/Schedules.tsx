@@ -1,3 +1,4 @@
+import { isWindows, metaGap } from './platform'
 import { drafts, reportPrompt } from './prompts'
 import { useState } from 'react'
 import { CalendarClock, Plus, GitPullRequest, CircleDot, FileText, Play } from 'lucide-react'
@@ -31,7 +32,7 @@ function upcoming(draft: Draft) {
   if (!draft.time) return '请选择时间'
   if (draft.day === -3 && !draft.weekdays?.length) return '请至少选择一天'
   const next = nextRun({ ...draft, zone: draft.fixedZone ? draft.zone : localZone() }, Date.now())
-  return '下次预计 ' + when(next) + '（Mac 本地时间）'
+  return '下次预计 ' + when(next) + (isWindows ? '（本地时间）' : '（Mac 本地时间）')
 }
 
 export function Schedules({ state, call, open }: Props) {
@@ -126,7 +127,7 @@ export function Schedules({ state, call, open }: Props) {
           <label>时区
             <select aria-label="时区" value={draft.fixedZone ? draft.zone : ''} onChange={e =>
               setDraft({ ...draft, zone: e.target.value || localZone(), fixedZone: !!e.target.value })}>
-              <option value="">跟随 Mac · {localZone()}</option>
+              <option value="">{isWindows ? '跟随系统' : '跟随 Mac'}{metaGap}{localZone()}</option>
               {[...new Set([...zones, draft.zone])].map(zone => <option key={zone}>{zone}</option>)}
             </select>
           </label>
@@ -176,8 +177,8 @@ export function Schedules({ state, call, open }: Props) {
               <button disabled={busy} onClick={() => { setDeleting(item.id); setRun('') }}>删除</button>
             </>}
           </div>
-          <p>{state.projects.find(p => p.id === item.project)?.name ?? '项目不可用'} · {agent?.name ?? '请编辑日程并重新选择 Agent'} · {frequency(item)} {item.time} {item.fixedZone ? item.zone : '本地时间'}
-            {item.continueLast && ' · 沿用会话'}{item.readOnly && ' · 报告模式'} · {item.enabled ? '本地下次 ' + when(item.next) : '已暂停'}</p>
+          <p>{state.projects.find(p => p.id === item.project)?.name ?? '项目不可用'}{metaGap}{agent?.name ?? '请编辑日程并重新选择 Agent'}{metaGap}{frequency(item)} {item.time} {item.fixedZone ? item.zone : '本地时间'}
+            {item.continueLast && metaGap + '沿用会话'}{item.readOnly && metaGap + '报告模式'}{metaGap}{item.enabled ? '本地下次 ' + when(item.next) : '已暂停'}</p>
           {run === item.id && <div className="row scheduleConfirm">
             <span className="spacer">运行一次可能消耗额度，原定时设置保持不变。</span>
             <button disabled={busy} onClick={() => setRun('')}>取消</button>
@@ -189,12 +190,12 @@ export function Schedules({ state, call, open }: Props) {
             <button className="secondary" disabled={busy} onClick={() => change('delete', {id:item.id})}>确认删除</button>
           </div>}
           {!!item.history.length && <details>
-            <summary>执行记录 · {item.history.length}</summary>
+            <summary>执行记录{metaGap}{item.history.length}</summary>
             {item.history.map((run, index) => {
               const task = state.tasks.find(t => t.id === run.task)
               return <div key={run.at + '-' + index} className="row muted">
                 {when(run.at)} {run.manual && '手动'} {run.continued && '续接'}
-                {task ? <button disabled={!open || !!task.archived} onClick={() => open?.(task)}>AG-{task.seq} · {phases[run.phase ?? task.phase]}</button> : run.note ?? '会话已删除'}
+                {task ? <button disabled={!open || !!task.archived} onClick={() => open?.(task)}>AG-{task.seq}{metaGap}{phases[run.phase ?? task.phase]}</button> : run.note ?? '会话已删除'}
               </div>
             })}
           </details>}

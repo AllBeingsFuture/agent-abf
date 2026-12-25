@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
@@ -27,7 +28,7 @@ async function fake(ctx) {
   const writes = () => readFileSync(join(path, 'writes'), 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x))
   settings({})
   writeFileSync(join(path, 'writes'), '')
-  writeFileSync(join(path, 'gh'), `#!/usr/bin/env node
+  writeCli(join(path, 'gh'), `#!/usr/bin/env node
     const assert = require('node:assert/strict')
     const fs = require('node:fs')
     assert.deepEqual(process.argv.slice(2), ['api', '--hostname', 'github.com', '--method', 'POST',
@@ -53,7 +54,7 @@ async function fake(ctx) {
       console.log(JSON.stringify({ data: { result } }))
     }
   `, { mode: 0o755 })
-  process.env.PATH = path + ':' + process.env.PATH
+  process.env.PATH = ghPath(path)
   process.env.GH_TOKEN = 'invalid-test-placeholder'
   return { settings, writes, send: d => githubWrite(project, d) }
 }

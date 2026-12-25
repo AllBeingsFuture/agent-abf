@@ -63,9 +63,11 @@ export type UserMessage = { mobileLimit?: import('./mobile/access.js').Limit; qu
 export type TeamMessage = { sender: number; id: string; text: string }
 export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
+export type QueuedMessage = UserMessage & { draftText?: string; remote?: boolean }
 export type Message = {
   mobileLimit?: import('./mobile/access.js').Limit
   memorySaved?: { scope: MemoryScope; duplicate: boolean }
+  draftText?: string // Cancelled desktop follow-up, never an instruction to replay.
   quotes?: string[]
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
@@ -137,7 +139,7 @@ export type Task = {
   start: string
   pending: string
   pendingImages?: StoredImage[]
-  outbox?: UserMessage[]
+  outbox?: QueuedMessage[]
   teamInbox?: TeamMessage[]
   session?: string
   sessionPolicyVersion?: number
@@ -217,6 +219,7 @@ export type Probe = {
 export type Bridge = {
   mobileAvailable?: boolean
   getPathForFile: (file: File) => string
+  platform: string
   onSpeech: (f: (id: string, pcm: Uint8Array) => void) => () => void
   onPreview: (f: (id: string, origin: string) => void) => () => void
   call: <T = any>(op: string, data?: any) => Promise<T>

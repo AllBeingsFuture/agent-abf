@@ -11,16 +11,31 @@ import type { LiveCompactSettings, LiveCompactStatus } from './shared.js'
 const hookFile = fileURLToPath(new URL('./liveCompactHook.js', import.meta.url))
 const serverFile = fileURLToPath(import.meta.resolve('codex-live-compact/src/mcp-server.js'))
 const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostModelRequest', 'PreCompact', 'PostCompact']
-export const compactCommand = (...args: string[]) =>
-  ['/usr/bin/env', 'ELECTRON_RUN_AS_NODE=1', ...args].map(value => "'" + value.replaceAll("'", "'\\''") + "'").join(' ')
+const windows = process.platform === 'win32'
+
+export function compactCommand(host: string, file: string, home: string, operation: 'hook' | 'run', id: string, command?: string) {
+  const args = [host, file, home, operation, id]
+  if (command !== undefined) args.push(windows ? Buffer.from(command).toString('base64') : command)
+  if (!windows) return ['/usr/bin/env', 'ELECTRON_RUN_AS_NODE=1', ...args]
+    .map(value => "'" + value.replaceAll("'", "'\\''") + "'").join(' ')
+  // Use PowerShell literals only for fixed arguments. Pass arbitrary command
+  // text as one UTF-8 argument, without expanding its quotes or variables.
+  const literals = args.map(value => "'" + value.replace(/['‘’‚‛]/g, '$&$&') + "'").join(' ')
+  const invoke = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $env:ELECTRON_RUN_AS_NODE='1'; & " + literals
+  if (operation === 'run') return invoke
+  // Hook entry points also run from cmd.exe, including paths with spaces.
+  return 'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' +
+    Buffer.from(invoke + '; exit $LASTEXITCODE', 'utf16le').toString('base64')
+}
 
 // ACP reports the rewritten shell command. Hide only our exact wrapper, so
 // additional shell operators and unrelated commands remain visible.
 export function compactTitle(host: string, home: string, id: string, title: string) {
-  const args = [host, hookFile, home, 'run', id]
+  const args = [host, hookFile, home, 'run', id] as const
   const prefix = compactCommand(...args) + " '"
   if (!title.startsWith(prefix) || !title.endsWith("'")) return title
-  const command = title.slice(prefix.length, -1).replaceAll("'\\''", "'")
+  const value = title.slice(prefix.length, -1)
+  const command = windows ? Buffer.from(value, 'base64').toString() : value.replaceAll("'\\''", "'")
   return compactCommand(...args, command) === title ? command : title
 }
 

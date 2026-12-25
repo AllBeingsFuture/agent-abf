@@ -20,8 +20,9 @@ export function replyFileAction(path: string, directory = false) {
 }
 
 // Recheck the destination in the main process before opening it.
-export function replyTarget(href: unknown) {
-  if (typeof href !== 'string' || href.length > 8192 || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return
+export function replyTarget(href: unknown, windows = false) {
+  if (typeof href !== 'string' || href.length > 8192 || href !== href.trim() || /\p{Cc}/u.test(href)) return
+  if (href.includes('\\') && (!windows || /^https?:/i.test(href))) return
   try {
     if (/^https?:\/\//i.test(href)) {
       const url = new URL(href)
@@ -29,11 +30,18 @@ export function replyTarget(href: unknown) {
       return { url: url.href }
     }
     const local = href.replace(/^file:\/\/(?=\/)/i, '').split(/[?#]/, 1)[0]
-    const decoded = decodeURIComponent(local).replace(/^(?:\.\/)+/, '')
+    let decoded = decodeURIComponent(local)
+    if (windows) {
+      decoded = decoded.replaceAll('\\', '/')
+      if (/^file:\/\/\//i.test(href)) decoded = decoded.replace(/^\/(?=[a-z]:\/)/i, '')
+    }
+    decoded = decoded.replace(/^(?:\.\/)+/, '')
     if (decoded.startsWith('//') || /[\\\p{Cc}]/u.test(decoded)) return
-    const path = decoded.replace(/:\d+(?::\d+)?$/, '').replace(/\/+$/, '')
+    const drive = windows && /^[a-z]:\/(?!\/)/i.test(decoded)
+    const path = drive && decoded.length === 3 ? decoded : decoded.replace(/:\d+(?::\d+)?$/, '').replace(/\/+$/, '')
+    if (windows && path.slice(drive ? 2 : 0).includes(':')) return
     // README.md:13 looks like a URI. Only allow it if removing the location leaves the filename itself.
-    const scheme = /^([a-z][\w+.-]*):/i.exec(decoded)?.[1]
+    const scheme = drive ? undefined : /^([a-z][\w+.-]*):/i.exec(decoded)?.[1]
     if (scheme && (scheme !== path || !/\.\w+$/.test(path))) return
     // Keep the displayed filename consistent with the path resolved in the main process.
     if (!path || path.split('/').some(part => part === '.' || part === '..')) return

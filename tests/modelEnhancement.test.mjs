@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -9,7 +9,7 @@ import { enhancementModels, enhancementInstructions, updateEnhancement } from '.
 import { prompts } from '../build/prompts.js'
 import { enhancementSource } from '../build/enhancementResources.js'
 import { createHash } from 'node:crypto'
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 
 const astra = 'gpt-6.3-astra'
 
@@ -67,7 +67,7 @@ function fixture(ctx, legacy = false) {
     close()
     if (home === undefined) delete process.env.CODEX_HOME
     else process.env.CODEX_HOME = home
-    rmSync(dir, { recursive: true, force: true })
+    return removeOffline(dir)
   })
   const requests = () => readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   return {

@@ -73,7 +73,7 @@ try {
   assert.equal(await input.inputValue(), '@')
 
   const nested = join(folder, 'images.png')
-  const file = join(folder, '文档 "1".txt')
+  const file = join(folder, process.platform === 'win32' ? '文档 “1”.txt' : '文档 "1".txt')
   const image = join(folder, 'preview.png')
   mkdirSync(nested)
   writeFileSync(file, 'File contents stay out of the draft')

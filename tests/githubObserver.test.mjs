@@ -1,9 +1,10 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { pollGitHub } from '../build/githubObserver.js'
 
 function fixture(ctx) {
@@ -15,7 +16,7 @@ function fixture(ctx) {
     process.env.PATH = env
     rmSync(root, { recursive: true, force: true })
   })
-  process.env.PATH = root + ':' + env
+  process.env.PATH = ghPath(root)
   const git = (...args) => execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim()
   git('init', '-qb', 'main')
   git('config', 'user.name', 'test')
@@ -52,7 +53,7 @@ function fixture(ctx) {
   const file = join(root, 'calls.jsonl')
   const calls = () => existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map(s => JSON.parse(s)) : []
   const reply = (extra = '') => {
-    writeFileSync(join(root, 'gh'), `#!/usr/bin/env node
+    writeCli(join(root, 'gh'), `#!/usr/bin/env node
 const fs = require('node:fs')
 fs.appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2)) + '\\n')
 ${extra}

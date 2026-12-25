@@ -2,7 +2,7 @@ import { parse } from 'smol-toml'
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, normalize } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import type { LocalCli } from './shared.js'
 
 type Spec = { id: string; name: string; override?: string; alias?: string; pathOnly?: boolean }
@@ -50,6 +50,17 @@ function versions(root: string, preferred = '') {
 }
 
 export function macPath(home = homedir(), env = process.env) {
+  if (process.platform === 'win32') {
+    const dirs = [...(env.PATH || '').split(delimiter), join(home, '.local', 'bin')]
+    return [...new Set(dirs.filter(isAbsolute).map(normalize).filter(dir =>
+      !dir.toLowerCase().includes(sep + 'node_modules' + sep + '.bin') && dir.toLowerCase() !== process.cwd().toLowerCase()
+    ))].join(delimiter)
+  }
+  return unixSearchPath(home, env)
+}
+
+// Keep version-manager ordering independently testable on Windows too.
+export function unixSearchPath(home: string, env: NodeJS.ProcessEnv) {
   const nvm = env.NVM_DIR || join(home, '.nvm')
   let preferred = ''
   try {
@@ -57,7 +68,7 @@ export function macPath(home = homedir(), env = process.env) {
   } catch {}
   const fnm = env.FNM_DIR || join(home, 'Library/Application Support/fnm')
   const dirs = [
-    ...(env.PATH || '').split(':'),
+    ...(env.PATH || '').split(delimiter),
     '/opt/homebrew/bin', '/usr/local/bin',
     ...['.local/bin', '.npm-global/bin', '.npm/bin', '.bun/bin', '.cargo/bin', 'Library/pnpm']
       .map((part) => join(home, part)),
@@ -67,8 +78,8 @@ export function macPath(home = homedir(), env = process.env) {
     '/usr/bin', '/bin',
   ]
   return [...new Set(dirs.filter(isAbsolute).map(normalize).filter((dir) =>
-    !dir.includes('/node_modules/.bin') && dir !== process.cwd()
-  ))].join(':')
+    !dir.includes(sep + 'node_modules' + sep + '.bin') && dir !== process.cwd()
+  ))].join(delimiter)
 }
 
 function executable(path: string) {
@@ -84,23 +95,48 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   const spec = catalog.find((item) => item.id === id)
   if (!spec) return
   const override = spec.override && env[spec.override]
-  if (override && isAbsolute(override)) return executable(override) ? override : undefined
-  const dirs = path.split(':').filter(isAbsolute)
+  // npm installs both shell shims beside node_modules. Resolve their actual
+  // entry point: discovery must not execFile a batch or PowerShell script.
+  const resolveCli = (file: string) => {
+    if (!executable(file)) return
+    if (process.platform === 'win32' && id === 'codex' && /\.(cmd|ps1)$/i.test(file)) {
+      const entry = join(dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
+      return executable(entry) ? entry : undefined
+    }
+    return file
+  }
+  if (override && isAbsolute(override)) return resolveCli(override)
+  const dirs = path.split(delimiter).filter(isAbsolute)
   if (id === 'claude') dirs.push(join(home, '.claude/local'))
   if (id === 'opencode') dirs.push(join(home, '.opencode/bin'))
-  return dirs.map((dir) => join(dir, id)).find(executable) ??
-    (spec.alias ? dirs.map(dir => join(dir, spec.alias!)).find(executable) : undefined)
+  const extensions = process.platform !== 'win32' ? [''] : id === 'codex' ? ['.exe', '.cmd', '.ps1'] : ['.exe']
+  const find = (name: string) => {
+    for (const dir of dirs) for (const ext of extensions) {
+      const file = resolveCli(join(dir, name + ext))
+      if (file) return file
+    }
+  }
+  return find(id) ?? (spec.alias ? find(spec.alias) : undefined)
 }
 
 function unverified(spec: Spec, file: string) {
-  return !!spec.pathOnly || !!spec.alias && file.endsWith('/' + spec.alias)
+  return !!spec.pathOnly || !!spec.alias && basename(file, process.platform === 'win32' ? '.exe' : '') === spec.alias
+}
+
+export function windowsCodexScript(file: string) {
+  return process.platform === 'win32' && basename(file).toLowerCase() === 'codex.js'
 }
 
 function query(file: string, args: string[], path: string, cwd: string) {
   return new Promise<string>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + ':' + path }
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + delimiter + path }
     delete env.NODE_OPTIONS
-    execFile(file, args, { cwd, env, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32768 },
+    if (windowsCodexScript(file)) {
+      env.ELECTRON_RUN_AS_NODE = '1'
+      args = [file, ...args]
+      file = process.execPath
+    }
+    execFile(file, args, { cwd, env, windowsHide: true, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32768 },
       (err, stdout, stderr) => {
         if (err && err.code !== 1) return resolve('')
         resolve(stdout.trim() || stderr.trim())

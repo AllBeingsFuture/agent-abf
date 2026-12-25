@@ -1,3 +1,4 @@
+import { isWindows } from './platform'
 import { fileQuote } from './prompts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { FileText, BookOpen } from 'lucide-react'
@@ -80,13 +81,13 @@ export function useReferenceMenu(task: Pick<Task, 'id' | 'cwd' | 'archived'>, te
     return true
   }
   const menu = active && <div className="agentCommands referenceMenu" ref={popup} role="listbox" aria-label="工作区引用">
-    <div className="referenceLabel">工作区文件与技能 · 仅插入路径{result?.truncated && ' · 已限制列表范围'}</div>
+    <div className="referenceLabel">{isWindows ? (result?.truncated ? '插入路径（部分结果）' : '插入路径') : '工作区文件与技能 · 仅插入路径' + (result?.truncated ? ' · 已限制列表范围' : '')}</div>
     {paths.map((path, i) => {
       const skill = path.startsWith('.') && path.endsWith('/SKILL.md')
       const Icon = skill ? BookOpen : FileText
       return <button key={path} title={path} role="option" tabIndex={-1} aria-selected={index === i}
         id={'reference-' + i} onMouseDown={e => e.preventDefault()} onClick={() => accept(path)}>
-        <Icon size={14}/><b>{skill ? '技能 · ' + path.split('/')[2] : path.split('/').at(-1)}</b>
+        <Icon size={14}/><b>{skill ? (isWindows ? '技能 ' : '技能 · ') + path.split('/')[2] : path.split('/').at(-1)}</b>
         {path.includes('/') && <span>{path}</span>}
       </button>
     })}

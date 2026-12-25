@@ -1,3 +1,4 @@
+import { isWindows, metaGap } from './platform'
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { phases, type State, type Task } from '../desktop/shared'
@@ -37,13 +38,13 @@ export function Team({ t, state, call }: {
     save(false)
   }
   return <details className="teamPanel" open>
-    <summary>协作团队 · {finished}/{group.length} 已结束　{reports && `报告已转交 ${delivered}/${group.length}　`}{log.length} 条消息</summary>
+    <summary>协作团队{metaGap}{finished}/{group.length} 已结束　{reports && `报告已转交 ${delivered}/${group.length}　`}{log.length} 条消息</summary>
     {lead.auto && lead.branch && <div>子任务在独立分支上执行，可在各自的工作区查看结果。</div>}
     {group.map(c => <div className="teamMember" key={c.id}>
-      <small>AG-{c.seq}</small><strong>{c.title}</strong>
+      <small>AG-{c.seq}</small><strong title={isWindows ? c.title : undefined}>{c.title}</strong>
       <span className="channelName">{state.agents.find(a => a.id === c.agent)?.name ?? c.agent}
-        {c.workflow?.channel && ' · ' + (state.codexChannels?.find(v => v.id === c.workflow?.channel)?.name ?? '渠道已删除')}</span>
-      <span>{phases[c.phase]}</span>
+        {c.workflow?.channel && metaGap + (state.codexChannels?.find(v => v.id === c.workflow?.channel)?.name ?? '渠道已删除')}</span>
+      <span data-phase={isWindows ? c.phase : undefined}>{phases[c.phase]}</span>
     </div>)}
     {canAdd && <button className="teamAdd" onClick={() => setAdding(!adding)}>
       <Plus size={14}/>{adding ? '取消添加' : '添加成员'}</button>}
@@ -62,12 +63,12 @@ export function Team({ t, state, call }: {
         const latest = entries.at(-1)
         const status = latest ? reportStatus[latest.status] : ended(c) ? '未提供报告' : '等待报告'
         return <div className="teamEntry" key={c.id}>
-          <small>AG-{c.seq} · {c.title}　{status}</small>
+          <small>AG-{c.seq}{metaGap}{c.title}　{status}</small>
           <div>{entries.map(r => r.text).join('\n\n')}</div>
         </div>
       })}
     </details>}
-    {!!log.length && <details><summary>协作消息 · {log.length}/24</summary>
+    {!!log.length && <details><summary>协作消息{metaGap}{log.length}/24</summary>
       {log.map(m => <div className="teamEntry" key={m.key}>
         <small>AG-{m.from} → AG-{m.to}　{new Date(m.time).toLocaleTimeString()}　{({queued:'排队中',sent:'已转交',cancelled:'已取消'})[m.status]}</small>
         <div>{m.text}</div>

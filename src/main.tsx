@@ -27,15 +27,18 @@ import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
 import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
-import { BrowserCompletions, CompletionTime, conversationTurns, TurnWork } from './TurnWork'
+import { BrowserCompletions, CompletionTime, conversationTurns, turnActivity, TurnFiles, TurnWork } from './TurnWork'
 import { ToolGroup } from './ToolGroup'
-import { LiveCompactUsage } from './LiveCompact'
+import { UsageBar } from './UsageBar'
 import { browserReply } from '../desktop/browserCompletion'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { create } from 'zustand'
 import {
   Activity,
+  CircleAlert,
+  Play,
+  Pause,
   Archive,
   ArrowDown,
   ArrowUp,
@@ -50,7 +53,6 @@ import {
   ChevronRight,
   Clock3,
   Code2,
-  Database,
   Folder,
   FolderMinus,
   Ellipsis,
@@ -92,6 +94,9 @@ import {
 } from '../desktop/shared'
 import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quotes'
 import './style.css'
+import './windows-conversation.css'
+import { DesktopFrame } from './DesktopFrame'
+import { composing, fileManager, isWindows, metaGap } from './platform'
 declare global {
   interface Window {
     relay: Bridge
@@ -147,7 +152,9 @@ function AgentName({ id }: { id: string }) {
     </span>
   )
 }
-function AgentSelect({ value, set, label }: { value: string; set: (id: string) => void; label?: string }) {
+function AgentSelect({ value, set, label, marks }: {
+  value: string; set: (id: string) => void; label?: string; marks?: boolean
+}) {
   const agents = store((s) => s.state.agents)
   return (
     <div className="aselect">
@@ -156,7 +163,7 @@ function AgentSelect({ value, set, label }: { value: string; set: (id: string) =
         {!agents.some(a => a.id === value) && <option value={value} disabled>请重新选择 Agent</option>}
         {agents.map((a) => (
           <option key={a.id} value={a.id}>
-            {a.name}
+            {marks && <span aria-hidden="true"><Mark id={a.id} /></span>}{a.name}
           </option>
         ))}
       </select>
@@ -173,7 +180,7 @@ async function scan() {
 function LocalStatus({ cli }: { cli: LocalCli }) {
   return (
     <div className="cliStatus">
-      <span>本机 CLI · {cli.version ? 'v' + cli.version : '版本未知'}</span>
+      <span>本机 CLI{metaGap}{cli.version ? 'v' + cli.version : '版本未知'}</span>
       <span className={'auth-' + cli.auth}>
         {{ in: '已登录', out: '未登录', external: '无需登录', unknown: '登录状态未知' }[cli.auth]}
       </span>
@@ -236,18 +243,18 @@ function Setup({ a, cli }: { a: Agent; cli?: LocalCli }) {
           {cli?.auth === 'external' && <p>当前服务商无需登录 OpenAI 账号。中转服务的授权由本机配置管理。</p>}
           {cli && <p className="mono">本机 CLI　{cli.path}</p>}
           <p className="mono">适配器　{'@agentclientprotocol/' +
-            (a.id === 'claude' ? 'claude-agent-acp' : 'codex-acp')}{info?.version && ' · ' + info.version}</p>
+            (a.id === 'claude' ? 'claude-agent-acp' : 'codex-acp')}{info?.version && metaGap + info.version}</p>
           <div className="row">
             <button className="secondary" disabled={!!busy} onClick={() => run('probe')}>
               {busy === 'probe' ? <LoaderCircle className="spin" /> : <Activity />}
               {busy === 'probe' ? '检测中…' : '检测连接'}
             </button>
-            {info && <span className="ok"><Check size={14} />连接正常{info.load && ' · 支持恢复会话'}</span>}
+            {info && <span className="ok"><Check size={14} />连接正常{info.load && (isWindows ? '  支持恢复会话' : ' · 支持恢复会话')}</span>}
           </div>
           {info && <div className="agentCapabilities" aria-label="ACP 能力">
             {Object.entries({ 图片输入: info.images,
               系统提示: info.systemPrompt }).map(([name, supported]) =>
-              <span key={name} className={supported ? 'ok' : 'muted'}>{name} · {supported ? '支持' : '未声明'}</span>)}
+              <span key={name} className={supported ? 'ok' : 'muted'}>{name}{metaGap}{supported ? '支持' : '未声明'}</span>)}
           </div>}
         </div>
       )}
@@ -261,7 +268,7 @@ function Agents() {
   return (
     <div className="agentSettings">
       <div className="row">
-        <strong>内置 Agent · {agents.length}</strong>
+        <strong>内置 Agent{metaGap}{agents.length}</strong>
         <span className="spacer" />
         <button className="secondary" disabled={scanning} onClick={scan}>
           <RefreshCw className={scanning ? 'spin' : ''} />
@@ -291,6 +298,10 @@ const GitHub = React.lazy(() => import('./GitHub').then(m => ({ default: m.GitHu
 const TaskGitHub = React.lazy(() => import('./GitHub').then(m => ({ default: m.TaskGitHub })))
 const Question = React.lazy(() => import('./Question'))
 const RewindHistory = React.lazy(() => import('./RewindHistory'))
+
+function TaskBody({ children }: { children: React.ReactNode }) {
+  return isWindows ? <div className="taskBody">{children}</div> : children
+}
 
 function NewTask({
   current,
@@ -354,20 +365,21 @@ function NewTask({
     <div className="veil">
       <div className="modal form taskForm" role="dialog" aria-modal="true" aria-labelledby="taskHeading" {...composerProps}>
         <div className="row">
-          <h2 id="taskHeading">{draft ? '新建任务 · ' + draft.title : '新建任务'}</h2>
+          <h2 id="taskHeading">{draft ? '新建任务' + metaGap + draft.title : '新建任务'}</h2>
           <span className="spacer" />
           <button onClick={close} title="关闭">
             <X size={18} />
           </button>
         </div>
+        <TaskBody>
         {draft ? <div className="ghImport">
-          {draft.source.repo} · {draft.source.sha ? '从提交 ' + draft.source.sha.slice(0, 10) + ' 创建独立工作区' : '从项目本地分支创建工作区'}。
+          {draft.source.repo}{metaGap}{draft.source.sha ? '从提交 ' + draft.source.sha.slice(0, 10) + ' 创建独立工作区' : '从项目本地分支创建工作区'}。
           请先核对外部代码、描述及日志，确认可信后再启动 Agent。
-        </div> : <><label>
+        </div> : <><label className="taskProject">
           本地项目
           <div className="row">
             {!!projects.length && (
-              <select value={id} onChange={(e) => selectProject(e.target.value)}>
+              <select aria-label="本地项目" value={id} onChange={(e) => selectProject(e.target.value)}>
                 {projects.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
@@ -389,12 +401,12 @@ function NewTask({
         </label>
         {repo?.base ? <BranchPicker key={repo.id} project={repo} workflow={workflow} update={update}/> : repo ? (
           <div className="hint">
-            普通文件夹 · 并行任务共用同一目录，请避免同时修改同一文件。
+            普通文件夹{metaGap}并行任务共用同一目录，请避免同时修改同一文件。
           </div>
         ) : (
           <div className="hint">请选择可信的本地项目。普通文件夹也支持多 Agent 协作。</div>
         )}
-        <div className="modes">
+        <div className="modes" role="group" aria-label="任务模式">
           {([
             ['auto', Bot, '自动编排'], ['single', SquareTerminal, '单 Agent 执行'],
             ['custom', Users, '自定义团队'],
@@ -409,11 +421,11 @@ function NewTask({
             </button>
           ))}
         </div>
-        {auto && <div className="hint">主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。</div>}</>}
+        {auto && <div className="hint">{isWindows ? '主助手按需分派子任务并验收' : '主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。'}</div>}</>}
         <textarea
           ref={prompt}
           autoFocus
-          className="prompt"
+          className="prompt" aria-label="任务描述"
           readOnly={busy}
           value={text}
           onChange={(e) => x(e.target.value)}
@@ -444,8 +456,8 @@ function NewTask({
         {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
           workers={multi && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
           disabled={busy} update={update} />}
-        {repo && usesCodex && <label>Codex 执行权限
-          <select value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
+        {repo && usesCodex && <label className="taskPermission">Codex 执行权限
+          <select aria-label="Codex 执行权限" value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
             {Object.entries(codexModes).map(([id, mode]) => <option key={id} value={id}>{mode.name}</option>)}
           </select>
           <span className="hint">{codexModes[codexMode].detail}</span>
@@ -456,12 +468,13 @@ function NewTask({
         {auto && manual && <div className="hint">只在启动子任务前确认。主助手可按所选权限直接操作项目。</div>}
         {repo && <AutomationSettings workflow={workflow} update={update} git={!!repo.base} />}
         {repo && !draft && <details className="taskDefaults">
-          <summary>项目规则与默认配置{workflow.setupCommand?.trim() && ' · 将运行初始化命令'}</summary>
+          <summary>项目规则与默认配置{workflow.setupCommand?.trim() && metaGap + '将运行初始化命令'}</summary>
           <RoleDefaults workflow={workflow} update={update} git={!!repo.base} />
           <button className="secondary" onClick={async () => {
             if (await call('workflow', { project: id, workflow }) !== null) toast('已保存当前项目的默认配置')
           }}>保存为项目默认配置</button>
         </details>}
+        </TaskBody>
         <div className="row taskFooter">
           <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。'
             : text.trim() || media.images.length ? '开始任务后才会发送内容。' : '先进入工作区，稍后再发送消息。'}</div>
@@ -481,9 +494,9 @@ function Plan({ t }: { t: Task }) {
     set(steps.map((s, k) => (k === i ? { ...s, ...v } : s)))
   }
   return (
-    <div className="setup form">
+    <div className="setup form taskPlan">
       <h3>确认分工</h3>
-      {t.auto?.work && <p>主助手并行处理 · {t.auto.work}</p>}
+      {t.auto?.work && <p>主助手并行处理{isWindows ? '：' : ' · '}{t.auto.work}</p>}
       {steps.map((s, i) => (
         <div key={i}>
           <div className="row">
@@ -491,12 +504,12 @@ function Plan({ t }: { t: Task }) {
               {i + 1}. {s.title}
             </strong>
             <span className="spacer" />
-            <AgentSelect value={s.agent} set={(agent) => edit(i, { agent })} />
+            <AgentSelect label={'子任务助手 ' + (i + 1)} value={s.agent} set={(agent) => edit(i, { agent })} />
             {s.agent === 'codex' && <ChannelSelect label={'子任务渠道 ' + (i + 1)} channels={channels}
               value={s.channel ?? t.workflow?.workerChannel} change={channel => edit(i, { channel })} />}
           </div>
           {s.after && <p>依赖任务 {s.after}</p>}
-          <textarea value={s.brief} onChange={(e) => edit(i, { brief: e.target.value })} />
+          <textarea aria-label={'子任务描述 ' + (i + 1)} value={s.brief} onChange={(e) => edit(i, { brief: e.target.value })} />
         </div>
       ))}
       <button className="primary" onClick={() => call('launch', { id: t.id, steps })}>
@@ -535,36 +548,6 @@ const Reply = React.memo(function Reply({
   )
 })
 
-const tokenCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
-
-function UsageBar({ t }: { t: Task }) {
-  const ctx = t.contextUsage
-  const { cacheHit, tokensPerSecond } = t.turnUsage ?? {}
-  const fraction = ctx && ctx.size > 0 ? ctx.used / ctx.size : undefined
-  const percent = (value?: number) => value == null ? '—' : Math.round(value * 100) + '%'
-  return (
-    <div className="row wrap usageBar" role="group" aria-label="会话用量">
-      <span title="本轮平均输出速度，含工具执行和等待时间">
-        <Activity size={13} /> {tokensPerSecond?.toFixed(1) ?? '—'} tok/s
-      </span>
-      <span title={ctx ? `上下文已用 ${ctx.used} / ${ctx.size || '—'} tokens` : '等待 Agent 上报上下文用量'}>
-        <Database size={13} />
-        {ctx ? tokenCount.format(ctx.used) : '—'} / {ctx?.size ? tokenCount.format(ctx.size) : '—'} tok
-      </span>
-      <span title="本轮从缓存读取的输入 token 占全部输入的比例">缓存命中 {percent(cacheHit)}</span>
-      <span title="上下文窗口使用率">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
-          <circle cx="8" cy="8" r="6" opacity=".3" />
-          <circle cx="8" cy="8" r="6" pathLength="1"
-            strokeDasharray={`${Math.min(1, fraction ?? 0)} 1`} transform="rotate(-90 8 8)" />
-        </svg>
-        上下文 {percent(fraction)}
-      </span>
-      {t.liveCompact && <LiveCompactUsage key={t.id} status={t.liveCompact} id={t.id} call={call} />}
-    </div>
-  )
-}
-
 function CopyMessage({ text, label }: { text: string; label: '回复' | '消息' }) {
   return <button title={'复制' + label} onClick={() => void navigator.clipboard.writeText(text)
     .then(() => toast('已复制' + label), () => toast('无法复制，请手动选择文本。'))}><Copy size={13} /></button>
@@ -572,7 +555,10 @@ function CopyMessage({ text, label }: { text: string; label: '回复' | '消息'
 
 const historyPageSize = 80
 
-function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
+function Conversation({ t, children, append, fork, rewind, openLink, openFile, quote, sent, restore }: {
+  restore: (message: Task['messages'][number]) => void
+  sent: number
+  openFile: (path: string) => void
   quote: QuoteAction
   openLink: (href: string) => void
   t: Task
@@ -627,6 +613,10 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
     el.scrollTop = el.scrollHeight
     lastTop.current = el.scrollTop
   }
+  // Only an accepted local send resumes following a thread the reader scrolled away from.
+  React.useLayoutEffect(() => {
+    if (sent) jump()
+  }, [sent])
   function trackScroll(el: HTMLDivElement) {
     // Content can grow between our scroll write and its delayed scroll event.
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) follow.current = true
@@ -644,23 +634,49 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
     return () => observer.disconnect()
   }, [])
 
-  function renderMessages(from: number, end: number, final = -1, finished?: number, work?: React.ReactNode[]) {
+  // ACP can interleave messages with compaction chunks or leave an unfinished
+  // operation behind after Stop. Only the active turn can still be running.
+  const activeStart = isWindows && (t.phase === 'running' || t.phase === 'waiting')
+    ? Math.max(0, t.messages.findLastIndex(m => !!m.turn)) : t.messages.length
+  const failureIndex = isWindows && t.phase === 'failed' && t.error
+    ? t.messages.findLastIndex(m => m.role === 'system' && m.text === t.error) : -1
+  function renderMessages(from: number, end: number, { final = -1, finished, work, markers }: {
+    final?: number; finished?: number; work?: React.ReactNode[]; markers?: React.ReactNode[]
+  } = {}) {
     const rows: React.ReactNode[] = []
     for (let i = from; i < end; i++) {
       const m = t.messages[i]
-      if (m.rewound) {
+      if (i === failureIndex) continue
+      if (m.role === 'system' && m.draftText !== undefined) {
+        // A cancelled request must remain accessible outside collapsed work logs.
+        const target = markers ?? rows
+        target.push(<div className="system" key={'unsent-' + i}>
+          <SentQuotes quotes={m.quotes} />
+          {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
+          {m.text} <button className="secondary" onClick={() => restore(m)}>恢复到输入框</button>
+        </div>)
+      } else if (m.rewound) {
         rows.push(<React.Suspense key={m.rewound.key} fallback={<p>{m.text}</p>}>
           <RewindHistory id={t.id} record={m.rewound} append={append}/>
         </React.Suspense>)
       } else if (m.compact) {
-        rows.push(<details key={i} className="agentPlan">
+        if (isWindows) {
+          const detail = m.compact.error || m.compact.summary
+          const failed = !!m.compact.error || m.text === '上下文压缩失败'
+          const title = m.text === '正在压缩上下文' && i < activeStart ? '上下文压缩未确认' : m.text
+          const target = markers ?? rows
+          target.push(detail ? <details key={'compact-' + i} className="compactMarker" data-failed={failed}>
+            <summary><span>{title}</span><ChevronRight size={13}/></summary>
+            <div>{detail}</div>
+          </details> : <div key={'compact-' + i} role="status" className="compactMarker" data-failed={failed}>{title}</div>)
+        } else rows.push(<details key={i} className="agentPlan">
           <summary>{m.text}</summary><div className="planText">{m.compact.error || m.compact.summary || 'Agent 未提供摘要。'}</div>
         </details>)
       } else if (m.role === 'tool') {
         const start = i
         while (i + 1 < end && (i + 1) % historyPageSize && t.messages[i + 1]?.role === 'tool') i++
         const tools = t.messages.slice(start, i + 1)
-        rows.push(<ToolGroup key={start} tools={tools} />)
+        rows.push(<ToolGroup key={start} tools={tools} cwd={t.cwd} ended={isWindows && start < activeStart} />)
       } else if (m.role === 'agent') {
         const index = i
         const streaming = live && m === last
@@ -689,7 +705,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
       } else {
         const bubble = <div key={i} className={m.role}>
           {!!m.images?.length && <SentImages id={t.id} images={m.images} />}
-          {m.text}
+          {isWindows && m.role === 'system' ? m.text.replace(/^(已添加 AG-\d+|已发往 AG-\d+|未发送) · /, '$1' + metaGap) : m.text}
         </div>
         if (m.role !== 'user') {
           rows.push(bubble)
@@ -722,13 +738,23 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
   const rows: React.ReactNode[] = []
   for (const { origin, from, workEnd, end, timing, final, latest, expanded } of conversationTurns(t, start)) {
     rows.push(...renderMessages(Math.max(origin, start), from))
-    const work = renderMessages(from, workEnd)
+    // Windows keeps the current streamed answer outside the collapsed log.
+    const compact = isWindows && latest && live && !timing?.interrupted
+    const split = compact && last?.role === 'agent' && workEnd === end ? end - 1 : workEnd
+    const markers: React.ReactNode[] = []
+    const work = renderMessages(from, split, { markers })
     // A final reply and a completion may share one ACP message.
-    const answers = renderMessages(workEnd, end, final, timing?.finished, work)
+    const answers = renderMessages(split, end, { final, finished: timing?.finished, work })
     if (latest && (t.progress?.length || t.plans?.length))
-      work.push(<AgentProgress key="progress" task={t} />)
-    rows.push(<TurnWork key={'work-' + origin} timing={timing} expanded={expanded}>{work}</TurnWork>)
+      work.push(<AgentProgress key="progress" task={t} expandCurrent={compact} />)
+    const showStatus = compact && t.setupRun?.status !== 'running' &&
+      !(last?.compact && last.text === '正在压缩上下文') && !(last?.role === 'agent' && !work.length && answers.length)
+    const activity = isWindows ? turnActivity(t, origin, end, latest, showStatus) : undefined
+    rows.push(...markers)
+    rows.push(<TurnWork key={'work-' + origin} timing={timing} expanded={expanded && !compact && !(isWindows && latest && t.phase === 'failed')}
+      activity={activity}>{work}</TurnWork>)
     rows.push(...answers)
+    if (activity?.files.size) rows.push(<TurnFiles key={'files-' + origin} files={activity.files} open={openFile} />)
   }
   return (
     <div className="conversation">
@@ -744,9 +770,9 @@ function Conversation({ t, children, append, fork, rewind, openLink, quote }: {
             follow.current = false
             pause(true)
             earlier()
-          }}>显示更早的消息 · 还有 {start} 条</button>}
+          }}>{isWindows ? `加载之前的消息 (${start})` : `显示更早的消息 · 还有 ${start} 条`}</button>}
           {rows}
-          {live && last?.role !== 'agent' && (
+          {!isWindows && live && last?.role !== 'agent' && (
             <div className="thinking" role="status">
               {last?.role === 'tool' ? '正在处理' : '正在思考'}
               <i /><i /><i />
@@ -770,7 +796,7 @@ const quickPrompts = [
 ]
 
 function sendOnEnter(event: React.KeyboardEvent<HTMLTextAreaElement>, send: () => Promise<void>) {
-  if (event.nativeEvent.isComposing || event.key !== 'Enter' || event.shiftKey) return
+  if (composing(event.nativeEvent) || event.key !== 'Enter' || event.shiftKey) return
   event.preventDefault()
   if (!event.repeat) void send()
 }
@@ -790,10 +816,10 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
       <div id="composerTools" ref={menu} popover="auto" aria-label="添加">
         <strong>添加</strong>
         <button onClick={() => { menu.current?.hidePopover(); pick() }}>
-          <ImagePlus size={17} />添加图片<span>也可粘贴或拖入</span>
+          <ImagePlus size={17} />添加图片{!isWindows && <span>也可粘贴或拖入</span>}
         </button>
         <button onClick={pickReferences}>
-          <Paperclip size={17} />文件和文件夹<span>可拖入 · 仅插入本地路径</span>
+          <Paperclip size={17} />文件和文件夹<span>{isWindows ? '仅插入路径' : '可拖入 · 仅插入本地路径'}</span>
         </button>
         <strong>快捷指令</strong>
         {quickPrompts.map(({ icon: Icon, label, prompt }) => (
@@ -855,7 +881,7 @@ function Detail({
   open: (t: Task) => void
   initial: LocalDraft
 }) {
-  const { text, set, input, append, attachments, composerProps, saved, beginSend, quotes, setQuotes } = useDraft(t.id, initial, toast)
+  const { text, set, input, append, attachments, composerProps, saved, beginSend, quotes, setQuotes, restore } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
   const [preview, setPreview] = useState<(ReplyMedia | ReplyFile) & { href: string }>()
   const viewingMedia = !!preview && preview.kind !== 'file'
@@ -866,6 +892,8 @@ function Detail({
   }, [t.id])
   const [forkIndex, setForkIndex] = useState<number>()
   const [tab, change] = useState('chat')
+  const [sent, markSent] = useState(0)
+  const [file, selectFile] = useState<string>()
   const [sideChat, showSideChat] = useState<boolean>()
   const state = store((s) => s.state),
     busy = ['waiting', 'queued', 'running', 'team'].includes(t.phase)
@@ -912,7 +940,7 @@ function Detail({
     return () => { current = false; off() }
   }, [t.id])
   const unavailable = !state.agents.some(a => a.id === t.agent)
-  const sendLocked = unavailable || t.phase === 'plan' || (busy && t.phase !== 'running')
+  const sendLocked = unavailable || (isWindows && t.questions.length > 0) || t.phase === 'plan' || (busy && t.phase !== 'running')
   const controlsLocked = busy || sendLocked || submitting
   const permission = t.controls?.find(c => c.kind === 'mode')
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
@@ -925,6 +953,7 @@ function Detail({
     const draftVersion = beginSend()
     try {
       const result = await action('send', { text, quotes, images: attachments.images, draftVersion })
+      if (isWindows && result !== null) markSent(n => n + 1)
       if (result !== null && saved.current.version === draftVersion) {
         set((current) => current === text ? '' : current)
         if (quotes?.length) setQuotes([])
@@ -956,10 +985,10 @@ function Detail({
           </svg>
         </>}>
           {views.map(([key, label, Icon]) =>
-            <button key={key} aria-pressed={tab === key} onClick={() => change(key)}>
+            <button key={key} aria-pressed={tab === key} onClick={() => { selectFile(undefined); change(key) }}>
               <Icon />{label}{tab === key && <Check />}
             </button>)}
-          {t.cwd && <><hr /><button onClick={() => action('reveal')}><FolderOpen />在访达中显示</button></>}
+          {t.cwd && <><hr /><button onClick={() => action('reveal')}><FolderOpen />在{fileManager}中显示</button></>}
         </ActionMenu>}
         <button title={sideChat ? '收起侧聊' : '打开侧聊'} aria-expanded={!!sideChat}
           onClick={() => showSideChat(!sideChat)}><PanelRight size={16} /></button>
@@ -969,7 +998,7 @@ function Detail({
           {tab === 'github' && githubProject ? (
             <React.Suspense><TaskGitHub t={t} project={githubProject} append={value => { append(value); change('chat') }}/></React.Suspense>
           ) : tab === 'files' || tab === 'artifacts' ? (
-            <Files key={tab} t={t} action={action} artifacts={tab === 'artifacts'}
+            <Files key={tab} initialPath={file} t={t} action={action} artifacts={tab === 'artifacts'}
               quote={value => {
                 if (text.length + value.length + 2 > 256000) { toast('草稿过长，请缩短选区或先处理现有草稿。'); return }
                 append(value); change('chat'); requestAnimationFrame(() => input.current?.focus())
@@ -981,7 +1010,8 @@ function Detail({
           ) : (
             <>
               <Team t={t} state={state} call={call} />
-              <Conversation t={t} quote={quote} openLink={openLink} append={append}
+              <Conversation t={t} sent={sent} restore={restore} quote={quote} openLink={openLink} append={append}
+                openFile={path => { selectFile(path); change('files') }}
                 rewind={t.phase !== 'review' || t.teamInbox?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
                   const version = saved.current.version
                   if (await configure('rewind', { ...point, updated: t.updated })) {
@@ -998,6 +1028,9 @@ function Detail({
                 {t.phase === 'paused' && !t.cwd && t.github?.kind === 'issue' && t.agent === 'codex' &&
                   t.workflow?.codexMode === 'read-only' && t.pending &&
                   <button className="primary" onClick={() => action('analyzeIssue')}>只读分析</button>}
+                {isWindows && t.phase === 'failed' && t.error && <aside role="alert" className="turnFailure">
+                  <CircleAlert size={16}/><div>{t.error}</div>
+                </aside>}
                 {t.after && t.phase === 'queued' && <p className="hint">等待前置任务完成并提交改动。</p>}
                 {t.setupRun && t.setupRun.status !== 'passed' && <SetupStatus key={t.workflow?.setupCommand} task={t} action={configure} />}
                 {t.testRun?.status === 'failed' && t.testRun.output && <details className="automationStatus">
@@ -1049,15 +1082,17 @@ function Detail({
                   onSelect={e => references.track(e.currentTarget)}
                   aria-activedescendant={references.index >= 0 ? 'reference-' + references.index :
                     commands.index < 0 ? undefined : 'agent-command-' + commands.index}
-                  title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(' · ')}
+                  title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(isWindows ? '\n' : ' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
-                  placeholder={sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，按回车发送补充消息…' : '输入消息…'}
+                  placeholder={isWindows ? (sendLocked ? '暂存草稿' : t.phase === 'running' ? '补充要求' : '输入消息')
+                    : sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，按回车发送补充消息…' : '输入消息…'}
                   onKeyDown={e => {
+                    if (composing(e.nativeEvent)) return
                     if (!references.key(e) && !commands.key(e)) sendOnEnter(e, send)
                   }}
                 />
-                <div className="row">
+                <div className="row composerBar">
                   <ComposerTools append={append} pick={attachments.pick} />
                   {supportsCodexModeSwitch(t) && <CodexPermissions
                     modes={t.project === 'chat' ? chatModes : codexModes}
@@ -1069,14 +1104,15 @@ function Detail({
                   <div className="spacer" />
                   <ModelPicker task={t} disabled={controlsLocked || !!t.archived}
                     pending={configuring} change={configure} focusComposer={() => input.current?.focus()} />
-                  {busy ? <button className="stopTask" title="停止任务" aria-label="停止任务"
-                    onClick={() => void action('stop')} /> : <button className="primary send" title="发送" disabled={!canSend}
+                  {busy && <button className="stopTask" title="停止任务" aria-label="停止任务"
+                    onClick={() => void action('stop')} />}
+                  {(!busy || (isWindows && hasDraft && !sendLocked)) && <button className="primary send" title={busy ? '发送补充消息' : '发送'} disabled={!canSend}
                     onClick={() => void send()}>
                     <ArrowUp />
                   </button>}
                 </div>
               </div>
-              <UsageBar t={t} />
+              <UsageBar key={isWindows ? t.id : undefined} t={t} call={call} />
             </>
           )}
         </div>
@@ -1096,6 +1132,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const [auto, setAuto] = useState(false)
   const [mode, setMode] = useState<CodexMode>(defaultChatMode)
   const usesCodex = agent === 'codex' || auto
+  const permissionHint = usesCodex && mode === 'agent-full-access'
+    ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
+    : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail : undefined
   const [sending, setSending] = useState(false)
   const voice = useDictation(input, setDraft, toast, sending)
   const canSend = !sending && !voice.active && !attachments.loading && (!!draft.trim() || !!attachments.images.length)
@@ -1132,11 +1171,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
           <g fill="white"><circle cx="34" cy="44" r="3"/><circle cx="46" cy="44" r="3"/><circle cx="58" cy="44" r="3"/></g>
         </g>
       </svg>
-      <h1>新聊天</h1>
-      <p>不创建工作区。{usesCodex && mode === 'agent-full-access'
-        ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
-        : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail
-        : '可直接拖入文件、文件夹或图片。'}</p>
+      <h1>{isWindows ? '今天想让我帮你完成什么？' : '新聊天'}</h1>
+      {isWindows ? permissionHint && <p>{permissionHint}</p>
+        : <p>不创建工作区。{permissionHint ?? '可直接拖入文件、文件夹或图片。'}</p>}
       <div className="composer" {...composerProps}>
         <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'} workers={auto}
           disabled={sending} update={value => configure({ ...workflow, ...value })}/>
@@ -1145,7 +1182,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
           onChange={e => setDraft(e.target.value)} onKeyDown={e => sendOnEnter(e, send)} />
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
-          <AgentSelect value={agent} set={setAgent} label="聊天助手" />
+          <AgentSelect value={agent} set={setAgent} label="聊天助手" marks={isWindows} />
           <label className="inline" title="主助手按需分派，启动子任务前需要你确认">
             <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排
           </label>
@@ -1172,7 +1209,7 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
     const below = rect.bottom + 4
     const top = below + popup.offsetHeight <= window.innerHeight - 8
       ? below : rect.top - popup.offsetHeight - 4
-    popup.style.top = Math.max(8, top) + 'px'
+    popup.style.top = isWindows ? `clamp(calc(var(--titlebar-height) + 8px), ${top}px, ${window.innerHeight - popup.offsetHeight - 8}px)` : Math.max(8, top) + 'px'
     popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + 'px'
   }
   place()
@@ -1201,7 +1238,7 @@ function SidebarSessions({ tasks, current, open, chat }: {
     if (renaming === t.id) return <form key={t.id} className="renameProject" onSubmit={async e => {
       e.preventDefault()
       if (await call('session', { id: t.id, action: 'rename', title: e.currentTarget.sessionName.value })) rename('')
-    }} onKeyDown={e => { if (e.key === 'Escape') rename('') }}>
+    }} onKeyDown={e => { if (e.key === 'Escape' && !(isWindows && composing(e.nativeEvent))) rename('') }}>
       <input autoFocus name="sessionName" aria-label="会话名称" required maxLength={100}
         defaultValue={t.title} onFocus={e => e.target.select()} />
       <button title="保存名称"><Check /></button>
@@ -1226,6 +1263,8 @@ function SidebarSessions({ tasks, current, open, chat }: {
 
 function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
+  const compact = isWindows && task.liveCompact && 'frozen' in task.liveCompact ? task.liveCompact : undefined
+  const [pending, setPending] = useState(false)
   function change(action: 'pin' | 'archive') {
     menu.current?.hidePopover()
     void call('session', { id: task.id, action })
@@ -1239,6 +1278,13 @@ function SessionMenu({ task, rename }: { task: Task; rename: () => void }) {
     <div className="projectMenu" id={'session-' + task.id} popover="auto" ref={menu}>
       <button onClick={() => change('pin')}><SessionPin />{task.pinned ? '取消置顶' : '置顶会话'}</button>
       <button onClick={() => { menu.current?.hidePopover(); rename() }}><Pencil />重命名</button>
+      {compact && <button disabled={pending} onClick={async () => {
+        menu.current?.hidePopover()
+        setPending(true)
+        try { await call('freezeCompact', { id: task.id, frozen: !compact.frozen }) }
+        finally { setPending(false) }
+      }}>{compact.frozen ? <Play /> : <Pause />}{compact.frozen ? '恢复' : '暂停'}工具输出压缩</button>}
+      {isWindows && <hr />}
       <button title="停止当前任务并关闭会话" onClick={() => change('archive')}>
         <Archive />归档会话
       </button>
@@ -1296,7 +1342,7 @@ function SidebarProject({
             e.preventDefault()
             void manage('rename', e.currentTarget.projectName.value)
           }} onKeyDown={e => {
-            if (e.key === 'Escape') { e.stopPropagation(); edit(false) }
+            if (e.key === 'Escape' && !(isWindows && composing(e.nativeEvent))) { e.stopPropagation(); edit(false) }
           }}>
             <input name="projectName" aria-label="项目名称" autoFocus required maxLength={80}
               defaultValue={project.name} onFocus={e => e.target.select()} />
@@ -1312,6 +1358,8 @@ function SidebarProject({
           {!expanded && tasks.some(t => t.phase === 'waiting')
             ? <em title="等待回答">{tasks.filter(t => t.phase === 'waiting').length}</em>
             : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
+          {isWindows && <button className="projectCreate" title={'新建任务 ' + project.name}
+            aria-label={'新建任务 ' + project.name} onClick={create}><Plus size={15}/></button>}
           <button className="projectMore" aria-label={'管理项目 ' + project.name}
             title="管理项目" popoverTarget={'project-' + project.id}
             onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
@@ -1345,6 +1393,11 @@ function SidebarProject({
 }
 
 function App() {
+  const [collapsed, collapse] = useState(() => isWindows && localStorage.sidebarCollapsed === 'true')
+  function toggleSidebar() {
+    localStorage.sidebarCollapsed = String(!collapsed)
+    collapse(!collapsed)
+  }
   const [page, setPage] = useState('chat')
   const [selected, select] = useState(localStorage.project || '')
   const [task, setTask] = useState('')
@@ -1353,14 +1406,28 @@ function App() {
   useEffect(() => { localStorage.project = selected }, [selected])
   const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
-  const [modal, show] = useState<{ project: string; draft?: GitHubDraft; initial?: string }>()
+  const [modal, setModal] = useState<{ project: string; draft?: GitHubDraft; initial?: string }>()
+  const taskOpener = useRef<HTMLElement | null>(null)
+  function show(next: NonNullable<typeof modal>) {
+    if (isWindows && document.activeElement instanceof HTMLElement) taskOpener.current = document.activeElement
+    setModal(next)
+  }
+  React.useLayoutEffect(() => {
+    if (!modal && taskOpener.current) {
+      taskOpener.current.focus({ preventScroll: true })
+      taskOpener.current = null
+    }
+  }, [modal])
   const [theme, mode] = useState(localStorage.theme || 'light')
   const [archiveProject, setArchiveProject] = useState('')
   const archiveDialog = useRef<HTMLDialogElement>(null)
   function showArchive(id: string) {
     setArchiveProject(id)
-    archiveDialog.current?.showModal()
+    if (!isWindows) archiveDialog.current?.showModal()
   }
+  React.useLayoutEffect(() => {
+    if (isWindows && archiveProject) archiveDialog.current?.showModal()
+  }, [archiveProject])
   const [ready, init] = useState(false)
   useEffect(() => {
     const unsubscribe = bridge.on((state) => store.setState({ state }))
@@ -1377,13 +1444,14 @@ function App() {
     if (!modal) return
     stopSpeech()
     function close(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented &&
-          !document.querySelector('dialog[open], :popover-open')) show(undefined)
+      if (e.key === 'Escape' && !composing(e) && !e.defaultPrevented &&
+          !document.querySelector('dialog[open], :popover-open')) setModal(undefined)
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [modal])
   useEffect(() => {
+    if (isWindows) void call('windowTheme', { theme })
     localStorage.theme = theme
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
@@ -1451,23 +1519,23 @@ function App() {
   const notification = notice && <button className="toast" onClick={() => store.setState({ toast: '' })}>
     {notice}<X size={16} />
   </button>
-  if (settings) return <>
+  if (settings) return <DesktopFrame>
     <Settings state={state} project={project} theme={theme} setTheme={mode} agents={<Agents />} call={call}
       onTask={(project, initial) => { showSettings(false); show({ project, initial }) }}
       close={() => showSettings(false)} open={t => { showSettings(false); open(t) }} />
     {notification}
-  </>
+  </DesktopFrame>
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   const hiddenProjects = projects.filter(p => p.hidden)
   return (
-    <div className="shell">
-      <div className="sidebar" inert={!!modal}>
+    <DesktopFrame modal={!!modal || !!groupDialog} collapsed={collapsed} toggle={toggleSidebar}><div className="shell">
+      <div className="sidebar" hidden={collapsed} inert={!!modal || collapsed}>
         <div className="traffic drag" />
-        <div className="brand">
+        {!isWindows && <div className="brand">
           <img src="./abf.png" alt="" width="35" height="35" draggable={false} />
           abf
-        </div>
+        </div>}
         <nav aria-label="主导航">
           {side.map(([id, label, I]) => (
             <button
@@ -1489,8 +1557,8 @@ function App() {
           {group && <button title="编辑项目组" onClick={() => editGroup('edit')}><Pencil size={14} /></button>}
           {projects.filter(p => p.base).length >= 2 &&
             <button title="新建项目组" onClick={() => editGroup('new')}><Boxes size={15} /></button>}
-          <button title="打开项目" onClick={add}>
-            {projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
+          <button title="打开项目" aria-label="打开项目" onClick={add}>
+            {isWindows || projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
           </button>
         </div>
         <nav className="projects">
@@ -1510,7 +1578,7 @@ function App() {
           ))}
           {hiddenProjects.length > 0 && (
             <details className="hiddenProjects">
-              <summary>已隐藏的项目 · {hiddenProjects.length}</summary>
+              <summary>已隐藏的项目{metaGap}{hiddenProjects.length}</summary>
               {hiddenProjects.map(p => (
                 <button key={p.id} title={'恢复显示 ' + p.name}
                   onClick={() => call('manageProject', { id: p.id, action: 'restore' })}>
@@ -1566,16 +1634,17 @@ function App() {
           current={modal.project}
           initial={modal.initial}
           draft={modal.draft}
-          close={() => show(undefined)}
+          close={() => setModal(undefined)}
           add={add}
           open={(id, p) => {
-            show(undefined)
+            taskOpener.current = null
+            setModal(undefined)
             choose(p, id)
           }}
         />
       )}
       {notification}
-    </div>
+    </div></DesktopFrame>
   )
 }
 createRoot(document.getElementById('root')!).render(<App />)

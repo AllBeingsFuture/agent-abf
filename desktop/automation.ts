@@ -1,5 +1,8 @@
 import { repairPrompt, type RepairKind } from './prompts.js'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { delimiter, join, resolve } from 'node:path'
+import { groupFile, stopGroup } from './children.js'
 import { createHash } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { macPath } from './discovery.js'
@@ -98,8 +101,42 @@ export async function routeFeedback(t: Task, quitting: () => boolean) {
   repair(t, fresh.map(x => x.kind), fresh.map(x => x.text).join('\n'))
 }
 
+// Windows cannot spawn npm.cmd directly. Use the installed Node/npm pair,
+// never a project shim or cmd.exe interpolation of the user's arguments.
+function workspaceCommand(file: string, args: string[], path: string, cwd: string) {
+  if (process.platform !== 'win32') return { file, args }
+  if (!/^npm(?:\.cmd)?$/i.test(file)) {
+    // Preserve Node's no-batch restriction when launching through CreateProcess.
+    if (/\.(cmd|bat)[.\s]*$/i.test(file)) throw Error('EINVAL: 请使用可执行文件，而不是批处理脚本。')
+    return { file, args }
+  }
+  const root = resolve(cwd).toLowerCase()
+  const dirs = path.split(delimiter).filter(dir => dir && resolve(dir).toLowerCase() !== root)
+  const pathNode = dirs.map(dir => join(dir, 'node.exe')).find(existsSync)
+  for (const dir of dirs) {
+    const exe = join(dir, 'npm.exe')
+    if (existsSync(exe)) return { file: exe, args }
+    const npm = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    // Like npm.cmd, prefer an adjacent node, then fall back to Node on PATH.
+    const local = join(dir, 'node.exe')
+    const node = existsSync(local) ? local : pathNode
+    if (node && existsSync(npm)) return { file: node, args: [npm, ...args] }
+  }
+  throw Error('未在 PATH 中找到 Node.js 和 npm，请检查安装。')
+}
+
 export class WorkspaceCommands {
   private stops = new Map<string, () => void>()
+  private unconfirmed = new Map<string, ChildProcess>()
+
+  // Retry using the original child handle before this task touches the workspace again.
+  async retryCleanup(id: string) {
+    const child = this.unconfirmed.get(id)
+    if (!child) return
+    if (await stopGroup(child) === false)
+      throw Error('上一次本地命令仍未确认退出，请检查任务管理器后重试。')
+    this.unconfirmed.delete(id)
+  }
 
   stop(t: Task) {
     this.stops.get(t.id)?.()
@@ -114,8 +151,9 @@ export class WorkspaceCommands {
     const command = setup ? t.workflow?.setupCommand : t.workflow?.testCommand
     if (!command || (setup && t.setupRun?.status === 'passed')) return true
     const label = setup ? '初始化' : '测试'
-    const [file, ...args] = testArgs(command, label)
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: macPath(), CI: '1', GIT_TERMINAL_PROMPT: '0' }
+    const [program, ...params] = testArgs(command, label)
+    const path = macPath()
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: path, CI: '1', GIT_TERMINAL_PROMPT: '0' }
     for (const key of Object.keys(env))
       if (key.startsWith('RELAY_') || key.startsWith('ELECTRON_') || key === 'NODE_OPTIONS') delete env[key]
     const run: NonNullable<Task['testRun']> = { status: 'running' }
@@ -123,30 +161,76 @@ export class WorkspaceCommands {
     else t.testRun = run
     t.messages.push({ role: 'system', text: (setup ? '正在初始化工作区' : '正在运行本地测试') + ' · ' + command })
     save()
-    const child = spawn(file, args, {
-      cwd: t.cwd, env, detached: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let error = ''
-    const kill = () => {
-      if (child.pid) {
-        try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    let error = '', output = ''
+    let code: number | null = null
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const { file, args } = workspaceCommand(program, params, path, t.cwd)
+      const child = spawn(groupFile(file, env, true), args, {
+        cwd: t.cwd, env, detached: process.platform !== 'win32', windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let finish!: (code: number | null) => void
+      const closed = new Promise<number | null>(resolve => {
+        finish = resolve
+        child.once('close', resolve)
+      })
+      let stopping: Promise<void> | undefined
+      let unconfirmed = false
+      let timerExpired = false
+      const kill = () => {
+        clearTimeout(timer)
+        if (process.platform === 'win32') {
+          stopping ??= stopGroup(child)?.then(confirmed => {
+            unconfirmed = confirmed === false
+            finish(null)
+          })
+          child.stdout.destroy()
+          child.stderr.destroy()
+          return
+        }
+        if (child.pid) {
+          try { process.kill(-child.pid, 'SIGKILL') } catch {}
+        }
       }
+      this.stops.set(t.id, kill)
+      timer = setTimeout(() => {
+        timerExpired = true
+        error = label + '超过 5 分钟，已停止。'
+        kill()
+      }, 300_000)
+      const collect = (chunk: string) => {
+        output = (output + chunk).slice(-8000)
+      }
+      child.stdout.setEncoding('utf8').on('data', collect)
+      child.stderr.setEncoding('utf8').on('data', collect)
+      child.on('error', e => { error ||= e.message })
+      code = await closed
+      if (stopping) await stopping
+      if (unconfirmed && child.exitCode === null && child.signalCode === null) {
+        this.unconfirmed.set(t.id, child)
+        child.once('exit', () => {
+          if (this.unconfirmed.get(t.id) === child) this.unconfirmed.delete(t.id)
+        })
+        const warning = label + (timerExpired ? '超过 5 分钟，' : '已请求停止，') +
+          '未能确认进程退出，可能仍在运行。请检查任务管理器后重试。'
+        run.status = 'failed'
+        run.output = warning
+        t.messages.push({ role: 'system', text: warning })
+        if (t.phase === 'running') {
+          t.phase = 'failed'
+          t.error = warning
+        }
+        return false
+      }
+      if (stopping && run.status === 'cancelled' && !timerExpired)
+        t.messages.push({ role: 'system', text: '本地命令已停止。' })
+    } catch (e) {
+      // spawn may throw synchronously (e.g. unsupported .cmd files on Windows).
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      clearTimeout(timer)
+      this.stops.delete(t.id)
     }
-    this.stops.set(t.id, kill)
-    const timer = setTimeout(() => {
-      error = label + '超过 5 分钟，已停止。'
-      kill()
-    }, 300_000)
-    let output = ''
-    const collect = (chunk: string) => {
-      output = (output + chunk).slice(-8000)
-    }
-    child.stdout.setEncoding('utf8').on('data', collect)
-    child.stderr.setEncoding('utf8').on('data', collect)
-    child.once('error', e => { error = e.message })
-    const code = await new Promise<number | null>(resolve => child.once('close', resolve))
-    clearTimeout(timer)
-    this.stops.delete(t.id)
     if (run.status === 'cancelled' || t.phase !== 'running') return false
     if (code === 0 && !error) {
       run.status = 'passed'

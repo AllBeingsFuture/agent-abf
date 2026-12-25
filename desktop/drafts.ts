@@ -43,8 +43,12 @@ export class Drafts {
     }
   }
 
+  hasVersion(id: string, version: string) {
+    return !!this.db.prepare('SELECT 1 FROM drafts WHERE task=? AND version=?').get(id, version)
+  }
+
   remove(id: string, version?: string) {
-    if (version !== undefined && !this.db.prepare('SELECT 1 FROM drafts WHERE task=? AND version=?').get(id, version)) return
+    if (version !== undefined && !this.hasVersion(id, version)) return
     this.db.prepare('DELETE FROM draft_quotes WHERE task=?').run(id)
     this.db.prepare('DELETE FROM draft_images WHERE task=?').run(id)
     this.db.prepare('DELETE FROM drafts WHERE task=?').run(id)

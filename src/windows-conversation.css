@@ -1,0 +1,192 @@
+/* The thread, not the whole window, sets the reading width when side chat is open. */
+.desktopContent .sessionTitle { font-size: 15px; font-weight: 600; }
+.desktopContent .thread {
+  --measure: 736px;
+  --reply-size: 15px;
+  --win-error: color-mix(in srgb, var(--red) 80%, var(--text));
+  container-type: inline-size;
+  & .messages { padding: 22px max(20px, calc((100% - var(--measure)) / 2)) 16px; }
+  & .messages :is(article, .user), & > .composer textarea {
+    font-size: var(--reply-size); font-weight: 400; line-height: 1.72;
+  }
+  & .messages .user {
+    padding: 9px 15px; border-radius: 16px 16px 5px 16px; margin-top: 0;
+    background: color-mix(in srgb, var(--note) 80%, var(--side)); max-width: min(86%, 38em);
+  }
+  & .jumpLatest { left: auto; right: 14px; bottom: 8px; transform: none; }
+  & .userTurn { margin-bottom: 4px; }
+  & .replyTurn { margin-bottom: 20px; }
+  & .replyTurn:has(+ .turnFiles) { margin-bottom: 3px; }
+  & :is(.userActions, .replyActions) { margin-top: 3px; }
+  & .replyActions time { font-size: var(--win-caption); font-variant-numeric: tabular-nums; }
+  & .userActions { max-width: 100%; flex-wrap: wrap; justify-content: end; }
+  & .userActions .memoryReceipt { overflow-wrap: anywhere; }
+  & .userActions > button, & .replyActions button:not(.actionMenu *) { padding: 6px; }
+  @media (hover: hover) {
+    & .userTurn:not(:hover, :focus-within, :has(:popover-open)) > .userActions > button { opacity: 0; }
+    & .replyTurn:has(+ .turnFiles:last-child) > .replyActions { opacity: 1; }
+  }
+  & .messages article {
+    & :is(h1,h2,h3,h4,h5,h6) { font-size: 1em; font-weight: 600; line-height: 1.45; margin: 1.3em 0 .55em; text-wrap: pretty; }
+    & h1 { font-size: 1.34em; }
+    & h2 { font-size: 1.2em; }
+    & h3 { font-size: 1.07em; }
+    & strong { font-weight: 600; }
+    & p, & :is(ul, ol, blockquote, .replyCode, .replyTable) { margin: 0 0 .85em; }
+    & :is(ul, ol) { padding-left: 1.55em; }
+    & li { padding-left: .15em; margin-top: .22em; }
+    & li::marker { color: var(--sub); }
+    & li :is(ul, ol, p) { margin-bottom: .35em; }
+    & blockquote { color: var(--grey); padding: .15em 1em; border-left: 3px solid var(--line); }
+    & hr { margin: 1.4em 0; border: none; border-top: 1px solid var(--line); }
+    & > :first-child { margin-top: 0; }
+    & > :last-child, & blockquote > :last-child { margin-bottom: 0; }
+    & code { border-radius: 4px; padding: .12em .36em; font-size: .9em; }
+    /* Scroll long lines inside the code, keeping the shared copy button in place. */
+    & pre.replyCode { border-radius: 10px; tab-size: 4; }
+    & pre.replyCode > code {
+      display: block; overflow-x: auto; white-space: pre; padding: 0;
+      font-size: var(--win-body); line-height: 1.65;
+    }
+    & .replyTable { overflow-x: auto; }
+    & table { width: 100%; font-size: var(--win-reading); line-height: 1.55; font-variant-numeric: tabular-nums; }
+    & th, & td { border: none; border-bottom: 1px solid var(--thin); padding: 8px 12px; min-width: 6em; vertical-align: top; }
+    & th { font-weight: 600; text-align: start; background: var(--bg); border-color: var(--line); }
+  }
+  & .turnTime, & .turnFiles > summary {
+    display: flex; align-items: center; width: fit-content; max-width: 100%;
+    font-size: var(--win-body); line-height: 20px; color: var(--grey); gap: var(--win-gap);
+    border-radius: var(--win-item-radius); padding: 5px 7px; margin: 4px 0 10px -7px;
+    white-space: nowrap; user-select: none; font-variant-numeric: tabular-nums;
+  }
+  & .turnWork[open] > .turnTime svg { transform: none; }
+  & .turnWork[open] > .turnTime > svg:first-child, & .turnFiles[open] summary svg:last-child,
+  & .compactMarker[open] summary svg { transform: rotate(90deg); }
+  & summary { cursor: pointer; }
+  & summary:is(.turnTime, .turnFiles > summary):hover { background: var(--side); color: var(--text); }
+  & .workLabel { overflow: hidden; text-overflow: ellipsis; }
+  & .thinking .workLabel { color: var(--text); font-weight: 500; }
+  & .thinking > svg { color: var(--blue); }
+  & .workDuration, & .workSteps, & .workWarning {
+    color: var(--sub); font-size: var(--win-caption); display: inline-flex; align-items: center; gap: 6px;
+  }
+  & .workDuration { margin-left: 4px; }
+  & .turnWork[open] .workSteps progress { display: none; }
+  & .workSteps progress { width: 62px; height: 3px; accent-color: var(--blue); }
+  & .workWarning { color: var(--win-error); gap: 4px; }
+  & .turnWork[open] { padding-left: 13px; border-left: 1px solid var(--line); }
+  & .turnWork .replyTurn { margin-bottom: 6px; }
+  & .turnWork article { font-size: var(--win-reading); color: var(--grey); }
+  & .turnWork .toolGroup summary { font-size: var(--win-body); margin-block: 5px; color: var(--grey); min-height: 26px; }
+  & .tool[open] > summary > svg:last-child { transform: rotate(90deg); }
+  & .turnWork .toolGroup summary:hover { color: var(--text); }
+  & .toolGroup summary.toolFailed, & .toolError { color: var(--win-error); }
+  & .turnWork .tool > summary { height: 28px; margin: 0; }
+  & .toolPanel { border: none; }
+  & .toolPanel pre { font-size: var(--win-body); }
+  & .agentPlan { background: none; border: none; padding: 0; margin: 8px 0; font-size: var(--win-body); }
+  & .agentPlan progress { max-width: 180px; height: 3px; accent-color: var(--blue); }
+  & :is(.agentPlan, .workSteps) progress { appearance: none; }
+  & :is(.agentPlan, .workSteps) progress::-webkit-progress-bar { background: var(--hover); border-radius: 3px; }
+  & :is(.agentPlan, .workSteps) progress::-webkit-progress-value { background: var(--blue); border-radius: 3px; }
+  & .agentPlan summary { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+  & .agentPlan summary::before {
+    content: ''; width: 5px; height: 5px; margin-inline: 3px 4px; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+  }
+  & .agentPlan[open] summary::before { transform: rotate(45deg); }
+  & .turnWork:has(> .thinking) .agentPlan[open] summary small { display: none; }
+  & .agentPlan summary small { margin-left: 10px; font-size: var(--win-caption); font-weight: 400; color: var(--sub); }
+  & .turnFiles { margin: 0 0 22px; max-width: 100%; font-size: var(--win-body); color: var(--grey); }
+  & .turnFiles > summary { margin-block: 0; }
+  & .turnFiles > :is(div,button) {
+    width: 100%; display: flex; align-items: center; justify-content: flex-start;
+    gap: 8px; padding: 5px 8px; border-radius: 6px; text-align: left; line-height: 20px;
+  }
+  & .turnFiles span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .turnFiles > div { user-select: text; }
+  & .turnFiles button:hover { color: var(--blue); background: var(--bg); }
+  & .turnFiles small { margin-left: auto; font-size: var(--win-caption); font-variant-numeric: tabular-nums; }
+  & .turnFiles ins { color: color-mix(in srgb, var(--green) 75%, var(--text)); text-decoration: none; }
+  & .turnFiles del { color: var(--win-error); margin-left: 8px; text-decoration: none; }
+  & .system { margin: 12px 0; color: var(--sub); line-height: 1.6; }
+  & .compactMarker { margin: 16px 0; font-size: var(--win-caption); color: var(--sub); }
+  & div.compactMarker, & .compactMarker summary {
+    display: flex; align-items: center; gap: 8px; line-height: 22px; user-select: none;
+    &::before, &::after { content: ''; flex: 1; border-top: 1px solid var(--thin); }
+  }
+  & .compactMarker summary:hover { color: var(--text); }
+  & .compactMarker[data-failed=true] { color: var(--win-error); }
+  & .compactMarker > div, & .turnFailure > div {
+    white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(30vh, 250px); overflow: auto;
+    font-size: var(--win-body); line-height: 1.65; color: var(--text);
+  }
+  & .compactMarker > div { margin-block: 10px; color: var(--grey); }
+  & .turnFailure { display: flex; align-items: start; gap: 8px; margin: 10px 0 6px; }
+  & .turnFailure svg { color: var(--win-error); margin-top: 3px; }
+  & .agentHint { background: transparent; padding: 3px 10px; border-width: 2px; }
+  & .agentHint:not(.error, .warning) { color: var(--grey); border-color: var(--line); }
+  & .agentHints { flex-flow: row wrap; }
+  & .agentHints button { font-size: var(--win-body); border-radius: var(--win-field-radius); }
+  & .setup.question { border-color: var(--line); box-shadow: none; padding: 16px 18px; }
+  & .questionHeader strong, & .question legend { font-size: var(--win-reading); font-weight: 600; }
+  & .question legend small { margin-left: 6px; }
+  & .question small, & .question .hint { font-size: var(--win-caption); color: var(--sub); }
+  & .question .row { margin-top: 12px; font-size: var(--win-body); }
+  & .question .row button { min-height: 32px; padding-inline: 12px; }
+  & .questionChoices { margin-top: 7px; gap: 8px; }
+  & .questionChoices label { padding: 7px 10px; min-height: 34px; }
+  & .questionChoices label:has(:checked) { border-color: var(--win-focus-line); }
+  & .question fieldset.questionField { margin-bottom: 14px; }
+  @container (min-width: 660px) {
+    & .question > fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+    & .question > fieldset > * { grid-column: 1 / -1; }
+    & .questionField:has(> select, > input[type=number]) { grid-column: auto; }
+  }
+  & .questionField :is(select, textarea, input[type=number]) { min-height: 33px; padding: 5px 9px; }
+  & > .composer, & .usageBar { width: min(calc(var(--measure) + 28px), calc(100% - 32px)); }
+  & > .composer {
+    padding: 12px 12px 10px; border-radius: 17px; flex: none; border-color: var(--line);
+    background: light-dark(var(--white), var(--win-panel));
+    box-shadow: var(--shadow), 0 4px 18px #191a2c06;
+  }
+  & > .composer textarea { padding: 1px 3px; margin-bottom: 8px; min-height: 30px; max-height: min(22vh, 200px); }
+  & .composerBar { flex-wrap: wrap; gap: 6px; }
+  & .composerBar .modelTrigger { max-width: min(42%, 320px); border-radius: var(--win-field-radius); }
+  & .composerBar .modelTrigger small { font-size: var(--win-caption); margin-left: 2px; }
+  & .composerBar .chatMode { font-size: var(--win-body); padding-inline: 7px; border-radius: var(--win-field-radius); }
+  & .composerBar .addTool { background: var(--side); color: var(--grey); }
+  & .usageBar { margin: 4px auto 6px; }
+  & .usageTrigger {
+    anchor-name: --usage; gap: 16px; padding: 4px 9px; border-radius: 7px;
+    color: inherit; font: inherit; font-variant-numeric: tabular-nums;
+  }
+  & .usageTrigger:hover, & .usageBar:has(+ :popover-open) .usageTrigger { background: var(--win-panel); color: var(--text); }
+  & .usageTrigger span + .usageFallback { display: none; }
+  & #usageDetails {
+    position: fixed; position-anchor: --usage; inset: auto; bottom: calc(anchor(top) + 6px); left: anchor(center);
+    translate: -50% 0; margin: 0; width: min(284px, 90vw); padding: 16px 18px;
+    overflow: auto; max-height: calc(100dvh - 104px); border-radius: var(--win-panel-radius);
+    color: var(--text); background: var(--white); border: 1px solid var(--thin);
+    box-shadow: var(--win-popup-shadow); font-size: var(--win-body); user-select: text;
+    & strong { font-weight: 600; font-size: var(--win-reading); }
+    & dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 10px 0 0; }
+    & dl:empty { display: none; }
+    & dl:not(:empty):not(:last-child) { padding-bottom: 13px; margin-bottom: 13px; border-bottom: 1px solid var(--thin); }
+    & dt, & p { color: var(--sub); overflow-wrap: anywhere; }
+    & dd { text-align: right; font-variant-numeric: tabular-nums; margin: 0; }
+  }
+  @container (max-width: 560px) {
+    & .usageTrigger span:not(.usageRing, .usageFallback) { display: none; }
+    & .usageTrigger span + .usageFallback { display: inline-flex; }
+  }
+  @container (max-width: 510px) {
+    & .messages { padding-inline: 14px; }
+    & .workSteps progress, & .turnTime:has(.workSteps, .workWarning) .workDuration { display: none; }
+    & > .composer { width: calc(100% - 20px); padding: 10px; }
+    & .composerBar { gap: 3px; }
+    & .composerBar .modelTrigger { max-width: 32%; }
+    & .composerBar .modelTrigger small { display: none; }
+    & .setup.question { padding: 12px; }
+  }
+}

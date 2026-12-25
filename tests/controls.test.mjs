@@ -1,7 +1,7 @@
-import { offline } from './offline.mjs'
+import { offline, removeOffline } from './offline.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Engine } from '../build/engine.js'
@@ -10,7 +10,7 @@ test('Codex login only requests ChatGPT when advertised and probing never logs i
   const dir = mkdtempSync(join(tmpdir(), 'abf-login-'))
   const log = join(dir, 'login.json')
   const e = new Engine(dir, offline(dir), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { e.shutdown(); e.db.close(); return removeOffline(dir) })
   await assert.rejects(e.command('codexLogin'), /不支持 ChatGPT 登录/)
   e.root = offline(dir, ['--login', log])
   await e.command('probe', { id: 'codex' })
@@ -26,7 +26,7 @@ test('advertised ACP controls preserve the workspace and attribution', async (ct
   ctx.after(() => {
     e.shutdown()
     e.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    return removeOffline(dir)
   })
   const project = await e.command('add', { path: dir })
   const id = await e.command('create', { project, agent: 'codex', text: 'original-text' })
@@ -73,7 +73,7 @@ test('new chats use the last selected effort per agent before the first prompt, 
   const root = offline(dir, ['--echo-effort'], ['codex', 'claude'])
   const open = () => new Engine(dir, root, process.execPath, () => {})
   let e = open()
-  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { e.shutdown(); e.db.close(); return removeOffline(dir) })
   const project = await e.command('add', { path: dir })
   async function firstPrompt(agent, expected, project) {
     const id = await e.command(project ? 'create' : 'chat', { project, agent, text: 'hello' })
@@ -113,7 +113,7 @@ test('independent chats restore the selected model before effort and the first p
   const root = offline(dir, ['--record', log])
   const open = () => new Engine(dir, root, process.execPath, () => {})
   let e = open()
-  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { e.shutdown(); e.db.close(); return removeOffline(dir) })
   async function run(op, data = {}) {
     const id = await e.command(op, { agent: 'codex', text: 'hello', ...data })
     for (let n = 0; n < 200 && e.jobs.size; n++) await new Promise(resolve => setTimeout(resolve, 25))
@@ -142,7 +142,7 @@ test('independent chats restore the selected model before effort and the first p
 test('independent Codex chats fall back to the active CLI profile only for available models', async ctx => {
   const dir = isolatedCodexHome(ctx)
   const e = new Engine(dir, offline(dir, ['--legacy-models'], ['codex']), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { e.shutdown(); e.db.close(); return removeOffline(dir) })
   async function chat(expected) {
     const id = await e.command('chat', { agent: 'codex', text: 'hello' })
     for (let n = 0; n < 200 && e.jobs.size; n++) await new Promise(resolve => setTimeout(resolve, 25))
@@ -166,7 +166,7 @@ test('independent Codex chats fall back to the active CLI profile only for avail
 test('legacy ACP models work across configuration changes, rejection and native session restore', async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-legacy-models-'))
   const e = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
-  ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  ctx.after(() => { e.shutdown(); e.db.close(); return removeOffline(dir) })
   e.root = offline(dir, ['--legacy-models'], ['codex'])
   const id = await e.command('chat', { agent: 'codex', text: 'first' })
   const t = e.task(id)

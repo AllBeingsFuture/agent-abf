@@ -122,8 +122,18 @@ async function buildWindowsInstaller(stage, filename) {
   const output = join(stage, 'out')
   mkdirSync(join(input, 'build', 'mobile'), { recursive: true })
   for (const file of expected) copyFileSync(join('build', file), join(input, 'build', file))
+  const launcher = join(input, 'build/abf-job.exe')
+  if (process.platform === 'win32') copyFileSync('build/abf-job.exe', launcher)
+  else execFileSync('mcs', ['-platform:x64', '-optimize+', '-out:' + launcher, 'desktop/WindowsJob.cs'], { stdio: 'inherit' })
   cpSync('dist', join(input, 'dist'), { recursive: true })
   await copyMemoryAssets(join(input, 'build'))
+  mkdirSync(join(input, 'assets'))
+  copyFileSync('assets/abf.ico', join(input, 'assets', 'abf.ico'))
+  // A new icon path avoids Explorer reusing an older EXE icon after an upgrade.
+  const shortcutIcon = 'abf-' + createHash('sha256').update(readFileSync('assets/abf.ico')).digest('hex').slice(0, 16) + '.ico'
+  const installerInclude = join(input, 'assets', 'installer.nsh')
+  writeFileSync(installerInclude, '!define ABF_SHORTCUT_ICON "' + shortcutIcon + '"\n' +
+    readFileSync('scripts/windows-installer.nsh', 'utf8'))
   for (const file of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(file, join(input, file))
   // The bundled agents need Windows binaries even when packaging on macOS.
   execSync('npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --prefer-offline --no-audit --no-fund', {
@@ -138,11 +148,13 @@ async function buildWindowsInstaller(stage, filename) {
       directories: { output, buildResources: 'assets' },
       electronVersion: JSON.parse(readFileSync('package.json', 'utf8')).devDependencies.electron,
       asar: false,
-      // Keep the Windows build portable from macOS. NSIS does not need a custom
-      // icon for the directory-selection flow, and converting the PNG here is
-      // not supported by every Node runtime used by the build scripts.
-      win: {},
+      extraResources: [{ from: join(input, 'assets', 'abf.ico'), to: shortcutIcon }],
+      win: { icon: join(input, 'assets', 'abf.ico') },
       nsis: {
+        include: installerInclude,
+        installerIcon: join(input, 'assets', 'abf.ico'),
+        uninstallerIcon: join(input, 'assets', 'abf.ico'),
+        installerHeaderIcon: join(input, 'assets', 'abf.ico'),
         artifactName: filename,
         oneClick: false,
         allowToChangeInstallationDirectory: true,

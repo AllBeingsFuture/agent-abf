@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Eye, File, FileVideo, FolderOpen, Image as ImageIcon, Maximize, MessageSquare, Minimize, Pause, Play,
   Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { ReplyFile, ReplyMedia } from '../desktop/replyLinks'
+import { fileManager, isMac } from './platform'
 import './media-viewer.css'
 
 function clock(seconds: number) {
@@ -111,7 +112,7 @@ function fileSize(bytes: number) {
 function FileDialog({ file, reveal, quickLook, close }: { file: ReplyFile } & ViewerActions) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => { dialog.current?.showModal() }, [])
-  const name = file.path.split('/').at(-1)!
+  const name = file.path.split(/[\\/]/).at(-1)!
   return <dialog ref={dialog} className="replyFile" aria-label="文件详情" closedby="any" onClose={close}>
     <form method="dialog">
       <div className="row">
@@ -135,7 +136,7 @@ function MediaViewer({ media, reveal, quickLook, close }: { media: ReplyMedia } 
   const [zoom, setZoom] = useState(false)
   const [failed, setFailed] = useState(false)
   const video = media.kind === 'video'
-  const name = media.path.split('/').at(-1)!
+  const name = media.path.split(/[\\/]/).at(-1)!
   const Icon = video ? FileVideo : ImageIcon
   function measure(width: number, height: number) {
     setDimensions(width + ' × ' + height)
@@ -152,11 +153,11 @@ function MediaViewer({ media, reveal, quickLook, close }: { media: ReplyMedia } 
       {!video && dimensions && !failed && <button title={zoom ? '适应窗口' : '查看原始大小'} onClick={() => setZoom(!zoom)}>
         {zoom ? <ZoomOut /> : <ZoomIn />}
       </button>}
-      <button className="mediaReveal" onClick={reveal}><FolderOpen />在访达中显示</button>
+      <button className="mediaReveal" onClick={reveal}><FolderOpen />在{fileManager}中显示</button>
     </div>
     {failed ? <div className="mediaFallback">
       <span>无法在应用内预览此文件</span>
-      <button className="secondary" onClick={quickLook}>用系统快速查看打开</button>
+      <button className="secondary" onClick={quickLook}>{isMac ? '用系统快速查看打开' : '用默认应用打开'}</button>
     </div> : video ? <VideoPlayer src={media.src} name={name} measure={measure} fail={() => setFailed(true)} />
       : <div className={'mediaStage' + (zoom ? ' actual' : '')}>
         <img src={media.src} alt={name} onClick={() => setZoom(!zoom)}

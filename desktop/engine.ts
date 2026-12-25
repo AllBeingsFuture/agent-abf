@@ -30,7 +30,7 @@ import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexChannels } from './channels.js'
 import { randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
 import { Link, macPath, deadline, ToolInterruption } from './acp.js'
@@ -38,7 +38,7 @@ import { compactSettings, compactStatus, compactTitle, freezeCompact } from './l
 import { cliPath, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
-import type { Workflow, State, Task, Phase, Project, Message, TeamReport, UserMessage, PlanStep } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, Message, TeamReport, UserMessage, QueuedMessage, PlanStep } from './shared.js'
 
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
@@ -59,6 +59,7 @@ function isAbfSource(cwd: string) {
   } catch { return false }
 }
 
+type Submission = { item: UserMessage; draftVersion?: string }
 type LivePrompt = { link: Link; sending?: Promise<Error | undefined>; reports?: TeamReport[] }
 export class Engine {
   db: DatabaseSync
@@ -117,8 +118,8 @@ export class Engine {
       if (!supported(schedule.agent)) { schedule.enabled = false; schedule.next = 0 }
     }
     this.state.gh = macPath()
-      .split(':')
-      .some((p) => existsSync(join(p, 'gh')))
+      .split(delimiter)
+      .some((p) => existsSync(join(p, process.platform === 'win32' ? 'gh.exe' : 'gh')))
     for (const p of this.state.projects) {
       if (p.workflow?.executor && !supported(p.workflow.executor)) {
         delete p.workflow.executor
@@ -550,10 +551,12 @@ export class Engine {
     const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
     for (const task of [t, ...children]) {
       // A member waiting between turns can still have undelivered messages.
+      const stoppingCommand = process.platform === 'win32' &&
+        (task.setupRun?.status === 'running' || task.testRun?.status === 'running')
       if (this.interrupt(task, now)) {
         this.links.get(task.id)?.cancel()
         task.updated = now
-        task.messages.push({ role: 'system', text: '任务已停止。' })
+        task.messages.push({ role: 'system', text: stoppingCommand ? '任务已暂停，正在停止本地命令。' : '任务已停止。' })
       } else if (task !== t) continue
       this.release(task.id)
     }
@@ -719,6 +722,10 @@ export class Engine {
     t.updated = Date.now()
     this.save()
     try {
+      if (process.platform === 'win32') {
+        await this.commands.retryCleanup(t.id)
+        if (!active(t.phase)) return
+      }
       if (t.project !== 'chat') {
         this.separateCoordinator(t)
         await workspace(t, this.project(t.project), this.dir, t.after ? this.task(t.after) : undefined)
@@ -882,13 +889,13 @@ export class Engine {
       await turn.sending
     }
   }
-  private flushOutbox(t: Task, submitted?: UserMessage) {
+  private flushOutbox(t: Task, submitted?: Submission) {
     const turn = this.livePrompts.get(t.id)
     if (!turn || turn.sending || (!t.outbox?.length && !turn.reports?.length)) return
     turn.sending = this.injectMessages(t, turn, submitted).finally(() => { delete turn.sending })
     return turn.sending
   }
-  private async injectMessages(t: Task, turn: LivePrompt, submitted?: UserMessage) {
+  private async injectMessages(t: Task, turn: LivePrompt, submitted?: Submission) {
     const { link } = turn
     while (t.phase === 'running' && this.livePrompts.get(t.id) === turn) {
       if (!t.outbox?.length) {
@@ -911,7 +918,8 @@ export class Engine {
         const text = withQuotes(item.text, item.quotes)
         const current = () => t.outbox?.[0] === item && this.livePrompts.get(t.id) === turn && t.phase === 'running'
         const saved = await this.memPalace.capture(t, item, text, current)
-        if (!current()) return
+        // A completed prompt leaves the message queued; a stop cancels the send.
+        if (!current()) return submitted && t.outbox?.[0] !== item ? Error('未确认送达 · 任务已停止。') : undefined
         index = t.messages.length
         if (item.mobileLimit && !withinLimit(t, item.mobileLimit, true)) throw Error('当前权限不允许移动端操作。')
         injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
@@ -923,24 +931,33 @@ export class Engine {
       // response must not acknowledge the cancelled send and clear its draft.
       if (t.outbox?.[0] !== item) return submitted ? Error('未确认送达 · 任务已停止。') : undefined
       if (failure) {
-        if (item !== submitted)
-          t.messages.push({ ...item, role: 'system', text: failure.message + '\n' + item.text })
-        this.attachments.remove(t.id, item.images)
+        // The editor can change while the adapter is deciding whether to accept this send.
+        const inEditor = submitted?.draftVersion && this.drafts.hasVersion(t.id, submitted.draftVersion)
+        if (item !== submitted?.item || (!item.remote && !inEditor))
+          this.recordUnsent(t, item, failure.message + '\n')
+        else this.attachments.remove(t.id, item.images)
       } else if (!injected) {
         this.livePrompts.delete(t.id)
         return
-      } else t.messages.splice(index, 0, item)
+      } else {
+        const { draftText, remote, ...sent } = item
+        t.messages.splice(index, 0, sent)
+      }
       t.outbox.shift()
       if (!t.outbox.length) delete t.outbox
       this.save()
-      if (failure && item === submitted) return failure
+      if (failure && item === submitted?.item) return failure
     }
   }
+  private recordUnsent(t: Task, { remote, ...item }: QueuedMessage, prefix: string) {
+    // Older mobile queues carry only mobileLimit. A missing draftText alone
+    // does not identify a remote send: legacy desktop drafts lack it too.
+    if (remote || item.mobileLimit) this.attachments.remove(t.id, item.images)
+    else item.draftText ??= item.images?.length && item.text === prompts.image ? '' : item.text
+    t.messages.push({ ...item, role: 'system', text: prefix + item.text })
+  }
   private cancelOutbox(t: Task) {
-    for (const item of t.outbox ?? []) {
-      t.messages.push({ ...item, role: 'system', text: '未发送 · ' + item.text })
-      this.attachments.remove(t.id, item.images)
-    }
+    for (const item of t.outbox ?? []) this.recordUnsent(t, item, '未发送 · ')
     delete t.outbox
   }
   private sendMessage(t: Task, d: { mobileLimit?: Limit; text?: string; quotes?: string[]; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
@@ -953,13 +970,24 @@ export class Engine {
     const item: UserMessage = { ...(d.quotes?.length && { quotes: d.quotes }), role: 'user', text, images: this.attachments.store(t.id, images) }
     if (!desktop && d.mobileLimit) item.mobileLimit = d.mobileLimit
     if (t.phase === 'running') {
-      ;(t.outbox ??= []).push(item)
-      return this.flushOutbox(t, item)
+      const queued = desktop ? { ...item, draftText: d.text ?? '' } : { ...item, remote: true }
+      ;(t.outbox ??= []).push(queued)
+      // A new edit can replace the draft while capture or steering is pending.
+      // Persist the queue first so crash recovery can offer the original without replay.
+      try {
+        this.writeState(this.state)
+      } catch (error) {
+        t.outbox.pop()
+        if (!t.outbox.length) delete t.outbox
+        this.attachments.remove(t.id, item.images)
+        throw error
+      }
+      return queued
     }
     if (desktop) this.preview?.authorize(t)
     this.deliverUserMessage(t, item)
   }
-  private deliverUserMessage(t: Task, item: UserMessage) {
+  private deliverUserMessage(t: Task, { draftText, remote, ...item }: QueuedMessage) {
     const first = t.phase === 'ready'
     if (first && t.title === emptyTaskTitle(t.seq)) t.title = item.text.slice(0, 40)
     t.pendingImages = item.images
@@ -1315,13 +1343,14 @@ export class Engine {
         this.root,
         'node_modules',
         '@anthropic-ai',
-        'claude-agent-sdk-darwin-arm64',
-        'claude',
+        'claude-agent-sdk-' + process.platform + '-' + process.arch,
+        process.platform === 'win32' ? 'claude.exe' : 'claude',
       )
       const child = spawn(file, ['auth', 'login'], {
         cwd: this.dir,
         stdio: 'ignore',
-        env: { ...process.env, PATH: dirname(file) + ':' + macPath() },
+        windowsHide: true,
+        env: { ...process.env, PATH: dirname(file) + delimiter + macPath() },
       })
       this.logins.add(child)
       try {
@@ -1510,6 +1539,7 @@ export class Engine {
     if (this.busy.has(t.id) || (!followUp && (active(t.phase) || this.jobs.has(t.id) || t.phase === 'team')))
       throw Error('任务正在执行，请稍后重试。')
     this.busy.add(t.id)
+    let consumedDraft: string | undefined
     try {
       if (desktop && op === 'rewind') {
         const link = this.links.get(t.id)
@@ -1549,12 +1579,14 @@ export class Engine {
       } else if (op === 'send') {
         if (t.phase === 'plan') throw Error('请先确认分工。')
         this.agent(t.agent)
-        const sending = this.sendMessage(t, d, desktop)
+        const item = this.sendMessage(t, d, desktop)
+        const draftVersion = desktop && typeof d.draftVersion === 'string' ? d.draftVersion : undefined
+        const sending = item && this.flushOutbox(t, { item, draftVersion })
         if (sending) {
           const error = await sending
           if (error) throw error
         }
-        if (desktop && typeof d.draftVersion === 'string') this.drafts.remove(t.id, d.draftVersion)
+        consumedDraft = draftVersion
       } else if (desktop && op === 'analyzeIssue') {
         if (t.phase !== 'paused' || t.cwd || t.session || t.github?.kind !== 'issue' ||
             t.agent !== 'codex' || t.workflow?.codexMode !== 'read-only' || !t.pending)
@@ -1642,7 +1674,9 @@ export class Engine {
     } finally {
       this.busy.delete(t.id)
       if (op !== 'loadControls') t.updated = Date.now()
+      // Persist the accepted message before consuming this version of the editor.
       this.save()
+      if (consumedDraft !== undefined) this.drafts.remove(t.id, consumedDraft)
       this.pump()
     }
   }

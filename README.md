@@ -2,13 +2,13 @@
 
 ![abf — One request, two agents working in parallel](media/abf-cover.jpg)
 
-abf is an Electron coding workbench for Apple Silicon Macs. It runs Codex and Claude Code through the Agent Client Protocol (ACP). The main process owns the local SQLite database, tasks, schedules and GitHub polling. Closing the main window quits the app.
+abf is an Electron coding workbench for Apple Silicon Macs and Windows x64. It runs Codex and Claude Code through the Agent Client Protocol (ACP). The main process owns the local SQLite database, tasks, schedules and GitHub polling. Closing the main window quits the app.
 
 ## Getting started
 
-> **Codex runs with Full Access by default on new project tasks.** It can use the network, run commands without individual approval, and read or write files outside the workspace wherever your macOS account has access. Use this mode only for trusted tasks. Task details and code may be sent to the services you select.
+> **Codex runs with Full Access by default on new project tasks.** It can use the network, run commands without individual approval, and read or write files outside the workspace wherever your user account has access. Use this mode only for trusted tasks. Task details and code may be sent to the services you select.
 
-1. Open `abf.app`. Start a standalone conversation in **新聊天**, or choose **打开项目** for a trusted repository or folder.
+1. Open abf. Start a standalone conversation in **新聊天**, or choose **打开项目** (**+** next to **项目** on Windows) for a trusted repository or folder.
 2. Open **设置 → Agent 管理** to sign in or check a connection. Expand the agent to see the local CLI path and adapter capabilities. Other detected CLIs are listed for reference.
 3. Select **新建任务** from the project's **…** menu in the sidebar. Check the project, branch, agent, permissions and optional commands. Press **Return** in the description field to start or **Shift + Return** for a new line. With no text or images, abf opens the workspace and waits for your first message before running setup or contacting the agent.
 4. Use the sidebar to open a session. The workspace menu provides files, artifacts, local web preview and any linked GitHub item.
@@ -30,13 +30,13 @@ Type `@` in the task composer to find files and project skills. Selecting a resu
 
 ### Completion notifications
 
-Use **设置 → 通用 → 测试通知** to check macOS delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
+Use **设置 → 通用 → 测试通知** to check notification delivery and the current sound setting. If banners are missing, open **打开系统通知设置** and check the alert style for **abf** (**Electron** when using `npm start`). Focus may also hide banners. The app plays the chime even when macOS hides the banner. Turn off **通知提示音** for silent alerts or **任务完成通知** to disable both.
 
 On macOS, `npm start` applies an ad hoc signature to the local Electron development bundle if it only has a linker signature. Run `npm run build && node --test tests/notifications.test.mjs && node scripts/notifications-smoke.mjs` to check the completion and settings paths with simulated system alerts.
 
 ### Dictation and read-aloud
 
-Open **设置 → 语音**, choose a service independently for each direction, enter the corresponding API key and click **保存语音设置**. DeepSeek uses one key for both features. The OpenAI-compatible option has a separate key and base URL, including the version path. Changing that address clears its saved key. Use a trusted HTTPS endpoint or a loopback server. The service may charge for submitted audio or text.
+Open **设置 → 通用 → 语音**, choose a service independently for each direction, enter the corresponding API key and click **保存语音设置**. DeepSeek uses one key for both features. The OpenAI-compatible option has a separate key and base URL, including the version path. Changing that address clears its saved key. Use a trusted HTTPS endpoint or a loopback server. The service may charge for submitted audio or text.
 
 - **语音输入** in a new chat, new task or conversation records up to two minutes. Confirm to transcribe, or press Escape to discard the recording. At the time limit the recording is submitted automatically. The app inserts the transcript into the draft for review. Sending the message is a separate action.
 - **朗读回复** on a completed reply sends prose in segments for AI-generated playback. Code blocks, images and tables are skipped. Click again or press Escape to stop. Stopping cannot undo requests already submitted.
@@ -56,7 +56,7 @@ Click the square stop button in the composer to interrupt a running task. Stoppi
 
 ## Development and testing
 
-The development environment uses Node.js 24, npm 11, and Git on an Apple Silicon Mac. Run these commands from the repository root.
+The development environment uses Node.js 24, npm 11, and Git on an Apple Silicon Mac or Windows x64. Run these commands from the repository root.
 
 ```sh
 npm ci
@@ -74,6 +74,18 @@ npm start
 
 The UI suite uses temporary profiles, mock adapter packages, a local web server and a simulated GitHub CLI. It exercises the Electron window, IPC, agent settings, editor, teams, schedules, preview, archives, and shutdown. The packaging script includes compiled modules for the current desktop sources and excludes local test profiles.
 
+### Windows x64
+
+The Windows build uses the .NET Framework 4.x compiler included with Windows to build a small process launcher. It keeps each adapter, preview and workspace command in its own Windows job. Cross-packaging the Windows installer on macOS requires Mono (`mcs`); normal Mac builds do not.
+
+The offline CLI tests use Git for Windows and Windows PowerShell to launch mock commands. Some file tests require permission to create symbolic links. Run `node scripts/bundle-mempalace.mjs` before `npm test` to include the local semantic search test.
+
+Run `npm run test:windows` to check the window, workspaces, teams, usage and memory with isolated profiles. Set `ABF_WINDOWS_SCALE` to `1`, `1.25` or `1.5` to test a specific display scale.
+
+Run `npm run package:win` to create the unsigned `release/abf-Setup.exe` installer. Set `ABF_PACKAGE_OUT` to a different directory to keep a previous build. Quit abf before upgrading.
+
+Use **+** beside a project to start a task. The same three modes are available on both platforms: **自动编排**, **单 Agent 执行** and **自定义团队**.
+
 ### Installing and upgrading on macOS
 
 Finish active tasks, quit abf and run `npm run install:mac` in Terminal. Authorize the system installer if prompted. Only the installer runs with administrator privileges. It upgrades `/Applications/abf.app` in place, even for the same version. The command checks the installed entry files and never force-quits abf. You can also double-click the latest `release/abf.pkg` to use the macOS Installer UI.
@@ -84,7 +96,7 @@ Set `ABF_PACKAGE_OUT` to change the output directory, not the installation desti
 
 ## Local data
 
-New installations use `~/Library/Application Support/abf/`. If abf finds an existing database in `~/Library/Application Support/Relay/`, it continues to use that directory. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
+New installations use `~/Library/Application Support/abf/` on macOS or `%APPDATA%\abf` on Windows. If abf finds an existing database in the sibling `Relay` directory, it continues to use that directory. Treat the SQLite database, workspace files and browser profiles as private. Conversations, drafts and command output may contain sensitive information in plain text.
 
 When upgrading, quit the older version first. The database permits a single writer. Conversations from unavailable agents remain readable. Schedules assigned to those agents are disabled until edited. On startup, abf removes the discontinued daily usage report table and discards saved output from successful setup and test commands. Failed commands retain their diagnostic output.
 
@@ -133,13 +145,13 @@ The four team presets cover full-stack work, UI improvements, fixes and refactor
 
 For Git projects, you can specify one setup command, such as `npm ci`. It runs in each executor’s workspace before the first turn and times out after five minutes. If it fails, edit the command or clear it to skip setup, then send a new instruction.
 
-The command runs under your macOS account and can modify files even when the agent has read-only access. Use it only with trusted repositories and branches.
+The command runs under your user account and can modify files even when the agent has read-only access. Use it only with trusted repositories and branches.
 
 ## Everyday use
 
 ### Sessions and messages
 
-Select a session from the sidebar. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Closing the app keeps pending messages in local history without sending them on restart.
+Select a session from the sidebar. Press **Return** to send, or **Shift+Return** for a new line. You can send additional text and images while the agent works. If the adapter cannot take a message mid-turn, abf queues it for the next turn. Stopping, archiving or closing the app keeps queued messages in local history. They are not sent automatically on restart. With the input box empty, choose **恢复到输入框** on an unsent message to restore its text, images and quotes for review.
 
 Each turn shows elapsed time as it runs. When the answer is ready, click the elapsed time to review intermediate messages, commands and plans. The copy button below the final answer copies just that answer. Older turns without timing data use **执行过程** for expandable details.
 
@@ -156,17 +168,17 @@ Standalone chats do not create a workspace, a Git branch or a copy of your files
 
 ### Images and files
 
-Drag folders or non-image files from Finder into the message box, or choose **＋ → 文件和文件夹**. abf adds their local paths to the draft without copying the contents. The agent's existing permissions determine what it can read.
+Drag folders or non-image files from Finder or File Explorer into the message box, or choose **＋ → 文件和文件夹**. abf adds their local paths to the draft without copying the contents. The agent's existing permissions determine what it can read.
 
 Paste, drop, or select up to four images per message, each up to 20 MB. abf limits the longest edge to 2,048 pixels, uses PNG for transparency and JPEG otherwise, and takes the first frame of animations. Click a draft thumbnail to draw, add arrows or text, erase, remove connected areas of similar background color, or resize proportionally. Saving replaces the draft image and leaves the original file intact.
 
 Click a sent thumbnail to view the image. Use the arrow keys to move between images in the same message and **Esc** to close. abf keeps the sent copy locally until you delete the session. Older messages may have only a thumbnail.
 
-Web links in assistant replies open in your default browser. In the current workspace, documents, web pages, audio, archives, disk images, installers and folders open with their default macOS app. Links to `.command` scripts and `.app` bundles show the actual filename and can run the item with one click. Only run items you trust.
+Web links in assistant replies open in your default browser. In the current workspace, documents, web pages, audio, archives, disk images, installers and folders open with their default app. On macOS, links to `.command` scripts and `.app` bundles show the actual filename and can run the item with one click. Only run items you trust.
 
-Local images and videos open in a compact viewer with a Show in Finder button. Source code, configuration files, unrecognized files and unsupported media use macOS Quick Look. Remote images load only when you click their links.
+Local images and videos open in a compact viewer with a button to reveal the file in Finder or File Explorer. Source code, configuration files and unrecognized files open a details dialog with a button to reveal the file in its folder. On macOS you can also choose Quick Look. For unsupported media on Windows, choose **用默认应用打开**. Remote images load only when you click their links.
 
-Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
+Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** on macOS or **Ctrl+S** on Windows to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
 
 ### Settings and schedules
 
@@ -202,7 +214,7 @@ Open **Side Chat** from the title bar to keep questions and answers separate fro
 
 ### Tests and automatic fixes
 
-You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your macOS account, with a five-minute timeout. A local failure is reported in the conversation. Expand **查看测试输出** in the conversation to inspect the output. The app does not send it back for automatic repair.
+You can specify one trusted test command when creating a task. It runs after each execution turn in the task directory under your user account, with a five-minute timeout. A local failure is reported in the conversation. Expand **查看测试输出** in the conversation to inspect the output. The app does not send it back for automatic repair.
 
 You can enable responses to CI failures, PR review feedback, and merge conflicts independently. abf checks open PRs about every two minutes. Archiving a session stops PR polling and new automatic repairs. Workspace cleanup checks the linked PR again and skips the workspace if the PR is open or its status cannot be verified. Automatic follow-up requires a clean workspace and matching branch and commit. Duplicate feedback is skipped. Conflict handling is limited to editing ordinary files or suggesting changes.
 

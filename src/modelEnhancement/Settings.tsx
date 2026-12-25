@@ -1,3 +1,4 @@
+import { isWindows } from '../platform'
 import { useState } from 'react'
 import type { State } from '../../desktop/shared'
 import { enhancementModels } from '../../desktop/modelEnhancement'
@@ -49,7 +50,7 @@ export function ModelEnhancementSettings({ state, call }: Props) {
       <input type="checkbox" role="switch" aria-label="启用模型增强" checked={enabled}
         disabled={saving} onChange={e => save('modelEnhancement', { enabled: e.target.checked })} />
     </div>
-    {enhancementModels(state).map(({ id, name }) => (
+    {(!isWindows || enabled) && enhancementModels(state).map(({ id, name }) => (
       <div className="settingRow" key={id}>
         <h3 title={id} style={{ overflowWrap: 'anywhere' }}>{name}</h3>
         <input type="checkbox" role="switch" aria-label={name} checked={enabled && models.includes(id)}

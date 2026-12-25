@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
-import type { DraftImage } from '../desktop/shared'
+import type { DraftImage, Message } from '../desktop/shared'
 import { useImages } from './images'
 import { drafts } from './prompts'
+import { fileManager } from './platform'
 
 export type LocalDraft = { quotes?: string[]; version: string; text: string; images: DraftImage[] }
 
@@ -56,7 +57,7 @@ export function useComposer(initial: Pick<LocalDraft, 'text' | 'images'>, toast:
         }
         const path = file && window.relay.getPathForFile(file)
         if (path) paths.push(path)
-        else toast('无法获取本地路径，请从访达拖入文件或文件夹。')
+        else toast('无法获取本地路径，请从' + fileManager + '拖入文件或文件夹。')
       }
       if (paths.length) append(drafts.paths(paths))
       if (images.length) void attachments.add(images)
@@ -99,5 +100,24 @@ export function useDraft(id: string, initial: LocalDraft, toast: (text: string) 
       }
     })
   }, [text, images, quotes, id, toast])
-  return { ...composer, saved, beginSend, quotes, setQuotes }
+  async function restore(message: Message) {
+    const before = saved.current
+    if (message.draftText === undefined) return
+    if (before.text || before.quotes?.length || before.images.length || attachments.loading)
+      return toast('请先处理当前草稿，再恢复这条消息。')
+    try {
+      const batch = await Promise.all((message.images ?? []).map(async ({ id: imageId, preview }) => {
+        const data = await window.relay.call<string | null>('messageImage', { id, imageId })
+        if (!data) throw Error('图片已不可用。')
+        return { data, preview }
+      }))
+      if (saved.current !== before || !attachments.restore(batch)) return toast('草稿已更改，未覆盖当前内容。')
+      composer.set(message.draftText)
+      setQuotes(message.quotes)
+      composer.input.current?.focus()
+    } catch {
+      toast('无法恢复完整图片，未更改当前草稿。')
+    }
+  }
+  return { ...composer, saved, beginSend, quotes, setQuotes, restore }
 }

@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -8,9 +9,9 @@ import { githubRepos } from '../build/githubRepos.js'
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'abf-gh-repos-')))
   const env = process.env
-  process.env = { ...env, PATH: root + ':' + env.PATH, GH_HOST: 'another.invalid', GH_REPO: 'other/name' }
+  process.env = { ...env, PATH: ghPath(root), GH_HOST: 'another.invalid', GH_REPO: 'other/name' }
   t.after(() => { process.env = env; rmSync(root, { recursive: true, force: true }) })
-  writeFileSync(join(root, 'gh'), `#!${process.execPath}
+  writeCli(join(root, 'gh'), `#!${process.execPath}
 const { appendFileSync, writeFileSync } = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const args = process.argv.slice(2)
