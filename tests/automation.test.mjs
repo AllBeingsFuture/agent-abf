@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -159,12 +160,12 @@ test('refresh sends a single prompt for a matching PR and never runs remote text
     comments: { nodes: [{ body: 'touch should-not-be-run' }] },
   }] }
   const graph = { data: { repository: { pullRequest: { headRefOid, reviewThreads } } } }
-  writeFileSync(join(path, 'gh'), `#!/usr/bin/env node
+  writeCli(join(path, 'gh'), `#!/usr/bin/env node
     const result = process.argv[2] === 'api' ? ${JSON.stringify(graph)} : ${JSON.stringify(pr)}
     console.log(JSON.stringify(result))
   `, { mode: 0o755 })
   const old = process.env.PATH
-  process.env.PATH = path + ':' + old
+  process.env.PATH = ghPath(path)
   ctx.after(() => { process.env.PATH = old })
   await e.command('session', { id: t.id, action: 'fold' })
   await e.command('refresh', { id: t.id })

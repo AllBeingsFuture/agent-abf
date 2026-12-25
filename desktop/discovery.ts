@@ -56,6 +56,11 @@ export function macPath(home = homedir(), env = process.env) {
       !dir.toLowerCase().includes(sep + 'node_modules' + sep + '.bin') && dir.toLowerCase() !== process.cwd().toLowerCase()
     ))].join(delimiter)
   }
+  return unixSearchPath(home, env)
+}
+
+// Keep version-manager ordering independently testable on Windows too.
+export function unixSearchPath(home: string, env: NodeJS.ProcessEnv) {
   const nvm = env.NVM_DIR || join(home, '.nvm')
   let preferred = ''
   try {
@@ -63,7 +68,7 @@ export function macPath(home = homedir(), env = process.env) {
   } catch {}
   const fnm = env.FNM_DIR || join(home, 'Library/Application Support/fnm')
   const dirs = [
-    ...(env.PATH || '').split(':'),
+    ...(env.PATH || '').split(delimiter),
     '/opt/homebrew/bin', '/usr/local/bin',
     ...['.local/bin', '.npm-global/bin', '.npm/bin', '.bun/bin', '.cargo/bin', 'Library/pnpm']
       .map((part) => join(home, part)),
@@ -73,8 +78,8 @@ export function macPath(home = homedir(), env = process.env) {
     '/usr/bin', '/bin',
   ]
   return [...new Set(dirs.filter(isAbsolute).map(normalize).filter((dir) =>
-    !dir.includes('/node_modules/.bin') && dir !== process.cwd()
-  ))].join(':')
+    !dir.includes(sep + 'node_modules' + sep + '.bin') && dir !== process.cwd()
+  ))].join(delimiter)
 }
 
 function executable(path: string) {

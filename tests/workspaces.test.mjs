@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import { offline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,8 +14,8 @@ async function until(check) {
   assert.ok(check())
 }
 
-async function setup(ctx) {
-  const dir = mkdtempSync(join(tmpdir(), 'abf-start-'))
+async function setup(ctx, prefix = 'abf-start-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
   const path = join(dir, 'project')
   mkdirSync(path)
   const run = (...args) => git(path, ...args)
@@ -51,6 +52,56 @@ async function setup(ctx) {
   const settle = () => until(() => !e.jobs.size)
   return { e, call, create, settle, path, head, project, turns }
 }
+
+test('offline npm setup and test work in a checkout with spaces and Unicode', async ctx => {
+  const { path, create, settle, turns } = await setup(ctx, 'abf-中文 项目-')
+  const manifest = { name: 'local-fixture', version: '1.0.0' }
+  writeFileSync(join(path, 'package.json'), JSON.stringify({ ...manifest, scripts: { test: 'node --version' } }))
+  writeFileSync(join(path, 'package-lock.json'), JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { '': manifest } }))
+  await git(path, 'add', '.')
+  await git(path, 'commit', '-qm', 'offline npm project')
+  for (const npm of process.platform === 'win32' ? ['npm', 'npm.cmd'] : ['npm']) {
+    const task = await create({ setupCommand: npm + ' ci --offline --no-audit', testCommand: npm + ' test --offline' })
+    await settle()
+    assert.match(task.cwd, /中文 项目/)
+    assert.equal(task.setupRun.status, 'passed', task.setupRun.output)
+    assert.equal(task.testRun.status, 'passed', task.testRun.output)
+    assert.equal(turns.filter(turn => turn.id === task.id).length, 1)
+  }
+  const failed = await create({ testCommand: 'npm run missing-script --offline' })
+  await settle()
+  assert.equal(failed.testRun.status, 'failed')
+  assert.match(failed.testRun.output, /missing-script/)
+})
+
+test('failed process starts leave setup editable and local tests settled', async ctx => {
+  const { create, settle, call, turns } = await setup(ctx)
+  const bad = process.platform === 'win32' ? 'unsupported.cmd' : 'missing-abf-executable'
+  const task = await create({ setupCommand: bad, testCommand: 'missing-abf-executable' })
+  await settle()
+  assert.equal(task.setupRun.status, 'failed')
+  assert.match(task.setupRun.output, /EINVAL|ENOENT/)
+  assert.equal(turns.length, 0)
+  await call('setupSettings', { id: task.id, setupCommand: 'node --version' })
+  await call('send', { id: task.id, text: 'retry' })
+  await settle()
+  assert.equal(task.setupRun.status, 'passed')
+  assert.equal(task.testRun.status, 'failed')
+  assert.match(task.testRun.output, /ENOENT/)
+  assert.equal(task.phase, 'review')
+})
+
+test('stopping setup keeps the queued desktop follow-up and cancels the command', async ctx => {
+  const { create, settle, call, turns } = await setup(ctx)
+  const task = await create({ setupCommand: 'node -e "setInterval(() => {}, 1000)"' })
+  await until(() => task.setupRun?.status === 'running')
+  await call('send', { id: task.id, text: '补充要求', quotes: ['引用'] })
+  await call('stop', { id: task.id })
+  await settle()
+  assert.equal(task.setupRun.status, 'cancelled')
+  assert.equal(turns.length, 0)
+  assert.deepEqual(task.messages.find(m => m.draftText === '补充要求').quotes, ['引用'])
+})
 
 test('a blank task opens its checkout and waits for the first message before setup and execution', async ctx => {
   const { call, create, settle, turns, head } = await setup(ctx)
@@ -272,9 +323,9 @@ test('archived cleanup refreshes stale PRs without launching work and rechecks r
     headRefOid: task.start, statusCheckRollup: [{ name: 'test', conclusion: 'FAILURE' }] }
   task.pr = { ...pr }
   const path = process.env.PATH
-  process.env.PATH = e.dir + ':' + path
+  process.env.PATH = ghPath(e.dir)
   ctx.after(() => { process.env.PATH = path })
-  const mock = state => writeFileSync(join(e.dir, 'gh'), '#!/bin/sh\n[ "$1" = pr ] || exit 1\n' +
+  const mock = state => writeCli(join(e.dir, 'gh'), '#!/bin/sh\n[ "$1" = pr ] || exit 1\n' +
     (state ? "echo '" + JSON.stringify({ ...pr, state }) + "'\n" : 'exit 1\n'), { mode: 0o755 })
   const check = async action => (await call('archiveWorkspaces', { action, ids: [id] }))[0]
   await call('session', { id, action: 'fold' })

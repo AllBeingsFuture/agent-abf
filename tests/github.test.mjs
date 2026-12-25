@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from './cli-fixture.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
@@ -47,7 +48,7 @@ async function fixture(ctx) {
     reviewThreads:{nodes:[{ id:'T1', isResolved:false, isOutdated:false, path:'value', comments:{nodes:[{body:'fix it'}]} }]},
   }
   const issue = { number: 7, title: 'Bug', state:'OPEN', url:url+'/issues/7', author:{login:'author'} }
-  const mock = data => writeFileSync(join(root,'gh'), `#!/usr/bin/env node
+  const mock = data => writeCli(join(root,'gh'), `#!/usr/bin/env node
     const args = process.argv.slice(2)
     const assert = require('node:assert/strict')
     const pull = ${JSON.stringify(data)}
@@ -75,7 +76,7 @@ async function fixture(ctx) {
     }
   `,{mode:0o755})
   mock(pr)
-  process.env.PATH = root + ':' + before
+  process.env.PATH = ghPath(root)
   const request = d => github(project,{repo,kind:'pull',...d})
   const source = {repo, kind:'pull', number:42, url:pr.url, sha}
   return { root, path, base, sha, g, mock, pr, source, project, request, open }
@@ -213,7 +214,7 @@ test('transient GitHub read failures retry once, permission failures never retry
   const attempts = join(root,'attempts')
   for (const [status, count] of [[503,2],[403,1]]) {
     writeFileSync(attempts,'')
-    writeFileSync(join(root,'gh'), '#!/bin/sh\nprintf x >> "' + attempts + '"\necho "HTTP ' + status + '" >&2\nexit 1\n',{mode:0o755})
+    writeCli(join(root,'gh'), '#!/bin/sh\nprintf x >> "' + attempts + '"\necho "HTTP ' + status + '" >&2\nexit 1\n',{mode:0o755})
     await assert.rejects(request({action:'list',kind:'issue'}))
     assert.equal(readFileSync(attempts,'utf8').length,count)
   }
@@ -234,7 +235,7 @@ test('PR task creation verifies both revisions via REST after repeated GraphQL t
   }
   const mock = (response, error = timeout) => {
     writeFileSync(attempts, '')
-    writeFileSync(join(root, 'gh'), `#!/usr/bin/env node
+    writeCli(join(root, 'gh'), `#!/usr/bin/env node
       const args = process.argv.slice(2)
       const graph = args.includes('graphql')
       require('node:fs').appendFileSync(${JSON.stringify(attempts)}, graph ? 'G' : 'R')

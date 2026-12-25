@@ -1,3 +1,4 @@
+import { ghPath, writeCli } from '../tests/cli-fixture.mjs'
 import { workspaceView } from './workspace-view.mjs'
 // Full desktop GitHub flow, with local CLI and ACP stand-ins. Never contacts GitHub.
 import assert from 'node:assert/strict'
@@ -28,7 +29,7 @@ renameSync(join(path, '.git'), join(dir, 'saved-git'))
 const posted = join(dir, 'posted')
 const bin = join(dir, 'bin')
 mkdirSync(bin)
-writeFileSync(join(bin,'gh'), `#!/usr/bin/env node
+writeCli(join(bin,'gh'), `#!/usr/bin/env node
   const args = process.argv.slice(2)
   const send = value => console.log(JSON.stringify(value))
   if (args.includes('--input')) {
@@ -55,7 +56,7 @@ writeFileSync(join(bin,'gh'), `#!/usr/bin/env node
   else if (args.at(-1).includes('/runs?')) send({workflow_runs:[],total_count:0})
   else process.exit(1)
 `, { mode: 0o755 })
-const app = await launch(dir, { PATH: bin + ':' + process.env.PATH })
+const app = await launch(dir, { PATH: ghPath(bin) })
 try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(14000)
