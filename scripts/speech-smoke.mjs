@@ -43,7 +43,7 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const preferences = async () => {
     await button('设置').click()
-    await button('语音').click()
+    await button('通用').click()
   }
   const calls = () => app.evaluate(() => globalThis.calls)
   const key = page.getByLabel('DeepSeek API Key', { exact: true })
