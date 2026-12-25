@@ -23,7 +23,7 @@ const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
    'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications ' +
-   'liveCompact freezeCompact modelEnhancement enhancementUpdates').split(' '),
+   'liveCompact freezeCompact modelEnhancement enhancementUpdates memPalace').split(' '),
 )
 let win: BrowserWindow | null = null
 let engine: Engine
@@ -109,6 +109,12 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (op === 'memPalace' && ((d.action === 'mine' && d.op === 'directory') || (d.action === 'graph' && d.op === 'import'))) {
+    const result = await dialog.showOpenDialog(win, d.action === 'mine'
+      ? { title: '预览要挖掘的目录', properties: ['openDirectory'] }
+      : { title: '导入 MemPalace 知识图谱', properties: ['openFile'], filters: [{ name: 'SQLite', extensions: ['db','sqlite','sqlite3'] }] })
+    return result.canceled ? null : send(op, { ...d, path: result.filePaths[0] })
+  }
   if (op === 'testNotification') {
     const settings = engine.state.notifications
     if (settings?.enabled === false) throw Error('请先开启任务完成通知。')

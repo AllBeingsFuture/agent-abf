@@ -1,5 +1,6 @@
 import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
+import { MemPalace } from './memPalace.js'
 import { ResourceUpdater } from './resourceUpdates.js'
 import { enhancementSource } from './enhancementResources.js'
 import { projectGroup } from './projectGroups.js'
@@ -65,6 +66,7 @@ export class Engine {
   private drafts: Drafts
   private commands = new WorkspaceCommands()
   state: State
+  readonly memPalace: MemPalace
   readonly enhancementUpdates = new ResourceUpdater(enhancementSource,
     () => this.state.enhancementUpdates ?? {},
     enhancementUpdates => {
@@ -105,6 +107,8 @@ export class Engine {
     const row = this.db.prepare('SELECT data FROM state WHERE id=1').get()
     const agents = [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude Code' }]
     this.state = row ? JSON.parse(row.data as string) : { agents, projects: [], tasks: [], gh: false }
+    this.state.memPalace ??= { enabled: true, autoSave: false }
+    this.memPalace = new MemPalace(this.db, join(root, 'build', 'memory-model'), () => this.state.memPalace)
     this.state.agents = agents
     this.state.codexChannels = this.channels.list()
     const supported = (id: string) => agents.some(a => a.id === id)
@@ -636,6 +640,7 @@ export class Engine {
     // An after-reply cursor can arrive before the next prompt is known.
     const link = this.links.get(t.id)
     if (link && this.hasLiveSession(t) && rewindable(t)) this.timelines.get(link)?.publish()
+    return true
   }
   private teamReply(t: Task, leader: Task, turn: Message[], last: Message, token: string) {
     if (leader.summary || !leader.teamLog) return
@@ -743,6 +748,9 @@ export class Engine {
           t.controls?.some(c => c.kind === 'reasoning' && c.value === 'ultra')
         text = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope, proactive) + prompts.task + text
       }
+      const question = t.messages.findLast(m => m.role === 'user')?.text
+      text = await this.memPalace.prepare(t, text, question)
+      if (!active(t.phase)) return
       const images = this.attachments.load(t.id, t.pendingImages)
       let usage
       try {
@@ -799,7 +807,14 @@ export class Engine {
         t.phase = 'plan'
         if (!t.manual) this.launch(t)
       } else if (t.role === 'worker') {
-        await this.finishWorker(t)
+        const completed = await this.finishWorker(t)
+        if (completed && question && last) {
+          void this.memPalace.checkpoint(t, question, last.text).catch(() => {
+            if (this.quitting) return
+            t.messages.push({ role: 'system', text: '本轮未能保存到记忆库。' })
+            this.notify()
+          })
+        }
         if (t.parent && report) this.reportToLead(leader, t, report)
       } else {
         t.phase = 'done'
@@ -1111,6 +1126,38 @@ export class Engine {
       this.emit(this.state)
       this.enhancementUpdates.poll()
       return true
+    }
+    if (desktop && op === 'memPalace') {
+      const memory = this.memPalace
+      switch (d.action) {
+        case 'settings': {
+          if (typeof d.enabled !== 'boolean' || typeof d.autoSave !== 'boolean') throw Error('记忆设置无效。')
+          const memPalace = { enabled: d.enabled, autoSave: d.autoSave }
+          this.writeState({ ...this.state, memPalace })
+          this.state.memPalace = memPalace
+          if (!memPalace.enabled) memory.pause()
+          this.emit(this.state)
+          return true
+        }
+        case 'graph':
+        case 'team':
+        case 'mine': {
+          if (d.wing !== 'global') this.project(d.wing)
+          if (d.action === 'team' && !this.state.memPalace?.enabled && d.op !== 'status' && d.op !== 'stop')
+            throw Error('请先启用本地记忆。')
+          return memory.manage(d, this.state.tasks)
+        }
+        case 'list': return memory.list(d)
+        case 'save':
+          if (d.wing !== 'global') this.project(d.wing)
+          return memory.save(d)
+        case 'remove': memory.remove(d.ids); return true
+        case 'expire': memory.expire(d.id); return true
+        case 'link': memory.link(d.a, d.b, d.label); return true
+        case 'unlink': memory.unlink(d.a, d.b); return true
+        case 'related': return memory.related(d.id)
+        default: throw Error('未知的记忆操作。')
+      }
     }
     if (desktop && op === 'liveCompact') {
       const liveCompact = compactSettings(d)
@@ -1581,6 +1628,7 @@ export class Engine {
   shutdown() {
     this.quitting = true
     this.enhancementUpdates.stop()
+    this.memPalace.close()
     this.preview?.detach()
     closeDevServers()
     closeSidechats(this)

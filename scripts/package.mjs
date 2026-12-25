@@ -1,3 +1,4 @@
+import { copyMemoryAssets } from './bundle-mempalace.mjs'
 import { packager } from '@electron/packager'
 import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import { resolve, join, dirname } from 'node:path'
@@ -61,6 +62,7 @@ async function buildApp(stage) {
   const build = join(app, 'Contents/Resources/app/build')
   if (JSON.stringify(readdirSync(build).sort()) !== JSON.stringify(expected))
     throw Error('Packaged backend is incomplete or contains unexpected files')
+  await copyMemoryAssets(build)
   // Installer makes the app root-owned. Private source modes must not hide assets.
   execFileSync('chmod', ['-R', 'a+rX,go-w', app], { stdio: 'inherit' })
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' })
@@ -121,6 +123,7 @@ async function buildWindowsInstaller(stage, filename) {
   mkdirSync(join(input, 'build'), { recursive: true })
   for (const file of expected) copyFileSync(join('build', file), join(input, 'build', file))
   cpSync('dist', join(input, 'dist'), { recursive: true })
+  await copyMemoryAssets(join(input, 'build'))
   for (const file of ['package.json', 'package-lock.json']) copyFileSync(file, join(input, file))
   // The bundled agents need Windows binaries even when packaging on macOS.
   execSync('npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --prefer-offline --no-audit --no-fund', {
