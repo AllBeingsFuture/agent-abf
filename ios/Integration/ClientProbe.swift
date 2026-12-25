@@ -27,7 +27,7 @@ import Foundation
             try await wait("projects") { client.online && client.projects.first?.canCreate == true }
             let project = client.projects[0]
             client.selectProject(project.id)
-            let imageData = Data([255, 216, 255]) + Data(repeating:42, count:150000)
+            let imageData = Data([255, 216, 255]) + Data(repeating:42, count:6 * 1024 * 1024 - 3)
             let photo = DraftPhoto(data:imageData, preview:"data:image/jpeg;base64,/9j/AA==")
             let projectDraft = "project:" + project.id
             client.drafts[projectDraft] = "Swift loopback"

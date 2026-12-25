@@ -41,6 +41,16 @@ test('default-on upgrades, deliberate opt-out and desktop boundary', async t => 
   await assert.rejects(e.command('memPalace', { action: 'team', op: 'host', wing: 'chat', label: 'test' }, true))
   close(e)
 })
+test('graph uses word boundaries and distinguishes open intervals with different starts', t => {
+  const g = memory(t).graph
+  const edge = { subject: 'US', predicate: 'uses', object: 'Dollars' }
+  g.add('one', { ...edge, validFrom: '2099-01-01' })
+  assert.equal(g.add('one', { ...edge, validFrom: '2020-01-01' }).duplicate, false)
+  assert.equal(g.recall('one', 'adjust button').length, 0)
+  assert.equal(g.recall('one', 'US currency').length, 1)
+  assert.equal(g.recall('one', '查看US货币').length, 1)
+})
+
 test('graph validity, provenance, duplicate facts, directional walks, cycles and project boundaries', async t => {
   const m = memory(t),
     g = m.graph

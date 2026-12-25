@@ -23,6 +23,17 @@ function recalledRows(prompt) {
   return line ? JSON.parse(line) : []
 }
 
+test('known matches leave space for the next relevant drawer', async t => {
+  const { m } = memory(t)
+  for (let i = 0; i < 5; i++) await m.save(note('routing destination ' + i))
+  const selected = new Set()
+  const first = recalledRows(await m.recall(task, 'routing', 'routing', { selected }))
+  const second = recalledRows(await m.recall(task, 'routing', 'routing', { known: selected }))
+  assert.equal(first.length, 4)
+  assert.equal(second.length, 1)
+  assert.equal(new Set([...first, ...second].map(row => row.id)).size, 5)
+})
+
 test('recall ignores conversational filler but leaves stored history searchable', async t => {
   const { m } = memory(t)
   await m.save(note('Hello, thanks!'))

@@ -53,6 +53,38 @@ async function setup(ctx, prefix = 'abf-start-') {
   return { e, call, create, settle, path, head, project, turns }
 }
 
+test('a failed checkout retries the owned branch and ignores inherited repository selectors', async ctx => {
+  const { create, settle, call, path } = await setup(ctx)
+  writeFileSync(join(path, '.gitattributes'), 'sample filter=checkout-test\n')
+  writeFileSync(join(path, 'sample'), 'test\n')
+  await git(path, 'add', '.gitattributes', 'sample')
+  await git(path, 'commit', '-qm', 'checkout fixture')
+  await git(path, 'config', 'filter.checkout-test.required', 'true')
+  await git(path, 'config', 'filter.checkout-test.smudge', 'false')
+  const task = await create({})
+  await settle()
+  assert.equal(task.phase, 'failed')
+  assert.equal(await git(path, 'rev-parse', task.branch), task.start)
+  const blank = await create({}, { text: '' })
+  assert.equal(blank.phase, 'ready')
+  assert.ok(blank.error)
+  await git(path, 'config', 'filter.checkout-test.smudge', 'cat')
+  await call('send', { id: blank.id, text: 'start' })
+  await call('send', { id: task.id, text: 'retry' })
+  await settle()
+  assert.equal(blank.phase, 'review', blank.error)
+  assert.equal(await git(blank.cwd, 'branch', '--show-current'), blank.branch)
+  assert.equal(task.phase, 'review', task.error)
+  const old = process.env.GIT_DIR
+  try {
+    process.env.GIT_DIR = join(path, '.git')
+    assert.equal(await git(task.cwd, 'branch', '--show-current'), task.branch)
+  } finally {
+    if (old === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = old
+  }
+})
+
 test('offline npm setup and test work in a checkout with spaces and Unicode', async ctx => {
   const { path, create, settle, turns } = await setup(ctx, 'abf-中文 项目-')
   const manifest = { name: 'local-fixture', version: '1.0.0' }

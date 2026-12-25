@@ -176,6 +176,14 @@ test('real local relay + isolated Engine: pair, task lifecycle, resync, restart 
   await until(async () => (await local()).connected)
   const rejoined = await phone(url,grant)
   assert.equal((await rejoined.call('tasks.list',{projectId})).data.tasks[0].id,taskId)
+  await rejoined.call('task.get',{taskId})
+  const other = engine.create(projectId,'codex','Second','')
+  await engine.command('session',{id:taskId,action:'archive'},true)
+  await until(async () => {
+    await rejoined.call('task.get',{taskId:other.id})
+    return rejoined.events.some(event => event.name === 'tasks.changed' &&
+      event.taskIds.includes(taskId) && event.taskIds.includes(other.id))
+  })
   await local('revoke')
   await until(()=>rejoined.ws.readyState===WebSocket.CLOSED)
   assert.equal((await phone(url,grant)).code,'offline')

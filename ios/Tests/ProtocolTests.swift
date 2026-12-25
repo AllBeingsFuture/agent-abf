@@ -3,6 +3,23 @@ import XCTest
 @testable import MobileWire
 
 final class ProtocolTests: XCTestCase {
+    func testSkippedLivePageRemainsReachableInOrder() {
+        let task = Summary(id: "t", projectId: "p", title: "Chat", phase: "running", agent: "codex",
+                           seq: 1, updated: 0, allowedOps: [], readOnlyReason: nil, branch: nil)
+        func page(_ range: Range<Int>) -> Detail {
+            Detail(task: task, messages: range.map { Message(role: "tool", text: "step", truncated: false, index: $0) },
+                   questions: [], changes: nil, pendingCount: 0, nextBefore: range.lowerBound == 0 ? nil : range.lowerBound,
+                   messageStart: range.lowerBound, messageCount: range.upperBound)
+        }
+        let live = page(7..<37).merging(page(0..<5), live: true)
+        XCTAssertEqual(live.nextBefore, 7)
+        let refreshed = page(8..<38).merging(live, live: true)
+        XCTAssertEqual(refreshed.nextBefore, 7)
+        let filled = page(0..<7).merging(refreshed, olderPage: true)
+        XCTAssertEqual(filled.messages.compactMap(\.index), Array(0..<38))
+        XCTAssertNil(filled.nextBefore)
+    }
+
     func testToolDetailsDecodeAlongsideOlderMessages() throws {
         let raw = #"{"role":"tool","text":"printf 'a · b' · 失败","truncated":false,"index":3,"toolKind":"execute","output":"error\nexit 1","outputTruncated":false}"#
         let tool = try JSONDecoder().decode(Message.self, from: Data(raw.utf8))

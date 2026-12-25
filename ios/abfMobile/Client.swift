@@ -46,6 +46,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
     private var pending = [String:Pending]()
     private var refreshAfterRead = false
+    private var nextImageRequest: UInt64 = 0
 
     #if DEBUG && targetEnvironment(simulator)
     private var demo: Demo?
@@ -344,7 +345,22 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 
     private func call(_ op: String, _ args: [String:Any], draft: String? = nil) async throws -> [String:Any] {
-        try await withCheckedThrowingContinuation { continuation in
+        // The relay counts both directions in its 100 frames/s room budget.
+        // Share one pace across uploads and downloads, leaving room for events.
+        if op == "image.upload" || op == "image.get" {
+            guard let ws = socket else { throw WireError.offline }
+            while true {
+                try Task.checkCancellation()
+                guard ws === socket else { throw WireError.offline }
+                let now = DispatchTime.now().uptimeNanoseconds
+                if now >= nextImageRequest {
+                    nextImageRequest = now + 34_000_000
+                    break
+                }
+                try await Task.sleep(nanoseconds: nextImageRequest - now)
+            }
+        }
+        return try await withCheckedThrowingContinuation { continuation in
             request(op, args, draft:draft) { continuation.resume(with: $0) }
         }
     }

@@ -218,7 +218,8 @@ export class MemPalace {
     return { id, duplicate: false }
   }
 
-  private async search(query: string, wing: string, room: string, recall: boolean, offset = 0) {
+  private async search(query: string, wing: string, room: string, recall: boolean, offset = 0,
+    exclude?: (scope: RecalledMemory['scope'], content: string) => boolean) {
     const conditions: string[] = []
     const values: string[] = []
     if (wing) {
@@ -282,6 +283,7 @@ export class MemPalace {
         if (!previous || (hit.local && !previous.local)) unique.set(key, hit)
       }
       hits = [...unique.values()].sort((a, b) => b.score - a.score)
+      if (exclude) hits = hits.filter(hit => !exclude(memoryScope(hit.local ? wing : 'global'), hit.content))
     }
     let page = hits.slice(offset, offset + (recall ? 4 : 30))
     if (recall) {
@@ -426,7 +428,11 @@ export class MemPalace {
       if (!budget.remaining) return request
       const prompt = recallQuery(query, options.history)
       if (!prompt || !recallTerms(prompt).length) return request
-      const hits = await this.search(prompt, task.project, '', true)
+      const hits = await this.search(prompt, task.project, '', true, 0, (scope, content) => {
+        if (options.known?.has(memoryKey(scope, content))) return true
+        const excerpt = snippet(content, prompt).content
+        return request.includes(excerpt) || (excerpt !== content && !!options.known?.has(memoryKey(scope, excerpt)))
+      })
       const alreadyInChat = (row: MemoryEntry) => row.kind === 'checkpoint' &&
         options.known?.has(memoryKey(memoryScope(row.wing), row.content))
       const rows = hits.rows.filter(row => !alreadyInChat(row))

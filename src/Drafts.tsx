@@ -4,7 +4,8 @@ import { useImages } from './images'
 import { drafts } from './prompts'
 import { fileManager } from './platform'
 
-export type LocalDraft = { quotes?: string[]; version: string; text: string; images: DraftImage[] }
+type SideDraft = { quotes?: string[]; version: string; text: string }
+export type LocalDraft = SideDraft & { images: DraftImage[]; side?: SideDraft }
 
 export function DraftGate({ id, children }: { id: string; children: (value: LocalDraft) => ReactNode }) {
   const [draft, setDraft] = useState<LocalDraft>()
@@ -12,7 +13,7 @@ export function DraftGate({ id, children }: { id: string; children: (value: Loca
   useEffect(() => {
     if (error) return
     let current = true
-    void window.relay.call<LocalDraft>('draft', { action: 'load', id })
+    void window.relay.call<LocalDraft>('draft', { action: 'load', id, includeSide: id !== 'new-chat' })
       .then(d => { if (current) setDraft(d) }, () => { if (current) setError(true) })
     return () => { current = false }
   }, [id, error])
@@ -21,6 +22,25 @@ export function DraftGate({ id, children }: { id: string; children: (value: Loca
     <button className="secondary" onClick={() => setError(false)}>重新读取</button>
   </div>
   return draft ? children(draft) : null
+}
+
+export function useSideDraft(id: string, initial: SideDraft | undefined, toast: (text: string) => void) {
+  const [draft, set] = useState<SideDraft>(() => initial ?? { version: '', text: '' })
+  useLayoutEffect(() => {
+    if (!draft.version || draft === initial) return
+    void window.relay.call('draft', { action: 'save', side: true, id, ...draft, quotes: draft.quotes ?? [] })
+      .catch(() => toast('侧聊草稿未能保存，请先复制内容。'))
+  }, [draft, id, initial, toast])
+  return {
+    ...draft,
+    edit(change: Partial<Pick<SideDraft, 'text' | 'quotes'>>) {
+      const version = crypto.randomUUID()
+      set(prev => ({ ...prev, ...change, version }))
+    },
+    sent() {
+      set(prev => prev.version === draft.version ? { version: '', text: '' } : prev)
+    },
+  }
 }
 
 export function useComposer(initial: Pick<LocalDraft, 'text' | 'images'>, toast: (text: string) => void) {

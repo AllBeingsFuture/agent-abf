@@ -6,6 +6,7 @@ import type { DraftImage, Project, Task } from '../shared.js'
 import { validateAnswer } from '../questions.js'
 import { exact, maxPlain } from './protocol.js'
 import { createMode, taskMode, type Grants, type Limit } from './access.js'
+import { workspaceEnv } from '../workspaceEnv.js'
 
 const errors = {
   invalid_request: '请检查请求格式和字段。', forbidden: '当前授权不允许此操作。', not_found: '找不到项目或任务。',
@@ -52,7 +53,7 @@ async function changes(t: Task) {
   try {
     const { stdout } = await promisify(execFile)('git',
       ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--no-renames'],
-      { cwd: t.cwd, timeout: 4000, maxBuffer: 1024 * 1024, encoding: 'utf8' })
+      { cwd: t.cwd, env: workspaceEnv(), timeout: 4000, maxBuffer: 1024 * 1024, encoding: 'utf8' })
     const files = []
     let truncated = false
     for (const line of stdout.split('\0')) {
@@ -74,9 +75,19 @@ export class MobileAPI {
   private receipts = new Map<string, Receipt>()
   private reads = 0
   private uploads = new Map<string, Upload>()
+  // One immutable image per paired client. Recheck task visibility and image
+  // membership for every chunk, but only read and decode the blob once.
+  private download?: { task: string; image: string; data: Buffer; expiry: NodeJS.Timeout }
   constructor(private engine: Pick<Engine, 'state' | 'command' | 'stopTask' | 'mobileBusy'>, public policy: Policy) {}
 
-  clearUploads() { this.uploads.clear() }
+  private clearDownload() {
+    clearTimeout(this.download?.expiry)
+    this.download = undefined
+  }
+  clearTransfers() {
+    this.uploads.clear()
+    this.clearDownload()
+  }
   private expireUploads() {
     for (const [id, upload] of this.uploads) if (upload.expires < Date.now()) this.uploads.delete(id)
   }
@@ -257,14 +268,21 @@ export class MobileAPI {
       if (typeof a.imageId !== 'string' || !uuid.test(a.imageId) ||
           !Number.isSafeInteger(a.offset) || a.offset < 0 ||
           !t.messages.some(m => m.images?.some(image => image.id === a.imageId))) fail('not_found')
-      const raw = await this.engine.command('messageImage', { id: t.id, imageId: a.imageId }, true)
-      if (typeof raw !== 'string' || raw.length > 12000000) fail('not_found')
-      if (!this.tasks().includes(t)) fail('not_found')
-      const image = Buffer.from(raw, 'base64')
-      if (a.offset >= image.length) fail('invalid_request')
-      const end = Math.min(image.length, a.offset + 64 * 1024)
-      return { data: image.subarray(a.offset, end).toString('base64'), offset: a.offset, total: image.length,
-        nextOffset: end < image.length ? end : undefined }
+      if (a.offset >= 9_000_000) fail('invalid_request')
+      if (this.download?.task !== t.id || this.download.image !== a.imageId) {
+        const raw = await this.engine.command('messageImage', { id: t.id, imageId: a.imageId }, true)
+        if (typeof raw !== 'string' || raw.length > 12000000 || !this.tasks().includes(t)) fail('not_found')
+        this.clearDownload()
+        this.download = { task: t.id, image: a.imageId, data: Buffer.from(raw, 'base64'),
+          expiry: setTimeout(() => this.clearDownload(), 30000).unref() }
+      }
+      const { data, expiry } = this.download
+      if (a.offset >= data.length) fail('invalid_request')
+      const end = Math.min(data.length, a.offset + 64 * 1024)
+      if (end === data.length) this.clearDownload()
+      else expiry.refresh()
+      return { data: data.subarray(a.offset, end).toString('base64'), offset: a.offset, total: data.length,
+        nextOffset: end < data.length ? end : undefined }
     }
     const mobileLimit = taskMode(t, p, this.policy.limit)
     if (!mobileLimit || this.policy.grants[p.id] !== 'control') fail('forbidden')

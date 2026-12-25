@@ -30,6 +30,18 @@ const facts = `SELECT f.id, f.wing, s.name subject, f.predicate, o.name object, 
   JOIN memory_entities o ON o.wing=f.wing AND o.key=f.object`
 const active = '(f.validFrom IS NULL OR f.validFrom<=?) AND (f.validTo IS NULL OR f.validTo>?)'
 
+// Match Latin identifiers as whole words, including beside unspaced Han text.
+function mentions(text: string, name: string) {
+  if (name.length < 2) return false
+  const word = /[\p{Script=Latin}\p{N}_]/u
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1)) {
+    if (word.test(name[0]) && word.test(text[i - 1] ?? '')) continue
+    if (word.test(name.at(-1)!) && word.test(text[i + name.length] ?? '')) continue
+    return true
+  }
+  return false
+}
+
 function instant(value?: Temporal, end = false): number | null {
   if (value == null || value === '') return null
   if (typeof value === 'number' && Number.isSafeInteger(value) && Math.abs(value) < 8640000000000000) return value
@@ -95,8 +107,8 @@ export class MemoryGraph {
       const existing = this.db
         .prepare(
           `SELECT id FROM memory_facts WHERE wing=? AND subject=? AND predicate=?
-        AND object=? AND validTo IS ? AND (validTo IS NULL OR
-        (validFrom IS ? AND confidence=? AND source=? AND drawer=? AND adapter=? AND closet=?))`,
+        AND object=? AND validTo IS ? AND validFrom IS ?
+        AND confidence=? AND source=? AND drawer=? AND adapter=? AND closet=?`,
         )
         .get(wing, subject, predicate, object, to, from, confidence, source, drawer, adapter, closet)
       if (existing) return { id: String(existing.id), duplicate: true }
@@ -284,14 +296,20 @@ export class MemoryGraph {
   recall(wing: string, query: string) {
     const at = Date.now(),
       text = query.normalize('NFKC').toLowerCase()
-    const entries = this.db
+    const matches = this.db
       .prepare(
         facts +
           ` WHERE f.wing IN (?,'global') AND ${active}
       AND ((length(f.subject)>=2 AND instr(?,f.subject)) OR (length(f.object)>=2 AND instr(?,f.object)))
-      ORDER BY f.wing=? DESC,f.confidence DESC,f.extracted DESC LIMIT 3`,
+      ORDER BY f.wing=? DESC,f.confidence DESC,f.extracted DESC`,
       )
-      .all(wing, at, at, text, text, wing) as (Fact & { wing: string })[]
+      .iterate(wing, at, at, text, text, wing)
+    const entries: (Fact & { wing: string })[] = []
+    for (const row of matches) {
+      const fact = row as Fact & { wing: string }
+      if (mentions(text, key(fact.subject)) || mentions(text, key(fact.object))) entries.push(fact)
+      if (entries.length === 3) break
+    }
     return entries.map(f => ({
       scope: memoryScope(f.wing),
       room: 'graph',

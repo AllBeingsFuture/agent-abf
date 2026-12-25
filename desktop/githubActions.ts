@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { stripVTControlCharacters } from 'node:util'
 import { macPath } from './discovery.js'
 import { cmd } from './git.js'
+import { workspaceEnv } from './workspaceEnv.js'
 import type { GitHubJob, GitHubPage, GitHubRun } from './githubTypes.js'
 
 const filters = ['all', 'failure', 'success', 'in_progress', 'queued', 'cancelled']
@@ -88,7 +89,7 @@ async function logTail(cwd: string, path: string, allowEscapes = true): Promise<
   const opts = allowEscapes ? ['--allow-escape-sequences'] : []
   const child = spawn('gh', [...gh, ...opts, path], {
     cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, killSignal: 'SIGKILL',
-    env: { ...process.env, PATH: macPath(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
+    env: { ...workspaceEnv(), PATH: macPath(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
   })
   let tail = '', stderr = '', truncated = false
   child.stdout.setEncoding('utf8').on('data', (s: string) => {
