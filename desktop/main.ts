@@ -1,3 +1,4 @@
+import { MobileService, vault } from './mobile/service.js'
 import { Engine } from './engine.js'
 import { pendingStops } from './children.js'
 import { PreviewAgent } from './previewAgent.js'
@@ -9,8 +10,8 @@ import { pollIntake } from './githubIntake.js'
 import { DatabaseSync } from 'node:sqlite'
 import { Previews } from './preview.js'
 import { githubConfirmation } from './githubWrite.js'
-import { replyFileAction, replyTarget, type ReplyMedia } from './replyLinks.js'
-import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences } from 'electron'
+import { replyFileAction, replyTarget, type ReplyFile, type ReplyMedia } from './replyLinks.js'
+import { app, BrowserWindow, dialog, ipcMain, shell, systemPreferences, safeStorage, powerSaveBlocker } from 'electron'
 import { sendNotification } from './notifications.js'
 import { Speech } from './speech.js'
 import type { Task } from './shared.js'
@@ -30,6 +31,7 @@ const ops = new Set(
 )
 let win: BrowserWindow | null = null
 let engine: Engine
+let mobile: MobileService
 let speech: Speech
 let previews: Previews
 let lock: DatabaseSync
@@ -84,12 +86,20 @@ function show() {
     if (process.platform !== 'darwin') return cb(true)
     void systemPreferences.askForMediaAccess('microphone').then(cb, () => cb(false))
   })
+  win.on('close', e => {
+    if (process.platform === 'darwin') win?.closeFilePreview()
+    mobile?.cancelPairing()
+    if (process.platform === 'darwin' && !quitting && mobile?.resident) {
+      e.preventDefault()
+      win?.hide()
+    }
+  })
   win.on('closed', () => { if (!quitting) app.quit() })
   win.once('ready-to-show', () => win?.show())
   win.webContents.on('did-start-navigation', e => {
-    if (e.isMainFrame && !e.isSameDocument) { previews.dispose(); speech.cancel() }
+    if (e.isMainFrame && !e.isSameDocument) { mobile?.cancelPairing(); previews.dispose(); speech.cancel() }
   })
-  win.webContents.on('render-process-gone', () => { previews.dispose(); speech.cancel() })
+  win.webContents.on('render-process-gone', () => { mobile?.cancelPairing(); previews.dispose(); speech.cancel() })
   void win.loadFile(index)
 }
 function activateNotification() {
@@ -113,6 +123,10 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     fileURLToPath(e.senderFrame.url) !== index
   )
     throw Error('无效窗口')
+  if (op === 'mobile') {
+    if (quitting || !mobile) throw Error('移动端控制仅支持 Mac。')
+    return mobile.local(d)
+  }
   if (op === 'memPalace' && ((d.action === 'mine' && d.op === 'directory') || (d.action === 'graph' && d.op === 'import'))) {
     const result = await dialog.showOpenDialog(win, d.action === 'mine'
       ? { title: '预览要挖掘的目录', properties: ['openDirectory'] }
@@ -150,7 +164,7 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     if (target.url !== undefined) return shell.openExternal(target.url)
     if (!task.cwd) throw Error('当前会话的工作区不可用。')
     const path = isAbsolute(target.path) ? relative(task.cwd, target.path) : target.path
-    const { full, directory } = await send('replyPath', { id: task.id, path }).catch(() => {
+    const { full, directory, size, mtimeMs } = await send('replyPath', { id: task.id, path }).catch(() => {
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
     const kind = replyFileAction(path, directory)
@@ -163,8 +177,11 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
       if (error) throw Error('无法打开 ' + basename(full) + '：' + error)
       return
     }
-    if (process.platform !== 'darwin') shell.showItemInFolder(full)
-    else if (!win.isDestroyed()) win.previewFile(full, basename(full))
+    // Keep Quick Look optional so revealing the file never opens a native preview.
+    const canQuickLook = process.platform === 'darwin'
+    if (!d.quickLook) return { kind: 'file', path, size, mtimeMs, canQuickLook } satisfies ReplyFile
+    if (!canQuickLook) return shell.showItemInFolder(full)
+    if (!win.isDestroyed()) win.previewFile(full, basename(full))
     return
   }
   if (op === 'fileReferences') return send(op, { id: d.id })
@@ -273,6 +290,7 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
 app.on('before-quit', () => {
   if (quitting) return
   quitting = true
+  mobile?.close()
   speech?.cancel()
   previews?.dispose()
   engine?.shutdown()
@@ -283,6 +301,7 @@ app.once('will-quit', e => {
   e.preventDefault()
   void pending.then(() => app.quit())
 })
+app.on('activate', () => { if (mobile?.resident && !quitting) show() })
 app.on('second-instance', () => { if (engine && !quitting) show() })
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => app.quit())
 
@@ -308,10 +327,18 @@ app.whenReady().then(() => {
     if (!quitting && win && !win.isDestroyed()) win.webContents.send('relay:preview', id, previews.access(id))
   })
   engine = new Engine(dir, root, process.execPath, state => {
+    mobile?.changed()
     if (quitting || !win || win.isDestroyed()) return
     previews.sync()
     win.webContents.send('relay:state', state)
   }, browser, notifyCompletion)
+  if (process.platform === 'darwin') {
+    let blocker: number | undefined
+    mobile = new MobileService(engine, vault(dir, safeStorage), !app.isPackaged, on => {
+      if (on && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension')
+      if (!on && blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined }
+    })
+  }
   const expireArchives = () => {
     try { engine.expireArchives() }
     catch (error) { console.warn('清理到期归档失败，将自动重试。', error) }

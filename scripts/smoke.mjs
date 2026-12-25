@@ -23,12 +23,16 @@ try {
   await page.locator('.newChat').waitFor()
   assert.equal(await page.locator('main > header').count(), 0)
   assert.deepEqual(await page.locator('.sidebar > nav:first-of-type button').allTextContents(), ['新聊天', 'GitHub', '自动化'])
-  for (const op of ['mobile', 'device', 'resident', 'permission', 'adapter', 'history', 'steer', 'unqueue',
+  assert.equal(await page.evaluate(() => window.relay.mobileAvailable), process.platform === 'darwin')
+  await assert.rejects(page.evaluate(() => window.relay.call('mobile')),
+    process.platform === 'darwin' ? /未知操作。/ : /移动端控制仅支持 Mac。/)
+  for (const op of ['device', 'resident', 'permission', 'adapter', 'history', 'steer', 'unqueue',
     'resume', 'done', 'handoff', 'terminal', 'diff', 'notices', 'insights', 'cleanupTree']) {
     await assert.rejects(page.evaluate(op => window.relay.call(op), op), /不支持的操作/)
   }
   assert.equal(await page.locator('.projectName').count(), 0)
   await page.getByRole('button', { name: '设置', exact: true }).click()
+  assert.equal(await page.getByRole('button', { name: '移动端控制', exact: true }).count(), process.platform === 'darwin' ? 1 : 0)
   await page.getByRole('button', { name: 'Agent 管理', exact: true }).click()
   await page.getByRole('button', { name: '刷新检测', exact: true }).click()
   await page.getByRole('button', { name: '刷新检测', exact: true }).waitFor()

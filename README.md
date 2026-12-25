@@ -36,7 +36,7 @@ On macOS, `npm start` applies an ad hoc signature to the local Electron developm
 
 ### Dictation and read-aloud
 
-Open **设置 → 语音**, choose a service independently for each direction, enter the corresponding API key and click **保存语音设置**. DeepSeek uses one key for both features. The OpenAI-compatible option has a separate key and base URL, including the version path. Changing that address clears its saved key. Use a trusted HTTPS endpoint or a loopback server. The service may charge for submitted audio or text.
+Open **设置 → 通用 → 语音**, choose a service independently for each direction, enter the corresponding API key and click **保存语音设置**. DeepSeek uses one key for both features. The OpenAI-compatible option has a separate key and base URL, including the version path. Changing that address clears its saved key. Use a trusted HTTPS endpoint or a loopback server. The service may charge for submitted audio or text.
 
 - **语音输入** in a new chat, new task or conversation records up to two minutes. Confirm to transcribe, or press Escape to discard the recording. At the time limit the recording is submitted automatically. The app inserts the transcript into the draft for review. Sending the message is a separate action.
 - **朗读回复** on a completed reply sends prose in segments for AI-generated playback. Code blocks, images and tables are skipped. Click again or press Escape to stop. Stopping cannot undo requests already submitted.
@@ -176,7 +176,7 @@ Click a sent thumbnail to view the image. Use the arrow keys to move between ima
 
 Web links in assistant replies open in your default browser. In the current workspace, documents, web pages, audio, archives, disk images, installers and folders open with their default app. On macOS, links to `.command` scripts and `.app` bundles show the actual filename and can run the item with one click. Only run items you trust.
 
-Local images and videos open in a compact viewer with a button to reveal the file in Finder or File Explorer. Source code, configuration files and unrecognized files open in Quick Look on macOS or are shown in File Explorer on Windows. For unsupported media on Windows, choose **用默认应用打开**. Remote images load only when you click their links.
+Local images and videos open in a compact viewer with a button to reveal the file in Finder or File Explorer. Source code, configuration files and unrecognized files open a details dialog with a button to reveal the file in its folder. On macOS you can also choose Quick Look. For unsupported media on Windows, choose **用默认应用打开**. Remote images load only when you click their links.
 
 Browse workspace files, edit small text files and inspect artifacts. Use **⌘S** on macOS or **Ctrl+S** on Windows to save an edit. Quoting a selection inserts it in the draft, including any unsaved edits.
 

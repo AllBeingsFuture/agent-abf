@@ -4,11 +4,17 @@
   background: color-mix(in srgb, var(--side) 45%, var(--white));
 }
 .settingsView aside {
+  display: flex;
+  flex-direction: column;
+  flex: none;
   width: clamp(246px, 26vw, 310px);
+  min-height: 0;
   padding: 0 14px 20px;
-  overflow-y: auto;
+  overflow: hidden;
 }
 .settingsView .backToApp {
+  flex: none;
+  align-self: flex-start;
   height: 36px;
   padding: 0 10px;
   border-radius: 9px;
@@ -21,6 +27,7 @@
   color: var(--text);
 }
 .settingsView .search {
+  flex: none;
   height: 36px;
   margin: 15px 0 4px;
   border-radius: 18px;
@@ -29,7 +36,14 @@
   box-shadow: none;
 }
 .settingsView .search input { flex: 1; }
-.settingsView nav { gap: 2px; }
+.settingsView nav {
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+  gap: 2px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
 .settingsView nav h3, .settingsView nav p {
   margin: 20px 10px 7px;
   color: var(--sub);
@@ -92,6 +106,8 @@
   color: var(--sub);
 }
 .settingsView .emptyArchive h3 { margin-top: 14px; color: var(--text); }
+.settingsView .settingsSection { padding-top: 28px; }
+.settingsView .settingsSection > h2 { margin: 0 0 18px; font-size: 18px; }
 .speechSettings { border: 0; margin: 0; padding: 0; min-width: 0; }
 .settingsView .speechSettings p { color: var(--sub); line-height: 1.6; margin: 0; font-size: 13px; }
 .speechKey { display: grid; gap: 9px; }

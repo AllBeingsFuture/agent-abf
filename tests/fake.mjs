@@ -229,7 +229,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (p.endsWith('reply-links-test')) {
       finish(id, '[View screenshot](./build/ui-check/typography.png) · [Watch video](./build/ui-check/demo%20clip.mp4) · https://example.invalid/docs · ' +
-        '[View report](./build/ui-check/启动%20工具.command) · ' +
+        '[View source](./build/ui-check/示例.ts) · [View report](./build/ui-check/启动%20工具.command) · ' +
         '![Diagram](https://example.invalid/image.png) · [Unsupported](data:text/plain,test)')
       continue
     }

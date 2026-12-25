@@ -24,11 +24,11 @@ async function cachedElectron() {
 
 // Developer builds may also contain local profiles, caches and test fixtures.
 // Only package compiler outputs for the current sources.
-const expected = globSync('*.{ts,cts}', { cwd: 'desktop' })
+const expected = globSync(['*.{ts,cts}', 'mobile/*.ts'], { cwd: 'desktop' })
   .filter(file => !file.endsWith('.d.ts'))
   .map(file => file.replace(/\.(c?)ts$/, '.$1js'))
   .sort()
-const allowed = expected.map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+const allowed = ['mobile', ...expected].map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
 const bundleId = 'local.abf.relay'
 
 async function buildApp(stage) {
@@ -60,7 +60,7 @@ async function buildApp(stage) {
   })
   const app = join(dir, 'abf.app')
   const build = join(app, 'Contents/Resources/app/build')
-  if (JSON.stringify(readdirSync(build).sort()) !== JSON.stringify(expected))
+  if (JSON.stringify(readdirSync(build, { recursive: true }).filter(file => file !== 'mobile').sort()) !== JSON.stringify(expected))
     throw Error('Packaged backend is incomplete or contains unexpected files')
   await copyMemoryAssets(build)
   // Installer makes the app root-owned. Private source modes must not hide assets.
@@ -120,7 +120,7 @@ async function buildWindowsInstaller(stage, filename) {
   const { Arch, Platform, build } = await import('electron-builder')
   const input = join(stage, 'input')
   const output = join(stage, 'out')
-  mkdirSync(join(input, 'build'), { recursive: true })
+  mkdirSync(join(input, 'build', 'mobile'), { recursive: true })
   for (const file of expected) copyFileSync(join('build', file), join(input, 'build', file))
   const launcher = join(input, 'build/abf-job.exe')
   if (process.platform === 'win32') copyFileSync('build/abf-job.exe', launcher)

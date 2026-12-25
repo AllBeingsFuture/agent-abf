@@ -443,6 +443,31 @@ test('startup preserves legacy outbox images, quotes and text without replay or 
   }
 })
 
+test('upgrading an upstream outbox keeps mobile messages out of desktop draft recovery', async ctx => {
+  const { e, restart } = await setup(ctx)
+  const t = e.create('chat', 'codex', 'mixed outbox', '')
+  t.phase = 'running'
+  t.outbox = [
+    { role: 'user', text: 'phone', mobileLimit: 'read-only' },
+    { role: 'user', text: 'desktop' },
+  ]
+  e.save()
+  const next = restart()
+  try {
+    const task = next.task(t.id)
+    assert.equal(task.outbox, undefined)
+    assert.equal(task.phase, 'paused')
+    const unsent = task.messages.filter(m => m.role === 'system' && m.text.startsWith('未发送'))
+    assert.deepEqual(unsent.map(m => m.text), ['未发送 · phone', '未发送 · desktop'])
+    assert.equal(unsent[0].mobileLimit, 'read-only')
+    assert.equal(unsent[0].draftText, undefined)
+    assert.equal(unsent[1].draftText, 'desktop')
+  } finally {
+    next.shutdown()
+    next.db.close()
+  }
+})
+
 for (const action of ['stop', 'archive']) for (const stage of ['capture', 'steer']) test(`${action} preserves a draft while delivery is unconfirmed (${stage})`, async ctx => {
   const { e, create } = await setup(ctx)
   e.root = offline(e.dir, ['--steering'])

@@ -43,7 +43,7 @@ function status(config: Config): SpeechStatus {
 }
 
 const errors: Record<number, string> = {
-  400: '请检查语音模型、音色或录音格式。', 401: '请在「设置 → 语音」检查 API Key。',
+  400: '请检查语音模型、音色或录音格式。', 401: '请在「设置 → 通用 → 语音」检查 API Key。',
   402: '语音服务余额不足。', 403: '没有使用此语音服务的权限。', 404: '找不到语音接口，请检查服务地址和模型。',
   413: '语音请求过大。', 429: '语音服务请求过多或配额不足。', 503: '语音服务暂时不可用。',
 }
@@ -105,7 +105,7 @@ export class Speech {
     const s = config.settings
     const provider = input ? s.input : s.output
     const token = config[provider]
-    if (!token) throw Error('请先在「设置 → 语音」中填写 API Key。')
+    if (!token) throw Error('请先在「设置 → 通用 → 语音」中填写 API Key。')
     const deepseek = provider === 'deepseek'
     const url = deepseek ? 'https://api.deepseek.com/v1/tools/' + (input ? 'asr' : 'tts')
       : s.baseUrl + (input ? '/audio/transcriptions' : '/audio/speech')

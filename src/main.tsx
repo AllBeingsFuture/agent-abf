@@ -12,8 +12,8 @@ import {
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
-import { MediaViewer } from './MediaViewer'
-import type { ReplyMedia } from '../desktop/replyLinks'
+import { ReplyViewer } from './MediaViewer'
+import type { ReplyFile, ReplyMedia } from '../desktop/replyLinks'
 import { DraftGate, useComposer, useDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
@@ -883,10 +883,11 @@ function Detail({
 }) {
   const { text, set, input, append, attachments, composerProps, saved, beginSend, quotes, setQuotes, restore } = useDraft(t.id, initial, toast)
   const commands = useCommandMenu(t, text, set)
-  const [media, setMedia] = useState<ReplyMedia & { href: string }>()
+  const [preview, setPreview] = useState<(ReplyMedia | ReplyFile) & { href: string }>()
+  const viewingMedia = !!preview && preview.kind !== 'file'
   const openLink = React.useCallback((href: string) => {
-    void call('openReplyLink', { id: t.id, href }).then((file: ReplyMedia | undefined) => {
-      if (file) setMedia({ ...file, href })
+    void call('openReplyLink', { id: t.id, href }).then((file: ReplyMedia | ReplyFile | undefined) => {
+      if (file) setPreview({ ...file, href })
     })
   }, [t.id])
   const [forkIndex, setForkIndex] = useState<number>()
@@ -912,12 +913,12 @@ function Detail({
   const references = useReferenceMenu(t, text, set, input)
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (media && e.key === 'Escape' && !document.fullscreenElement &&
-          !document.querySelector('dialog[open], .veil, :popover-open')) setMedia(undefined)
+      if (viewingMedia && e.key === 'Escape' && !document.fullscreenElement &&
+          !document.querySelector('dialog[open], .veil, :popover-open')) setPreview(undefined)
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
-  }, [media])
+  }, [viewingMedia])
   const [submitting, setSubmitting] = useState(false)
   const [configuring, setConfiguring] = useState(false)
   async function configure(op: string, data: object) {
@@ -969,11 +970,11 @@ function Detail({
   ]
   return (
     <>
-      {media && <MediaViewer key={media.src} media={media} close={() => setMedia(undefined)}
-        reveal={() => action('revealFile', { path: media.path })}
-        quickLook={() => action('openReplyLink', { href: media.href, quickLook: true })} />}
-      <header className={'detailhead' + (media ? '' : ' drag')} inert={!!media}>
-        <div className="sessionTitle" title={'AG-' + t.seq + metaGap + t.title}>{t.title}</div>
+      {preview && <ReplyViewer key={preview.href} preview={preview} close={() => setPreview(undefined)}
+        reveal={() => action('revealFile', { path: preview.path })}
+        quickLook={() => action('openReplyLink', { href: preview.href, quickLook: true })} />}
+      <header className={'detailhead' + (viewingMedia ? '' : ' drag')} inert={viewingMedia}>
+        <div className="sessionTitle" title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</div>
         <div className="spacer" />
         {tab !== 'chat' && <button onClick={() => change('chat')}><MessageSquare size={16} />对话</button>}
         {views.length > 0 && <ActionMenu label="切换工作区视图" trigger={<>
@@ -992,7 +993,7 @@ function Detail({
         <button title={sideChat ? '收起侧聊' : '打开侧聊'} aria-expanded={!!sideChat}
           onClick={() => showSideChat(!sideChat)}><PanelRight size={16} /></button>
       </header>
-      <div className="detail" inert={!!media}>
+      <div className="detail" inert={viewingMedia}>
         <div className="thread">
           {tab === 'github' && githubProject ? (
             <React.Suspense><TaskGitHub t={t} project={githubProject} append={value => { append(value); change('chat') }}/></React.Suspense>

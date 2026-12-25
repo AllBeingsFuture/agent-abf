@@ -103,7 +103,7 @@ test('no retries, credential echo, giant transcripts, or playback of error bodie
   await save({}, { deepseek: 'hidden' })
   const responses = [new Response('hidden', { status: 401 }), Response.json({ text: 'x'.repeat(65536) }), Response.json({ error: 'hidden' })]
   const http = t.mock.method(globalThis, 'fetch', async () => responses.shift())
-  await assert.rejects(command('transcribe', { audio }), { message: '请在「设置 → 语音」检查 API Key。' })
+  await assert.rejects(command('transcribe', { audio }), { message: '请在「设置 → 通用 → 语音」检查 API Key。' })
   await assert.rejects(command('transcribe', { audio }), /过大/)
   await assert.rejects(command('speak', { text: 'Hello' }), /PCM/)
   assert.equal(http.mock.callCount(), 3)

@@ -59,12 +59,13 @@ export type Phase =
 export type DraftImage = { preview: string; data: string }
 export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
-export type UserMessage = { quotes?: string[]; role: 'user'; text: string; images?: StoredImage[] }
+export type UserMessage = { mobileLimit?: import('./mobile/access.js').Limit; quotes?: string[]; role: 'user'; text: string; images?: StoredImage[] }
 export type TeamMessage = { sender: number; id: string; text: string }
 export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
 export type QueuedMessage = UserMessage & { draftText?: string; remote?: boolean }
 export type Message = {
+  mobileLimit?: import('./mobile/access.js').Limit
   memorySaved?: { scope: MemoryScope; duplicate: boolean }
   draftText?: string // Cancelled desktop follow-up, never an instruction to replay.
   quotes?: string[]
@@ -99,6 +100,7 @@ export type Pull = {
   checkedAt?: number
 }
 export type Task = {
+  mobileCreatedMode?: import('./mobile/access.js').Limit
   rewindPoints?: { index: number; token: string }[]
   rewindPending?: string
   scheduleId?: string
@@ -214,6 +216,7 @@ export type Probe = {
   load: boolean; images: boolean; systemPrompt: boolean
 }
 export type Bridge = {
+  mobileAvailable?: boolean
   getPathForFile: (file: File) => string
   platform: string
   onSpeech: (f: (id: string, pcm: Uint8Array) => void) => () => void

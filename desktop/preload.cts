@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { State } from './shared.js'
 contextBridge.exposeInMainWorld('relay', {
+  mobileAvailable: process.platform === 'darwin',
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   platform: process.platform,
   call: (op: string, d?: any) => ipcRenderer.invoke('relay:call', op, d),

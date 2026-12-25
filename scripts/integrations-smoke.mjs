@@ -156,10 +156,12 @@ try {
   assert.equal(cwd, realpathSync(join(dir, 'sample')))
   const file = join(cwd, 'build/ui-check/typography.png')
   const clip = join(cwd, 'build/ui-check/demo clip.mp4')
+  const source = join(cwd, 'build/ui-check/示例.ts')
   const command = join(cwd, 'build/ui-check/启动 工具.command')
   mkdirSync(join(cwd, 'build/ui-check'), { recursive: true })
   writeFileSync(file, Buffer.from(png, 'base64'))
   writeFileSync(clip, 'unsupported video')
+  writeFileSync(source, 'export {}')
   writeFileSync(command, '')
   await app.evaluate(({ BrowserWindow, shell }) => {
     globalThis.opened = []
@@ -205,6 +207,20 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.opened), [
     ['reveal', realpathSync(clip)], process.platform === 'darwin' ? realpathSync(clip) : ['open', realpathSync(clip)], 'https://example.invalid/docs', ['open', realpathSync(command)],
   ])
+  const details = page.getByRole('dialog', { name: '文件详情' })
+  const sourceLink = page.getByRole('link', { name: 'View source' })
+  await sourceLink.click()
+  await details.getByText('示例.ts', { exact: true }).waitFor()
+  assert.match(await details.locator('.hint').innerText(), /^9 B · 修改于 \d/)
+  assert.equal(await details.getByRole('button', { name: '快速查看' }).count(), process.platform === 'darwin' ? 1 : 0)
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  assert.equal(await app.evaluate(() => globalThis.opened.length), 4, 'Inspecting a file must not open it')
+  await sourceLink.click()
+  await details.getByRole('button', { name: process.platform === 'darwin' ? '在访达中显示' : '打开所在文件夹' }).click()
+  await details.waitFor({ state: 'hidden' })
+  for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length < 5); i++) await delay(20)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened.slice(4)), [['reveal', realpathSync(source)]])
   for (const href of ['../outside', join(dir, 'relay.db'), 'javascript:alert(1)', 'file://remote/file'])
     await assert.rejects(call('openReplyLink', { id: task, href }))
   console.log('Reply links preview local media inline and open the file manager, system preview and web links on request')

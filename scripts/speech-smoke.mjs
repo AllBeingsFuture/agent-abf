@@ -43,12 +43,12 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const preferences = async () => {
     await button('设置').click()
-    await button('语音').click()
+    await button('通用').click()
   }
   const calls = () => app.evaluate(() => globalThis.calls)
   const key = page.getByLabel('DeepSeek API Key', { exact: true })
   await button('语音输入').click()
-  await page.locator('.toast').filter({ hasText: 'API Key' }).click()
+  await page.locator('.toast').filter({ hasText: '请先在「设置 → 通用 → 语音」中填写语音转文字的 API Key。' }).click()
   assert.equal(await page.evaluate(() => window.tracks.length), 0)
   await preferences()
   await key.fill('fake-api-key')
