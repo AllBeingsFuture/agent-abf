@@ -1,0 +1,27 @@
+# Include inside the http block. Replace the hostname and certificate paths.
+limit_req_zone $binary_remote_addr zone=abf_handshake:10m rate=4r/s;
+limit_conn_zone $binary_remote_addr zone=abf_clients:10m;
+server {
+    listen 443 ssl;
+    server_name relay.example.com;
+    ssl_certificate /etc/letsencrypt/live/relay.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/relay.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+    error_log /dev/null crit;
+    location = /healthz {
+        proxy_pass http://127.0.0.1:8787;
+    }
+    location = /v1/relay {
+        limit_req zone=abf_handshake burst=12 nodelay;
+        limit_conn abf_clients 24;
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        proxy_buffering off;
+    }
+    location / { return 404; }
+}

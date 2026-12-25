@@ -1,3 +1,4 @@
+import { withinLimit, type Limit } from './mobile/access.js'
 import { withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
 import { MemPalace } from './memPalace.js'
@@ -533,6 +534,17 @@ export class Engine {
     delete t.rewindPoints
     return true
   }
+  mobileBusy(t: Task) {
+    return this.busy.has(t.id) || this.cleaning.has(t.id) || !!this.preview?.hasGrant(t.id)
+  }
+  stopTask(t: Task) {
+    if (this.quitting || this.cleaning.has(t.id) || t.archived || (!active(t.phase) && t.phase !== 'team'))
+      throw Error('任务当前未在执行。')
+    this.stop(t)
+    this.save()
+    this.pump()
+    return true
+  }
   private stop(t: Task) {
     const now = Date.now()
     const children = t.teamLog && !t.summary ? this.state.tasks.filter(c => c.parent === t.id) : []
@@ -852,7 +864,9 @@ export class Engine {
     }
   }
   private async sendPrompt(t: Task, link: Link, text: string, images: string[]) {
-    const reply = this.preview
+    const limit = t.messages.findLast(m => m.role === 'user')?.mobileLimit
+    if (limit && !withinLimit(t, limit, true)) throw Error('未能确认移动端任务的执行权限。')
+    const reply = this.preview && !limit
       ? this.preview.send(t, link, text, images, () => this.notify())
       : link.send(text, images)
     if (!link.supportsSteering) return reply
@@ -898,6 +912,7 @@ export class Engine {
         const saved = await this.memPalace.capture(t, item, text, current)
         if (!current()) return
         index = t.messages.length
+        if (item.mobileLimit && !withinLimit(t, item.mobileLimit, true)) throw Error('当前权限不允许移动端操作。')
         injected = await link.steer(saved ?? text, this.attachments.load(t.id, item.images))
       } catch (error) {
         // Never replay an unacknowledged request, even if the connection recovers.
@@ -927,7 +942,7 @@ export class Engine {
     }
     delete t.outbox
   }
-  private sendMessage(t: Task, d: { text?: string; quotes?: string[]; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
+  private sendMessage(t: Task, d: { mobileLimit?: Limit; text?: string; quotes?: string[]; images?: import('./shared.js').DraftImage[] }, desktop: boolean) {
     const images = this.attachments.validate(d.images)
     const text = d.text?.trim() || (images.length ? prompts.image : '')
     if (!text) throw Error('请输入消息。')
@@ -935,6 +950,7 @@ export class Engine {
       throw Error('当前 Agent 不支持图片。')
     validateQuotes(d.quotes)
     const item: UserMessage = { ...(d.quotes?.length && { quotes: d.quotes }), role: 'user', text, images: this.attachments.store(t.id, images) }
+    if (!desktop && d.mobileLimit) item.mobileLimit = d.mobileLimit
     if (t.phase === 'running') {
       ;(t.outbox ??= []).push(item)
       return this.flushOutbox(t, item)
@@ -1398,6 +1414,10 @@ export class Engine {
         t.steps = template
       }
       if (text) {
+        if (!desktop && d.mobileLimit) {
+          t.mobileCreatedMode = d.mobileLimit
+          t.messages[0].mobileLimit = d.mobileLimit
+        }
         t.pendingImages = t.messages[0].images = this.attachments.store(t.id, images)
         this.prepareTemplate(t)
       } else {
@@ -1448,13 +1468,7 @@ export class Engine {
     }
     if (op === 'refresh' && (t.archived || t.folded)) return
     if (t.archived && op !== 'path') throw Error('请先恢复已归档的会话。')
-    if (desktop && op === 'stop') {
-      if (!active(t.phase) && t.phase !== 'team') throw Error('任务当前未在执行。')
-      this.stop(t)
-      this.save()
-      this.pump()
-      return true
-    }
+    if (desktop && op === 'stop') return this.stopTask(t)
     if (desktop && op === 'messageImage') return this.attachments.get(t.id, d.imageId)
     if (desktop && op === 'rewindHistory') return readRewind(this.db, t.id, d.key, d.offset)
     if (desktop && op === 'forkOptions')

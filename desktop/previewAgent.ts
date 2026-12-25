@@ -70,6 +70,10 @@ export class PreviewAgent {
     this.authorized = new WeakMap()
   }
 
+  hasGrant(id: string) {
+    return this.grants.has(id)
+  }
+
   setGrant({ id, grant }: { id: string; grant: string }) {
     if (grant === this.grants.get(id)) return
     if (grant) this.grants.set(id, grant)
