@@ -34,6 +34,27 @@ function setup(ctx) {
   return { dir, t, e, call, wait, restart: () => { end(); e = start() } }
 }
 
+test('side drafts survive switching, stay independent, and retain quoted context for follow-ups', async ctx => {
+  const { e, t, call, wait } = setup(ctx)
+  const draft = data => e.command('draft', { id: t.id, ...data }, true)
+  await draft({ action: 'save', text: 'main', version: 'one' })
+  const quotes = ['const net = gross - tax']
+  await draft({ action: 'save', text: 'question', version: 'two', side: true, quotes })
+  const saved = await draft({ action: 'load', includeSide: true })
+  assert.deepEqual(saved.side.quotes, quotes)
+  assert.equal(saved.side.text, 'question')
+  await e.command('sidechat', { id: t.id, agent: 'codex', action: 'send', text: 'question', quotes, draftVersion: 'two' }, true)
+  await wait()
+  const next = await draft({ action: 'load', includeSide: true })
+  assert.equal(next.side.text, '')
+  assert.equal(next.text, 'main')
+  e.db.prepare('UPDATE sidechat SET data=? WHERE task=?').run(JSON.stringify({
+    agent: 'codex', name: 'Codex', question: 'question', quotes, reply: 'net amount',
+  }), t.id)
+  await call('send', { text: 'change the operator?' })
+  assert.match((await wait()).reply, /gross - tax/)
+})
+
 test('side chat supports optional context, explicit model and persists separately', async ctx => {
   const { t, e, call, wait, restart } = setup(ctx)
   e.save()

@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import type { Project, Task, Pull } from './shared.js'
 import { macPath } from './acp.js'
 import { actionJob } from './githubTypes.js'
+import { workspaceEnv } from './workspaceEnv.js'
 
 const exec = promisify(execFile)
 export async function cmd(cwd: string, file: string, ...args: string[]) {
@@ -16,7 +17,7 @@ export async function cmd(cwd: string, file: string, ...args: string[]) {
         timeout: 90000,
         maxBuffer: 8 * 1024 * 1024,
         env: {
-          ...process.env,
+          ...workspaceEnv(),
           PATH: macPath(),
           GIT_TERMINAL_PROMPT: '0',
           GH_PROMPT_DISABLED: '1',
@@ -77,7 +78,7 @@ async function addTree(path: string, ...args: string[]) {
 export function taskBranch(t: Task, prefix: 'abf' | 'relay' = 'abf') {
   return prefix + '/' + t.seq + '-' + t.id.slice(0, 6)
 }
-export async function workspace(t: Task, p: Project, dir: string, previous?: Task) {
+export async function workspace(t: Task, p: Project, dir: string, previous?: Task, onBranch?: () => void) {
   if (t.cwd) {
     if (!existsSync(t.cwd)) throw Error('工作目录不存在，请恢复目录后重试。')
     if (t.branch && (await git(t.cwd, 'branch', '--show-current')) !== t.branch)
@@ -90,23 +91,45 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   }
   if (!dir) throw Error('请先发送消息以重新打开工作区。')
   const target = join(dir, 'trees', p.id, t.id)
-  if (t.branch) {
+  if (t.branch && !t.checkoutPending) {
     // Archive cleanup retains the local branch. Reopen that same branch.
     await git(p.path, 'rev-parse', '--verify', 'refs/heads/' + t.branch)
     await addTree(p.path, '--', target, t.branch)
     t.cwd = target
     return
   }
-  if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
-    throw Error('前置任务仍有未提交改动。提交后请重试。')
-  t.base = previous?.branch || t.workflow?.baseBranch || p.base
-  t.start = t.github?.sha || t.forkOf?.head || t.teamBase ||
-    await localHead(p, t.base)
   const branch = taskBranch(t)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })
-  await addTree(p.path, '-b', branch, target, t.start)
+  if (!t.checkoutPending) {
+    if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
+      throw Error('前置任务仍有未提交改动。提交后请重试。')
+    t.base = previous?.branch || t.workflow?.baseBranch || p.base
+    t.start = t.github?.sha || t.forkOf?.head || t.teamBase || await localHead(p, t.base)
+    // Record ownership only after exclusive creation. A failed checkout must
+    // neither strand this branch nor cause us to adopt a pre-existing branch.
+    await git(p.path, 'branch', '--no-track', branch, t.start)
+    t.branch = branch
+    t.checkoutPending = true
+    onBranch?.()
+  } else if (t.branch !== branch || await localHead(p, branch) !== t.start) {
+    throw Error('任务分支已变更，请检查工作区后重试。')
+  }
+  if (existsSync(join(target, '.git'))) {
+    // A post-checkout hook may have failed after registration.
+    const actual = realpathSync(target)
+    if (actual !== join(realpathSync(dir), 'trees', p.id, t.id)) throw Error('工作区路径已变化。')
+    const expected = 'worktree ' + actual.split(sep).join('/')
+    const entries = (await git(p.path, 'worktree', 'list', '--porcelain', '-z')).split('\0\0')
+    const registered = entries.some(entry => {
+      const [path, head, ref, ...flags] = entry.split('\0')
+      return path === expected && head === 'HEAD ' + t.start && ref === 'branch refs/heads/' + branch &&
+        !flags.some(flag => /^locked(?: |$)/.test(flag))
+    })
+    if (!registered || await git(target, 'status', '--porcelain'))
+      throw Error('已有工作区与任务不一致或包含改动，请检查后重试。')
+  } else await addTree(p.path, '--', target, branch)
   t.cwd = target
-  t.branch = branch
+  delete t.checkoutPending
 }
 export async function pull(t: Task): Promise<Pull> {
   // An imported PR lives on a detached copy of its head, with an unrelated local branch name.

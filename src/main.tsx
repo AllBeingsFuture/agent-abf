@@ -14,7 +14,7 @@ import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
 import { ReplyViewer } from './MediaViewer'
 import type { ReplyFile, ReplyMedia } from '../desktop/replyLinks'
-import { DraftGate, useComposer, useDraft, type LocalDraft } from './Drafts'
+import { DraftGate, useComposer, useDraft, useSideDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
 import { Settings } from './Settings'
 import { memoryLabels, memoryReceipt } from './MemPalace'
@@ -27,7 +27,7 @@ import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
 import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
-import { BrowserCompletions, CompletionTime, conversationTurns, turnActivity, TurnFiles, TurnWork } from './TurnWork'
+import { BrowserCompletions, CompletionTime, conversationTurns, turnActivity, turnPrefix, TurnFiles, TurnWork } from './TurnWork'
 import { ToolGroup } from './ToolGroup'
 import { UsageBar } from './UsageBar'
 import { browserReply } from '../desktop/browserCompletion'
@@ -636,10 +636,28 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
 
   // ACP can interleave messages with compaction chunks or leave an unfinished
   // operation behind after Stop. Only the active turn can still be running.
-  const activeStart = isWindows && (t.phase === 'running' || t.phase === 'waiting')
-    ? Math.max(0, t.messages.findLastIndex(m => !!m.turn)) : t.messages.length
-  const failureIndex = isWindows && t.phase === 'failed' && t.error
-    ? t.messages.findLastIndex(m => m.role === 'system' && m.text === t.error) : -1
+  const prefix = React.useMemo(() => turnPrefix(t.messages, start), [t.id, start])
+  const { activeStart, failureIndex, turns } = React.useMemo(() => {
+    const active = t.phase === 'running' || t.phase === 'waiting'
+    let activeStart = active ? start : t.messages.length
+    let failureIndex = -1
+    if (active || (isWindows && t.phase === 'failed' && t.error)) {
+      for (let i = t.messages.length - 1; i >= start; i--) {
+        const m = t.messages[i]
+        if (active && m.turn) { activeStart = i; break }
+        if (!active && m.role === 'system' && m.text === t.error) { failureIndex = i; break }
+      }
+    }
+    const turns = Array.from(conversationTurns(t, start, prefix), turn => {
+      const compact = isWindows && turn.latest && live && !turn.timing?.interrupted
+      const showStatus = compact && t.setupRun?.status !== 'running' &&
+        !(last?.compact && last.text === '正在压缩上下文') &&
+        !(last?.role === 'agent' && turn.workEnd === turn.end && turn.from === turn.end - 1)
+      const activity = isWindows ? turnActivity(t, turn.origin, turn.end, turn.latest, showStatus) : undefined
+      return { ...turn, compact, activity }
+    })
+    return { activeStart, failureIndex, turns }
+  }, [t, start, prefix, live, last])
   function renderMessages(from: number, end: number, { final = -1, finished, work, markers }: {
     final?: number; finished?: number; work?: React.ReactNode[]; markers?: React.ReactNode[]
   } = {}) {
@@ -676,7 +694,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
         const start = i
         while (i + 1 < end && (i + 1) % historyPageSize && t.messages[i + 1]?.role === 'tool') i++
         const tools = t.messages.slice(start, i + 1)
-        rows.push(<ToolGroup key={start} tools={tools} cwd={t.cwd} ended={isWindows && start < activeStart} />)
+        rows.push(<ToolGroup key={start} tools={tools} cwd={t.cwd} ended={start < activeStart} />)
       } else if (m.role === 'agent') {
         const index = i
         const streaming = live && m === last
@@ -736,10 +754,9 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
   }
 
   const rows: React.ReactNode[] = []
-  for (const { origin, from, workEnd, end, timing, final, latest, expanded } of conversationTurns(t, start)) {
+  for (const { origin, from, workEnd, end, timing, final, latest, expanded, compact, activity } of turns) {
     rows.push(...renderMessages(Math.max(origin, start), from))
     // Windows keeps the current streamed answer outside the collapsed log.
-    const compact = isWindows && latest && live && !timing?.interrupted
     const split = compact && last?.role === 'agent' && workEnd === end ? end - 1 : workEnd
     const markers: React.ReactNode[] = []
     const work = renderMessages(from, split, { markers })
@@ -747,9 +764,6 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
     const answers = renderMessages(split, end, { final, finished: timing?.finished, work })
     if (latest && (t.progress?.length || t.plans?.length))
       work.push(<AgentProgress key="progress" task={t} expandCurrent={compact} />)
-    const showStatus = compact && t.setupRun?.status !== 'running' &&
-      !(last?.compact && last.text === '正在压缩上下文') && !(last?.role === 'agent' && !work.length && answers.length)
-    const activity = isWindows ? turnActivity(t, origin, end, latest, showStatus) : undefined
     rows.push(...markers)
     rows.push(<TurnWork key={'work-' + origin} timing={timing} expanded={expanded && !compact && !(isWindows && latest && t.phase === 'failed')}
       activity={activity}>{work}</TurnWork>)
@@ -898,13 +912,13 @@ function Detail({
   const state = store((s) => s.state),
     busy = ['waiting', 'queued', 'running', 'team'].includes(t.phase)
   const action = (op: string, extra: any = {}) => call(op, { id: t.id, ...extra })
-  const [sideQuotes, setSideQuotes] = useState<string[]>([])
+  const sideDraft = useSideDraft(t.id, initial.side, toast)
   function quote(value: string, side = false) {
-    const next = [...(side ? sideQuotes : quotes ?? []), value]
+    const next = [...((side ? sideDraft.quotes : quotes) ?? []), value]
     try { validateQuotes(next) } catch (e: any) { toast(e.message); return }
     if (side) {
       showSideChat(true)
-      setSideQuotes(next)
+      sideDraft.edit({ quotes: next })
     } else {
       setQuotes(next)
       input.current?.focus()
@@ -1025,6 +1039,8 @@ function Detail({
                 }}
                 fork={busy || t.phase === 'plan' || t.folded ? undefined : setForkIndex}>
                 {unavailable && <p className="hint">原 Agent 已不可用，历史记录仍可查看。</p>}
+                {t.phase === 'ready' && t.checkoutPending && t.error &&
+                  <p role="alert" className="hint">工作区尚未就绪，发送消息时将重试。{t.error}</p>}
                 {t.phase === 'paused' && !t.cwd && t.github?.kind === 'issue' && t.agent === 'codex' &&
                   t.workflow?.codexMode === 'read-only' && t.pending &&
                   <button className="primary" onClick={() => action('analyzeIssue')}>只读分析</button>}
@@ -1117,7 +1133,7 @@ function Detail({
           )}
         </div>
         {sideChat !== undefined && <aside className="sidePane" hidden={!sideChat}>
-          <SideChat t={t} state={state} quotes={sideQuotes} setQuotes={setSideQuotes} onInsert={value => { append(value); change('chat') }} />
+          <SideChat t={t} state={state} sideDraft={sideDraft} onInsert={value => { append(value); change('chat') }} />
         </aside>}
       </div>
     </>

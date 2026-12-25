@@ -277,6 +277,9 @@ export class Engine {
     this.state.tasks.unshift(t)
     return t
   }
+  codexChannel(t: Task) {
+    return t.workflow?.channel ? this.channels.get(t.workflow.channel) : undefined
+  }
   private sessionInstructions(t: Task) {
     if (t.project === 'chat') return [prompts.chat, t.auto && prompts.autoPolicy].filter(Boolean).join('\n\n')
     const roleRules = t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
@@ -446,7 +449,7 @@ export class Engine {
       },
       initialCodexMode(t),
       this.state.liveCompact,
-      t.agent === 'codex' && t.workflow?.channel ? this.channels.get(t.workflow.channel) : undefined,
+      t.agent === 'codex' ? this.codexChannel(t) : undefined,
     )
     this.links.set(t.id, link)
     if (timeline) {
@@ -529,6 +532,11 @@ export class Engine {
   }
   private interrupt(t: Task, stoppedAt?: number) {
     this.cancelOutbox(t)
+    // A failed coordinator can still receive reports. Preserve them across restart.
+    if (t.phase === 'failed' && t.teamLog && !t.summary) {
+      if (stoppedAt == null) return false
+      t.summary = true
+    }
     this.cancelTeamMessages(t)
     if (!active(t.phase) && t.phase !== 'team') return false
     const turn = t.messages.findLast(m => m.turn)?.turn
@@ -739,7 +747,8 @@ export class Engine {
       }
       if (t.project !== 'chat') {
         this.separateCoordinator(t)
-        await workspace(t, this.project(t.project), this.dir, t.after ? this.task(t.after) : undefined)
+        await workspace(t, this.project(t.project), this.dir, t.after ? this.task(t.after) : undefined,
+          () => this.writeState(this.state))
       }
       if (!active(t.phase)) return
       // Setup belongs to a worker checkout, never to a planner or imported PR.
@@ -753,7 +762,7 @@ export class Engine {
       if (!active(t.phase)) return
       let from = t.messages.length
       let text = t.pending
-      const plan = t.role === 'lead' && !t.summary && !t.coordinating
+      const plan = t.role === 'lead' && !t.teamLog && !t.summary && !t.coordinating
       const leader = t.parent ? this.task(t.parent) : t
       const token = leader.teamLog && !leader.summary && (t.coordinating || t.parent || t.auto)
         ? 'ABF-' + randomUUID() : ''
@@ -866,6 +875,7 @@ export class Engine {
         }
         if (t.parent && report) this.reportToLead(leader, t, report)
       } else {
+        if (t.teamLog) t.summary = true
         t.phase = 'done'
       }
     } catch (e: any) {
@@ -879,8 +889,7 @@ export class Engine {
     } finally {
       if (t.phase === 'failed') {
         this.cancelOutbox(t)
-        this.cancelTeamMessages(t)
-        if (t.teamLog) t.summary = true
+        if (!t.teamLog || t.summary) this.cancelTeamMessages(t)
         delete t.coordinating
       }
       this.clear(t)
@@ -1021,10 +1030,12 @@ export class Engine {
   }
   private deliverUserMessage(t: Task, { draftText, remote, ...item }: QueuedMessage) {
     const first = t.phase === 'ready'
+    const resumeTeam = t.phase === 'failed' && t.teamLog && !t.summary
     if (first && t.title === emptyTaskTitle(t.seq)) t.title = item.text.slice(0, 40)
     t.pendingImages = item.images
     t.messages.push(item)
     this.startTurn(t, withQuotes(item.text, item.quotes))
+    if (resumeTeam && t.role === 'lead') t.coordinating = true
     if (first) this.prepareTemplate(t)
   }
   private deliverTeamMessage(t: Task) {
@@ -1094,7 +1105,6 @@ export class Engine {
       if (t.phase !== 'team') continue
       const group = this.state.tasks.filter((c) => c.parent === t.id)
       if (!group.length || !this.teamReady(t)) continue
-      t.summary = true
       t.phase = 'queued'
       t.pending =
         prompts.summary +
@@ -1140,6 +1150,7 @@ export class Engine {
         this.db.prepare('DELETE FROM attachments WHERE task=?').run(t.id)
         this.db.prepare('DELETE FROM rewind_history WHERE task=?').run(t.id)
         this.drafts.remove(t.id)
+        this.drafts.remove('side:' + t.id)
         closeSidechat(this, t.id, true)
       }
       this.writeState({ ...this.state, tasks: remaining, lastSeq, projects: this.state.projects.map(p =>
@@ -1180,7 +1191,7 @@ export class Engine {
       if (d.action !== 'save' && d.action !== 'delete') throw Error('未知的渠道操作。')
       const affected = d.id ? this.state.tasks.filter(t =>
         t.workflow?.channel === d.id || t.workflow?.workerChannel === d.id || t.steps?.some(s => s.channel === d.id)) : []
-      if (affected.some(t => active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id)))
+      if (affected.some(t => active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id) || activeSidechat(this, t.id)))
         throw Error('该渠道有任务正在执行，请结束后再修改。')
       if (d.action === 'delete' && d.id) {
         const pending = affected.find(t => !t.archived && !t.folded &&
@@ -1190,7 +1201,10 @@ export class Engine {
         if (schedule) throw Error('定时任务「' + schedule.title + '」正在使用该渠道，请先暂停定时任务或更改项目默认渠道。')
       }
       const id = d.action === 'save' ? this.channels.save(d) : this.channels.remove(d.id)
-      for (const t of affected) if (t.workflow?.channel === d.id) this.release(t.id)
+      for (const t of affected) if (t.workflow?.channel === d.id) {
+        this.release(t.id)
+        t.models = undefined
+      }
       this.state.codexChannels = this.channels.list()
       this.save()
       return id ?? true
@@ -1289,11 +1303,19 @@ export class Engine {
     }
     if (desktop && op === 'draft') {
       if (d.id !== 'new-chat' && this.task(d.id).archived) throw Error('请先恢复已归档的会话。')
-      if (d.action === 'load') return this.drafts.load(d.id)
-      if (d.action === 'save') return this.drafts.save(d.id, d)
+      if (d.action === 'load') {
+        const main = this.drafts.load(d.id)
+        return d.includeSide ? { ...main, side: this.drafts.load('side:' + d.id) } : main
+      }
+      if (d.action === 'save') return this.drafts.save(d.side ? 'side:' + d.id : d.id, d)
       throw Error('未知草稿操作。')
     }
-    if (op === 'sidechat') return sidechat(this, d)
+    if (op === 'sidechat') {
+      const result = await sidechat(this, d)
+      if (desktop && d.action === 'send' && typeof d.draftVersion === 'string')
+        this.drafts.remove('side:' + d.id, d.draftVersion)
+      return result
+    }
     if (op === 'issues') return issues(this.project(d.project))
     if (desktop && op === 'github') {
       const p = this.project(d.project)
@@ -1486,11 +1508,15 @@ export class Engine {
         // Open the selected checkout now, but wait for a request before running setup or an agent.
         this.busy.add(t.id)
         try {
-          await workspace(t, p, this.dir)
+          await workspace(t, p, this.dir, undefined, () => this.writeState(this.state))
         } catch (error) {
-          this.state.tasks = this.state.tasks.filter(task => task !== t)
-          this.save()
-          throw error
+          if (!t.checkoutPending) {
+            this.state.tasks = this.state.tasks.filter(task => task !== t)
+            this.save()
+            throw error
+          }
+          // Keep the blank task and its template. The first send retries this checkout.
+          t.error = message(error)
         } finally {
           this.busy.delete(t.id)
         }
@@ -1626,6 +1652,7 @@ export class Engine {
         t.phase = 'queued'
       } else if (desktop && op === 'switchChannel') {
         if (t.archived || t.folded) throw Error('当前会话无法切换渠道。')
+        if (!d.worker && activeSidechat(this, t.id)) throw Error('请先结束侧聊再切换渠道。')
         const channel = this.channels.selection(d.channel)
         if (d.worker && (t.auto || t.role === 'lead')) {
           t.workflow = { ...t.workflow, workerChannel: channel }
@@ -1641,6 +1668,7 @@ export class Engine {
           }
           this.release(t.id)
           t.workflow = { ...t.workflow, channel }
+          t.models = undefined
           t.contextUsage = t.turnUsage = undefined
         } else throw Error('仅支持切换 Codex 渠道。')
       } else if (desktop && op === 'chatMode') {

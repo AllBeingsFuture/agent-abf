@@ -4,17 +4,18 @@ import { BrowserCompletions } from './TurnWork'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftToLine, ArrowUp, MessagesSquare, RefreshCw, Square, Trash2 } from 'lucide-react'
 import type { Choice, State, Task } from '../desktop/shared'
+import type { useSideDraft } from './Drafts'
 import { QuoteDraft, SentQuotes } from './Quotes'
 import './sidechat.css'
 
 type SideState = {
-  turns: { quotes?: string[]; agent: string; name: string; model: string; question: string; reply: string; completions?: string[]; error?: string }[]
+  turns: { quotes?: string[]; agent: string; channel?: string; name: string; model: string; question: string; reply: string; completions?: string[]; error?: string }[]
   running: boolean
   models?: Choice[]
 }
-type Props = { quotes: string[]; setQuotes: (quotes: string[]) => void; t: Task; state: State; onInsert: (suggestion: string) => void }
+type Props = { sideDraft: ReturnType<typeof useSideDraft>; t: Task; state: State; onInsert: (suggestion: string) => void }
 
-export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
+export function SideChat({ t, state, onInsert, sideDraft }: Props) {
   const [chat, setChat] = useState<SideState>()
   const [agent, setAgent] = useState(() => state.agents.find(a => a.id === t.agent)?.id ?? '')
   const [model, setModel] = useState('')
@@ -22,12 +23,15 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
   const [error, setError] = useState('')
   const [pending, setPending] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const [draft, setDraft] = useState('')
+  const { text: draft, quotes } = sideDraft
+  const channel = t.workflow?.channel
+  const endpoint = state.codexChannels?.find(c => c.id === channel)?.baseUrl
+  useEffect(() => { setModel(''); setCatalog(undefined) }, [channel, endpoint])
   const [context, setContext] = useState(true)
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { if (quotes.length) input.current?.focus() }, [quotes])
+  useEffect(() => { if (quotes?.length) input.current?.focus() }, [quotes])
   const models = catalog ?? (agent === t.agent ? t.models : undefined) ?? []
   const busy = !!pending || !!chat?.running
   const ready = !!agent && !!chat && !busy && !!draft.trim()
@@ -37,22 +41,28 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
   useEffect(() => {
     if (pending || (chat && !chat.running)) return
     let disposed = false
-    const timer = window.setTimeout(async () => {
+    let delay = 700
+    let timer = window.setTimeout(poll, chat ? 350 : 0)
+    async function poll() {
       try {
         const next = await request('state')
         if (disposed) return
+        setError('')
         setChat(next)
         const last = next.turns.at(-1)
         if (!chat && last && state.agents.some(a => a.id === last.agent)) {
           setAgent(last.agent)
-          setModel(last.model)
+          setModel(last.agent !== 'codex' || last.channel === channel ? last.model : '')
         }
       } catch (e: any) {
-        if (!disposed) setError(e.message)
+        if (disposed) return
+        setError(e.message)
+        timer = window.setTimeout(poll, delay)
+        delay = Math.min(delay * 2, 5000)
       }
-    }, chat ? 350 : 0)
+    }
     return () => { disposed = true; clearTimeout(timer) }
-  }, [t.id, chat, pending])
+  }, [t.id, chat, pending, channel])
 
   useEffect(() => {
     const pane = scroll.current
@@ -66,12 +76,11 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
     setConfirm(false)
     try {
       const next = await request(action, action === 'send'
-        ? { agent, model, text: draft, quotes, context }
+        ? { agent, model, text: draft, quotes, context, draftVersion: sideDraft.version }
         : { agent })
       if (action === 'send') {
         follow.current = true
-        setDraft('')
-        setQuotes([])
+        sideDraft.sent()
       }
       if (action === 'models') {
         setCatalog(next.models ?? [])
@@ -128,8 +137,8 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
               <button onClick={() => onInsert(drafts.advice + turn.reply)}>
                 <ArrowLeftToLine size={13} />加入主对话草稿
               </button>}
-            {turn.error && !draft && !quotes.length && !busy &&
-              <button onClick={() => { setDraft(turn.question); setQuotes(turn.quotes ?? []); input.current?.focus() }}>重新编辑</button>}
+            {turn.error && !draft && !quotes?.length && !busy &&
+              <button onClick={() => { sideDraft.edit({ text: turn.question, quotes: turn.quotes }); input.current?.focus() }}>重新编辑</button>}
           </div>
         })}
       </div>
@@ -145,9 +154,9 @@ export function SideChat({ t, state, onInsert, quotes, setQuotes }: Props) {
         </button>
       </div>}
       <div className="sideInput">
-        <QuoteDraft quotes={quotes} change={setQuotes} />
+        <QuoteDraft quotes={quotes} change={quotes => sideDraft.edit({ quotes })} />
         <textarea ref={input} value={draft} maxLength={12000} disabled={pending === 'send'}
-          onChange={e => setDraft(e.target.value)} aria-label="侧聊问题" placeholder={isWindows ? '提问' : '向侧聊 Agent 提问…'}
+          onChange={e => sideDraft.edit({ text: e.target.value })} aria-label="侧聊问题" placeholder={isWindows ? '提问' : '向侧聊 Agent 提问…'}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.shiftKey && !composing(e.nativeEvent)) {
               e.preventDefault()

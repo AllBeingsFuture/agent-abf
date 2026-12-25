@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { macPath } from './discovery.js'
 import { git } from './git.js'
+import { workspaceEnv } from './workspaceEnv.js'
 import { getRun, jobLog } from './githubActions.js'
 import { githubRepo } from './issues.js'
 import type { Task, Workflow } from './shared.js'
@@ -16,20 +17,27 @@ export function testArgs(command: string, label = '测试') {
   if (typeof command !== 'string' || command.length > 1024 || /[\0\r\n]/.test(command))
     throw Error(label + '命令限一行，最多 1024 个字符。')
   const args: string[] = []
-  let token = '', quote = ''
-  for (const c of command.trim()) {
-    if (quote) {
+  let token = '', quote = '', started = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (c === '\\' && (quote ? command[i + 1] === quote : /["']/.test(command[i + 1]))) {
+      token += command[++i]
+      started = true
+    } else if (quote) {
       if (c === quote) quote = ''
       else token += c
-    } else if (c === '"' || c === "'") quote = c
-    else if (/\s/.test(c)) {
-      if (token) args.push(token)
+    } else if (c === '"' || c === "'") {
+      quote = c
+      started = true
+    } else if (/\s/.test(c)) {
+      if (started) args.push(token)
       token = ''
+      started = false
     } else if (/[;&|<>]/.test(c)) throw Error('请仅填写一条' + label + '命令，不支持管道或重定向。')
-    else token += c
+    else { token += c; started = true }
   }
-  if (token) args.push(token)
-  if (quote || !args.length) throw Error('请检查' + label + '命令及引号。')
+  if (started) args.push(token)
+  if (quote || !args[0]) throw Error('请检查' + label + '命令及引号。')
   return args
 }
 
@@ -153,7 +161,7 @@ export class WorkspaceCommands {
     const label = setup ? '初始化' : '测试'
     const [program, ...params] = testArgs(command, label)
     const path = macPath()
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: path, CI: '1', GIT_TERMINAL_PROMPT: '0' }
+    const env: NodeJS.ProcessEnv = { ...workspaceEnv(), PATH: path, CI: '1', GIT_TERMINAL_PROMPT: '0' }
     for (const key of Object.keys(env))
       if (key.startsWith('RELAY_') || key.startsWith('ELECTRON_') || key === 'NODE_OPTIONS') delete env[key]
     const run: NonNullable<Task['testRun']> = { status: 'running' }

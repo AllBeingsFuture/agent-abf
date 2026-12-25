@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { configureChannel, type ChannelConnection } from './channels.js'
+import { workspaceEnv } from './workspaceEnv.js'
 import { groupFile, stopGroup, windowsJob } from './children.js'
 import { delimiter, dirname, join } from 'node:path'
 import { cliPath, macPath, windowsCodexScript } from './discovery.js'
@@ -88,7 +89,7 @@ export class Link {
     if (agent.id !== 'codex' && agent.id !== 'claude') throw Error('仅支持内置 Agent。')
     const adapter = agent.id === 'codex' ? 'codex-acp' : 'claude-agent-acp'
     const entry = join(root, 'node_modules', '@agentclientprotocol', adapter, 'dist/index.js')
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: macPath() }
+    const env: NodeJS.ProcessEnv = { ...workspaceEnv(), PATH: macPath() }
     for (const k of Object.keys(env))
       if (k.startsWith('RELAY_') || k === 'NODE_OPTIONS' || k.startsWith('ELECTRON_')) delete env[k]
     env.ELECTRON_RUN_AS_NODE = '1'

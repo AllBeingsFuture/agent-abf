@@ -5,6 +5,7 @@ import { createConnection, createServer } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { macPath } from './discovery.js'
+import { workspaceEnv } from './workspaceEnv.js'
 import { groupFile, stopGroup } from './children.js'
 import type { Task, DevServerState } from './shared.js'
 
@@ -87,7 +88,7 @@ async function launch(t: Task, script: Script, run: Run) {
     const [cli, ...args] = script.command.split(' ')
     args.push(...(cli === 'vite' ? ['--strictPort', '--host'] : ['--hostname']), host, '--port', String(port))
     const windows = process.platform === 'win32'
-    const env: NodeJS.ProcessEnv = { ...process.env, BROWSER: 'none' }
+    const env: NodeJS.ProcessEnv = { ...workspaceEnv(), BROWSER: 'none' }
     if (!windows) env.PATH = macPath()
     for (const key of Object.keys(env))
       if (/^(RELAY_|ELECTRON_|NODE_OPTIONS$)/.test(key)) delete env[key]

@@ -92,6 +92,7 @@ export class MobileService {
     this.batch = undefined
     this.host?.close()
     this.taskSnapshots.clear()
+    this.api.clearTransfers()
     this.host = undefined
     this.pairing = undefined
     this.epoch++
@@ -164,6 +165,7 @@ export class MobileService {
           else grants[data.id] = data.value
         }
         this.save({ ...this.cfg, grants, limit })
+        this.api.clearTransfers()
         this.cancelPairing()
         this.epoch++
         this.event('projects.changed')
@@ -210,6 +212,7 @@ export class MobileService {
     const host = this.host = new Host(cfg.url, cfg.token, auth, {
       ready: () => { this.attempts = 0; this.error = '' },
       peer: online => {
+        this.api.clearTransfers()
         if (!online) {
           if (temporary) this.cancelPairing()
           else this.seen()
@@ -226,7 +229,6 @@ export class MobileService {
         }
         this.seen()
         this.revision = 0
-        this.api.clearUploads()
         this.watchedTask = undefined
         this.projectSnapshot = this.snapshot()
         this.changedTasks()
@@ -244,6 +246,7 @@ export class MobileService {
         })
       },
       closed: code => {
+        this.api.clearTransfers()
         this.host = undefined
         this.error = code === 'unauthorized' ? '注册令牌无效，请更新配置。' : '中转连接已断开。'
         // A phone that saved the grant will retry in the permanent room until expiry.
@@ -285,9 +288,10 @@ export class MobileService {
     const next = new Map<string, string>()
     const ids: string[] = []
     for (const t of this.api.tasks()) {
-      // Tool output can change while a later reply is already on screen.
+      // Only the open conversation streams body changes. List rows use metadata.
+      // Include earlier tools here because output can arrive after a reply starts.
       const recent = []
-      for (let i = t.messages.length - 1; i >= 0 && recent.length < 30; i--) {
+      for (let i = t.id === this.watchedTask ? t.messages.length - 1 : -1; i >= 0 && recent.length < 30; i--) {
         const m = t.messages[i]
         if (m.role === 'user' || m.role === 'agent' || m.role === 'tool')
           recent.push([i, m.text, m.toolKind, m.output, m.toolEdits])
@@ -298,10 +302,10 @@ export class MobileService {
       if (this.taskSnapshots.get(t.id) !== summary) ids.push(t.id)
       next.set(t.id, summary)
     }
-    // The phone refreshes its current page even when the last task disappears.
-    const removed = [...this.taskSnapshots.keys()].some(id => !next.has(id))
+    for (const id of this.taskSnapshots.keys()) if (!next.has(id)) ids.push(id)
     this.taskSnapshots = next
-    return removed || ids.length ? ids.slice(0, 1000) : undefined
+    // An empty list tells the phone to refresh unconditionally.
+    return ids.length > 1000 ? [] : ids.length ? ids : undefined
   }
   private event(name: 'tasks.changed' | 'projects.changed') {
     if (!this.cfg.device || !this.host?.authenticated) return

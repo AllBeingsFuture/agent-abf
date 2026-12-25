@@ -260,6 +260,44 @@ test('a full team log cannot drop a lead-directed result or turn an empty answer
   assert.doesNotMatch(summary, /ABF-|已处理协作请求/)
 })
 
+test('a failed parallel lead retains queued and late reports for resumed verification', async ctx => {
+  const { e } = await dispatchFixture(ctx)
+  const fail = Promise.withResolvers(), late = Promise.withResolvers()
+  const tasks = ['Early', 'Late'].map(title => ({ title, brief: title, agent: 'codex' }))
+  let verified
+  e.connect = async task => ({ send: async text => {
+    let reply
+    if (task.parent) {
+      if (task.title === 'Late') await late.promise
+      reply = 'Report ' + task.title
+    } else if (task.auto.verifying) {
+      verified = text
+      reply = 'Summary'
+    } else if (text.endsWith('parallel work')) {
+      await fail.promise
+      throw Error('temporary failure')
+    } else if (!task.teamLog) {
+      reply = text.match(/ABF_AUTO_[a-f0-9-]+/)[0] + ' ' + JSON.stringify({ tasks, work: 'parallel work' })
+    } else reply = 'Resuming'
+    task.messages.push({ role: 'agent', text: reply })
+  } })
+  const id = await e.command('chat', { auto: true, agent: 'codex', text: 'review' })
+  const lead = e.task(id)
+  await wait(() => lead.phase === 'plan')
+  await e.command('launch', { id })
+  await wait(() => lead.teamReports?.length === 1)
+  fail.resolve()
+  await wait(() => lead.phase === 'failed')
+  late.resolve()
+  await wait(() => !e.jobs.size)
+  assert.deepEqual(lead.teamReports.map(r => r.status), ['queued', 'queued'])
+  await e.command('send', { id, text: 'continue' })
+  await wait(() => !e.jobs.size)
+  assert.equal(lead.phase, 'review')
+  assert.match(verified, /Report Early/)
+  assert.match(verified, /Report Late/)
+})
+
 test('stopping a team cancels pending reports without claiming delivery on a later user turn', async ctx => {
   const { e, create } = await dispatchFixture(ctx)
   const template = ['A', 'B'].map(title => ({ title, agent: 'codex', brief: title }))

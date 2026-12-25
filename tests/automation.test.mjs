@@ -46,6 +46,8 @@ async function wait(check) {
 
 test('test command is opt-in, preserves quoted parameters and never invokes a shell', async ctx => {
   assert.deepEqual(testArgs('npm test -- "my file"'), ['npm', 'test', '--', 'my file'])
+  assert.deepEqual(testArgs('node check.mjs "" "a\\"b" tail \'\''), ['node', 'check.mjs', '', 'a"b', 'tail', ''])
+  assert.deepEqual(testArgs('node "C:\\My Files\\run.js"'), ['node', 'C:\\My Files\\run.js'])
   const { e, create } = await setup(ctx)
   for (const command of ['npm test && npm update', 'npm\ntest', 'node "abc', 'x'.repeat(1025)])
     await assert.rejects(create({ testCommand: command }))

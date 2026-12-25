@@ -199,7 +199,12 @@ struct Detail: Decodable {
         if olderPage {
             var result = previous
             let existing = Set(previous.messages.compactMap(\.index))
-            result.messages = messages.filter { $0.index.map { !existing.contains($0) } ?? true } + previous.messages
+            let additions = messages.filter { $0.index.map { !existing.contains($0) } ?? true }
+            result.messages = additions + previous.messages
+            // A missed live window can leave a hole *between* two loaded pages.
+            if let first = previous.messages.first?.index, let last = additions.last?.index, last > first {
+                result.messages.sort { ($0.index ?? -1) < ($1.index ?? -1) }
+            }
             result.nextBefore = nextBefore
             return result
         }
@@ -211,7 +216,11 @@ struct Detail: Decodable {
                 return index < start && index < count
             }
             result.messages = prefix + messages
-            if !prefix.isEmpty { result.nextBefore = previous.nextBefore }
+            // Reuse the older cursor only if the incoming window touches the
+            // previous one. Indices can skip system messages, so use the count.
+            if !prefix.isEmpty, let oldCount = previous.messageCount, start <= oldCount {
+                result.nextBefore = previous.nextBefore
+            }
         }
         return result
     }

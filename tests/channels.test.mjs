@@ -118,6 +118,12 @@ test('auto lead, delegated members and resumed sessions receive the correct chan
   assert.equal(task.workflow.channel, a)
   assert.deepEqual(e.state.tasks.filter(t => t.parent === id).map(t => t.workflow.channel).sort(), [b, c].sort())
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').sort(), ['a', 'b', 'c'])
+  const side = action => e.command('sidechat', { id, agent: 'codex', action, text: 'hello' }, true)
+  await side('models')
+  await side('send')
+  for (let i = 0; i < 150 && (await side('state')).running; i++) await delay(20)
+  assert.equal((await side('state')).turns.at(-1).error, undefined)
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').slice(-2), ['a', 'a'])
   assert.ok(!JSON.stringify(e.state).includes('fixture-key-'))
   const session = task.session
   await e.command('switchChannel', { id, channel: b }, true)

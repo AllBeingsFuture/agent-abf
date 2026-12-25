@@ -137,6 +137,7 @@ export type Task = {
   cwd: string
   base: string
   branch: string
+  checkoutPending?: boolean
   start: string
   pending: string
   pendingImages?: StoredImage[]

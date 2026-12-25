@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { macPath } from './discovery.js'
+import { workspaceEnv } from './workspaceEnv.js'
 import { githubRepo } from './issues.js'
 import type { Project } from './shared.js'
 
@@ -61,7 +62,7 @@ function graphql(cwd: string, query: string, variables: object): Promise<any> {
   return new Promise((resolve, reject) => {
     const child = execFile('gh', ['api', '--hostname', 'github.com', '--method', 'POST', 'graphql', '--input', '-'], {
       cwd, timeout: 45000, maxBuffer: 1024 * 1024, encoding: 'utf8',
-      env: { ...process.env, PATH: macPath(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
+      env: { ...workspaceEnv(), PATH: macPath(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
     }, (err, stdout) => {
       try {
         const response = JSON.parse(stdout)

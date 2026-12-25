@@ -8,19 +8,26 @@ import type { Message, Task, TurnTiming } from '../desktop/shared'
 const boundary = (m: Message) => m.role === 'user' || m.turn || m.rewound
 const notice = (m: Message) => m.role === 'system' && !m.compact
 
+// The hidden prefix is stable as the stream grows. Cache indices only, so
+// timing.finished and interrupted still come from the newest snapshot.
+export function turnPrefix(messages: Message[], start: number) {
+  let origin = -1, clock = -1
+  for (let i = start - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (origin < 0 && boundary(m)) origin = i
+    if (m.turn) { clock = i; break }
+    if (m.rewound) break
+  }
+  return { origin: Math.max(0, origin), clock }
+}
+
 // Keep absolute message indices even when the first visible page cuts through
 // a turn. Only the last answer of a completed turn gets reply actions.
-export function* conversationTurns({ messages, phase }: Task, start: number) {
-  let origin = start
-  while (origin > 0 && !boundary(messages[origin])) origin--
-  // An injected user message stays visible, but shares the current turn.
-  // Queued follow-ups receive their own clock when the next prompt starts.
-  let timing: TurnTiming | undefined
-  for (let i = origin - 1; i >= 0 && !messages[i].rewound; i--) {
-    if (messages[i].turn) { timing = messages[i].turn; break }
-  }
+export function* conversationTurns({ messages, phase }: Task, start: number, prefix = turnPrefix(messages, start)) {
+  let origin = messages[start] && boundary(messages[start]) ? start : prefix.origin
+  let timing = messages[prefix.clock]?.turn
   while (origin < messages.length) {
-    let end = origin + 1
+    let end = Math.max(start, origin) + 1
     while (end < messages.length && !boundary(messages[end])) end++
     if (messages[origin].turn || messages[origin].rewound) timing = messages[origin].turn
     const continues = timing && messages[end]?.role === 'user' && !messages[end].turn

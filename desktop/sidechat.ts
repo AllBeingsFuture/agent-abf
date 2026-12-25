@@ -23,6 +23,7 @@ type Request = {
 }
 type Turn = {
   agent: string
+  channel?: string
   name: string
   model: string
   quotes?: string[]
@@ -97,7 +98,7 @@ async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: Ret
         if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text')
           job.turn.reply = (job.turn.reply + u.content.text).slice(0, 64000)
       },
-    }, 'read-only')
+    }, 'read-only', undefined, agent.id === 'codex' ? e.codexChannel(t) : undefined)
     await link.init()
     const info = await link.start(cwd, undefined, context ? prompts.sidechat : undefined)
     if (!context) return info.models
@@ -148,9 +149,10 @@ function sidechatPrompt(t: Task, turns: Turn[], turn: Turn, includeTask: boolean
   // Interleave sources so an older hit cannot crowd out the latest task reply.
   for (let index = 0; index < 6 && budget.remaining > 0; index++) {
     const item = successful.at(-1 - index)
-    if (item && (index < 2 || related(item.question + '\n' + item.reply))) {
+    const prior = item && withQuotes(item.question, item.quotes)
+    if (item && prior && (index < 2 || related(prior + '\n' + item.reply))) {
       const available = Math.min(700, Math.max(0, budget.remaining - 8))
-      add(history, [tokenExcerpt(item.question, Math.floor(available / 3)),
+      add(history, [tokenExcerpt(prior, Math.floor(available / 3)),
         tokenExcerpt(item.reply, Math.floor(available * 2 / 3))])
     }
     const m = recent.at(-1 - index)
@@ -186,6 +188,7 @@ export async function sidechat(e: Engine, d: Request): Promise<SideState> {
   }
   const agent = e.agent(d.agent)
   const job: Job = { turn: { agent: agent.id, name: agent.name, model: '', question: '', reply: '' } }
+  if (agent.id === 'codex') job.turn.channel = e.codexChannel(t)?.id
   if (d.action === 'models') {
     jobs(e).set(t.id, job)
     try {
