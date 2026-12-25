@@ -69,7 +69,6 @@ try {
   }
   await checkDetails('usage-detail')
   async function setPaused(paused) {
-    await page.locator('.sidebarSession').hover()
     await page.getByRole('button', { name: '管理会话 导航栏验证' }).click()
     await page.locator('.projectMenu:popover-open').getByText((paused ? '暂停' : '恢复') + '工具输出压缩').click()
     await bar.getByText('压缩已暂停').waitFor({ state: paused ? 'visible' : 'hidden' })

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Menu, PanelLeft } from 'lucide-react'
 import { isWindows } from './platform'
 import './windows-controls.css'
@@ -16,7 +16,7 @@ function WindowsMenu() {
       if (!e.repeat) pending = e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing
     }
     const up = (e: KeyboardEvent) => {
-      if (pending && e.key === 'Alt' && !e.defaultPrevented && !document.querySelector('dialog:modal')) openMenu()
+      if (pending && e.key === 'Alt' && !e.defaultPrevented && !document.querySelector('dialog:modal, :popover-open')) openMenu()
       cancel()
     }
     window.addEventListener('keydown', down, true)
@@ -33,6 +33,27 @@ function WindowsMenu() {
   return <button title="应用菜单 (Alt)" aria-label="应用菜单" aria-haspopup="menu" onClick={openMenu}><Menu size={17} /></button>
 }
 
+// Only the flat action lists share navigation. Model selection has its own keyboard handling.
+function menuKey(event: ReactKeyboardEvent) {
+  const { target, key } = event
+  if (!(target instanceof HTMLButtonElement) || event.defaultPrevented || event.nativeEvent.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const popup = target.popoverTargetElement ?? target.closest('[popover]')
+  if (!popup?.matches('.projectMenu, .actionMenu, #composerTools')) return
+  const trigger = target.popoverTargetElement === popup
+  const arrows = key === 'ArrowDown' || key === 'ArrowUp'
+  if (trigger) {
+    const open = popup.matches(':popover-open')
+    if (!arrows && (open || (key !== 'Enter' && key !== ' '))) return
+    if (!open) target.click()
+  } else if (!arrows && key !== 'Home' && key !== 'End') return
+  event.preventDefault()
+  const items = Array.from(popup.querySelectorAll<HTMLButtonElement>('button:enabled'))
+  if (!items.length) return
+  if (trigger || !arrows) items.at(key === 'ArrowUp' || key === 'End' ? -1 : 0)?.focus()
+  else items.at((items.indexOf(target) + (key === 'ArrowDown' ? 1 : -1)) % items.length)?.focus()
+}
+
 export function DesktopFrame({ children, modal, toggle, collapsed }: {
   children: ReactNode; modal?: boolean; toggle?: () => void; collapsed?: boolean
 }) {
@@ -46,6 +67,6 @@ export function DesktopFrame({ children, modal, toggle, collapsed }: {
           onClick={toggle}><PanelLeft size={16} /></button>}
       </div>
     </div>
-    <div className="desktopContent">{children}</div>
+    <div className="desktopContent" onKeyDown={menuKey}>{children}</div>
   </div>
 }

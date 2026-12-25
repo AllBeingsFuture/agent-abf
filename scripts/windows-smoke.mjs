@@ -84,6 +84,13 @@ try {
   await page.waitForTimeout(250)
   assert.equal(await menuShows(), 2)
   report.checks.push('Native Windows controls, Alt and menu button; no menu on modified Alt')
+  const add = page.getByRole('button', { name: '添加', exact: true })
+  await add.press('Space')
+  await page.locator('#composerTools:popover-open button:focus').waitFor()
+  await page.keyboard.press('Alt')
+  await page.keyboard.press('Escape')
+  assert.equal(await menuShows(), 2, 'An open popover must not stack with the native Alt menu')
+  assert.ok(await add.evaluate(el => el === document.activeElement))
   await snap('home-light')
 
   await page.getByRole('button', { name: '设置', exact: true }).click()

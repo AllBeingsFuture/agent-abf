@@ -805,10 +805,10 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
       <div id="composerTools" ref={menu} popover="auto" aria-label="添加">
         <strong>添加</strong>
         <button onClick={() => { menu.current?.hidePopover(); pick() }}>
-          <ImagePlus size={17} />添加图片<span>也可粘贴或拖入</span>
+          <ImagePlus size={17} />添加图片{!isWindows && <span>也可粘贴或拖入</span>}
         </button>
         <button onClick={pickReferences}>
-          <Paperclip size={17} />文件和文件夹<span>可拖入 · 仅插入本地路径</span>
+          <Paperclip size={17} />文件和文件夹<span>{isWindows ? '仅插入路径' : '可拖入 · 仅插入本地路径'}</span>
         </button>
         <strong>快捷指令</strong>
         {quickPrompts.map(({ icon: Icon, label, prompt }) => (
@@ -1196,7 +1196,7 @@ function toggleMenu(button: HTMLButtonElement, popup: HTMLDivElement) {
     const below = rect.bottom + 4
     const top = below + popup.offsetHeight <= window.innerHeight - 8
       ? below : rect.top - popup.offsetHeight - 4
-    popup.style.top = Math.max(isWindows ? 44 : 8, top) + 'px'
+    popup.style.top = isWindows ? `clamp(calc(var(--titlebar-height) + 8px), ${top}px, ${window.innerHeight - popup.offsetHeight - 8}px)` : Math.max(8, top) + 'px'
     popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + 'px'
   }
   place()
@@ -1225,7 +1225,7 @@ function SidebarSessions({ tasks, current, open, chat }: {
     if (renaming === t.id) return <form key={t.id} className="renameProject" onSubmit={async e => {
       e.preventDefault()
       if (await call('session', { id: t.id, action: 'rename', title: e.currentTarget.sessionName.value })) rename('')
-    }} onKeyDown={e => { if (e.key === 'Escape') rename('') }}>
+    }} onKeyDown={e => { if (e.key === 'Escape' && !(isWindows && e.nativeEvent.isComposing)) rename('') }}>
       <input autoFocus name="sessionName" aria-label="会话名称" required maxLength={100}
         defaultValue={t.title} onFocus={e => e.target.select()} />
       <button title="保存名称"><Check /></button>
@@ -1329,7 +1329,7 @@ function SidebarProject({
             e.preventDefault()
             void manage('rename', e.currentTarget.projectName.value)
           }} onKeyDown={e => {
-            if (e.key === 'Escape') { e.stopPropagation(); edit(false) }
+            if (e.key === 'Escape' && !(isWindows && e.nativeEvent.isComposing)) { e.stopPropagation(); edit(false) }
           }}>
             <input name="projectName" aria-label="项目名称" autoFocus required maxLength={80}
               defaultValue={project.name} onFocus={e => e.target.select()} />
@@ -1393,14 +1393,28 @@ function App() {
   useEffect(() => { localStorage.project = selected }, [selected])
   const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
-  const [modal, show] = useState<{ project: string; draft?: GitHubDraft; initial?: string }>()
+  const [modal, setModal] = useState<{ project: string; draft?: GitHubDraft; initial?: string }>()
+  const taskOpener = useRef<HTMLElement | null>(null)
+  function show(next: NonNullable<typeof modal>) {
+    if (isWindows && document.activeElement instanceof HTMLElement) taskOpener.current = document.activeElement
+    setModal(next)
+  }
+  React.useLayoutEffect(() => {
+    if (!modal && taskOpener.current) {
+      taskOpener.current.focus({ preventScroll: true })
+      taskOpener.current = null
+    }
+  }, [modal])
   const [theme, mode] = useState(localStorage.theme || 'light')
   const [archiveProject, setArchiveProject] = useState('')
   const archiveDialog = useRef<HTMLDialogElement>(null)
   function showArchive(id: string) {
     setArchiveProject(id)
-    archiveDialog.current?.showModal()
+    if (!isWindows) archiveDialog.current?.showModal()
   }
+  React.useLayoutEffect(() => {
+    if (isWindows && archiveProject) archiveDialog.current?.showModal()
+  }, [archiveProject])
   const [ready, init] = useState(false)
   useEffect(() => {
     const unsubscribe = bridge.on((state) => store.setState({ state }))
@@ -1418,7 +1432,7 @@ function App() {
     stopSpeech()
     function close(e: KeyboardEvent) {
       if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented &&
-          !document.querySelector('dialog[open], :popover-open')) show(undefined)
+          !document.querySelector('dialog[open], :popover-open')) setModal(undefined)
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
@@ -1607,10 +1621,11 @@ function App() {
           current={modal.project}
           initial={modal.initial}
           draft={modal.draft}
-          close={() => show(undefined)}
+          close={() => setModal(undefined)}
           add={add}
           open={(id, p) => {
-            show(undefined)
+            taskOpener.current = null
+            setModal(undefined)
             choose(p, id)
           }}
         />

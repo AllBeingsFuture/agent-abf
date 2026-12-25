@@ -146,7 +146,8 @@ export function MemPalacePreferences({ state, project, call, onTask }: Props) {
       <div className="settingRow">
         <div>
           <h3>自动保存问答</h3>
-          <p>按当前项目或独立聊天分别保存用户消息和最终回复，可能包含敏感信息。不会保存工具输出。删除会话不会删除已存记忆。</p>
+          <p>{isWindows ? '按项目或独立聊天保存提问和最终回复，可能含隐私。删除会话后记忆仍保留'
+            : '按当前项目或独立聊天分别保存用户消息和最终回复，可能包含敏感信息。不会保存工具输出。删除会话不会删除已存记忆。'}</p>
         </div>
         <input
           type="checkbox"

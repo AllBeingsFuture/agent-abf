@@ -151,6 +151,16 @@ try {
   assert.match(await draft.inputValue(), /检查项目侧栏/)
   assert.match(await draft.inputValue(), /深色模式下可读/)
   assert.equal(await page.evaluate(async () => (await window.relay.call('state')).tasks.length), 1)
+  await draft.press('Escape')
+  await page.locator('.taskForm').waitFor({ state: 'detached' })
+  const title = '记忆范围'
+  await page.evaluate(data => window.relay.call('create', data), { project, agent: 'codex', title, text: '记住：示例偏好' })
+  await page.locator('.projectName').first().click()
+  const receipt = page.locator('.memoryReceipt', { hasText: '已保存至全局记忆' })
+  await receipt.waitFor()
+  await page.mouse.move(35, 50)
+  assert.ok(await receipt.evaluate(el => el.checkVisibility({ opacityProperty: true })))
+  await shot('memory-receipt')
   assert.deepEqual(errors, [])
   console.log('Windows memory menus, preferences, selection, editor, graph, selective import and offline sharing preview, task draft OK')
 } catch (e) {

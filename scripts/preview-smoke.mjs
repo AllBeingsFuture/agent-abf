@@ -55,7 +55,7 @@ try {
     let state
     do {
       state = await preview(id, 'state')
-      if (check(state)) return state
+      if (await check(state)) return state
       await delay(50)
     } while (Date.now() < stop)
     assert.fail('Preview did not reach ' + check + '\n' + JSON.stringify(state))
@@ -154,8 +154,9 @@ try {
   await page.getByText('AI 已开启').waitFor()
   await page.getByTitle('切换工作区视图').click()
   await page.locator('.actionMenu:popover-open').waitFor()
-  await until(second, () => true)
-  assert.equal((await visible()).length, 0)
+  // The popover toggle and native view update run after the renderer opens the menu.
+  await until(second, async () => (await visible()).length === 0)
+  assert.ok(await page.locator('.actionMenu:popover-open').isVisible())
   await page.keyboard.press('Escape')
   await page.locator('.detailhead').getByText('对话', { exact: true }).click()
   await page.locator('.composer textarea').fill('exercise preview bridge')

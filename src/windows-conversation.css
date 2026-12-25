@@ -19,9 +19,11 @@
   & .replyTurn:has(+ .turnFiles) { margin-bottom: 3px; }
   & :is(.userActions, .replyActions) { margin-top: 3px; }
   & .replyActions time { font-size: var(--win-caption); font-variant-numeric: tabular-nums; }
-  & .userActions button, & .replyActions button:not(.actionMenu *) { padding: 6px; }
+  & .userActions { max-width: 100%; flex-wrap: wrap; justify-content: end; }
+  & .userActions .memoryReceipt { overflow-wrap: anywhere; }
+  & .userActions > button, & .replyActions button:not(.actionMenu *) { padding: 6px; }
   @media (hover: hover) {
-    & .userTurn:not(:hover, :focus-within, :has(:popover-open)) > .userActions { opacity: 0; }
+    & .userTurn:not(:hover, :focus-within, :has(:popover-open)) > .userActions > button { opacity: 0; }
     & .replyTurn:has(+ .turnFiles:last-child) > .replyActions { opacity: 1; }
   }
   & .messages article {

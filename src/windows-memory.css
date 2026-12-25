@@ -45,7 +45,7 @@
 }
 
 /* Leave room for the first result on short, high-DPI laptop displays. */
-@media (max-height: 540px) {
+@media (max-height: 620px) {
   :root[data-platform='win32'] .settingsView .page:has(.memoryLibrary) {
     padding-top: 14px;
     & h1 { font-size: 22px; margin-bottom: 10px; }

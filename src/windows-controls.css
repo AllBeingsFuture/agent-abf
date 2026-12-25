@@ -91,10 +91,36 @@
   & .desktopBrand button:active, & .menuTrigger:active, & .taskTools button:enabled:active { background: var(--active); }
   & :is(.modal, .settingRow, .teamOverview, .usageBar, .turnTime) { font-variant-numeric: tabular-nums; }
   & .veil { background: var(--win-overlay); backdrop-filter: blur(4px); }
-  & .modal { border-radius: var(--win-dialog-radius); box-shadow: var(--win-dialog-shadow); }
-  & .modal h2 { font-size: var(--win-heading); font-weight: 600; line-height: 1.4; }
-  & .modal > .row:first-child button[title='关闭'] { width: 28px; height: 28px; border-radius: var(--win-item-radius); color: var(--grey); }
-  & .modal > .row:first-child button[title='关闭']:hover { background: var(--hover); color: var(--text); }
+  & :is(.modal, dialog:not(.imageEditor)) {
+    border-radius: var(--win-dialog-radius);
+    box-shadow: var(--win-dialog-shadow);
+    overscroll-behavior: contain;
+    & h2 { margin-block: 0; font-size: var(--win-heading); font-weight: 600; line-height: 1.4; }
+    & button:is([title='关闭'], [title='取消分支']) {
+      width: 28px; height: 28px; flex: none; padding: 0;
+      border-radius: var(--win-item-radius); color: var(--grey);
+      &:enabled:hover { background: var(--hover); color: var(--text); }
+    }
+  }
+  & dialog:not(.imageEditor) {
+    top: var(--titlebar-height);
+    max-height: calc(100dvh - var(--titlebar-height) - 32px);
+    padding: 20px 24px;
+    &::backdrop { background: var(--win-overlay); }
+  }
+  & dialog.sessionArchive {
+    max-height: min(75dvh, calc(100dvh - var(--titlebar-height) - 32px));
+    padding-block: 0 12px;
+    scroll-padding-top: 62px;
+    & .sessions { padding: 0; overflow: visible; }
+    & .sessions > .row:first-child {
+      position: sticky; top: 0; z-index: 1; background: var(--white);
+      margin: 0; padding-block: 16px 12px; border-bottom: 1px solid var(--thin);
+    }
+    & h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    & .sessionRow:last-child { border: 0; }
+    & .sessionRow button:focus-visible { outline-offset: -2px; }
+  }
   & :is(.modes, .desktopBrand, .taskTools, .detailhead) button > svg,
   & :is(.primary, .secondary):not(.send) > svg {
     width: var(--win-icon); height: var(--win-icon); stroke-width: 1.75; flex: none;
@@ -126,6 +152,7 @@
   & button:not(.modelName, .modelList button) { justify-content: flex-start; }
   & button[aria-pressed=true] { color: var(--text); background: var(--active); font-weight: 600; }
   & button:enabled:hover:not([aria-pressed=true]) { background: var(--hover); color: var(--text); }
+  & button:focus-visible { background: var(--hover); }
   & button:enabled:active { background: var(--active); }
   & button > svg { flex: none; width: var(--win-icon); height: var(--win-icon); stroke-width: 1.75; }
   & strong { padding: var(--win-inset) 10px 4px; font-size: var(--win-caption); font-weight: 500; }
@@ -170,6 +197,6 @@
   :root[data-platform='win32'] {
     & :is(button, input, select, textarea, summary):focus-visible, & .form .aselect:focus-within { outline: 2px solid Highlight; }
     & button[aria-pressed=true] { border-color: Highlight; }
-    & :is(.modal, [popover]) { outline: 1px solid CanvasText; }
+    & :is(.modal, dialog, [popover]) { outline: 1px solid CanvasText; }
   }
 }
