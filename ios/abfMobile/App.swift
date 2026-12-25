@@ -6,10 +6,22 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             Home().environmentObject(client)
-                .onChange(of: phase, initial: true) { _, state in
-                    if state != .inactive { client.foreground(state == .active) }
-                }
+                .onAppear { updatePhase(phase) }
+                .onChange(of: phase, perform: updatePhase)
         }
+    }
+
+    private func updatePhase(_ state: ScenePhase) {
+        if state != .inactive { client.foreground(state == .active) }
+    }
+}
+
+@ViewBuilder
+private func navigationContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    if #available(iOS 16, *) {
+        NavigationStack(root: content)
+    } else {
+        NavigationView(content: content).navigationViewStyle(.stack)
     }
 }
 
@@ -21,7 +33,7 @@ struct Home: View {
     @State private var remove = false
 
     var body: some View {
-        NavigationStack {
+        navigationContainer {
             VStack(spacing: 0) {
                 HStack {
                     Circle().fill(client.online ? .green : .secondary).frame(width: 8, height: 8)
@@ -47,8 +59,7 @@ struct Home: View {
                 }
                 if !client.paired { pairing }
                 else if !client.online {
-                    ContentUnavailableView("电脑离线", systemImage: "desktopcomputer.trianglebadge.exclamationmark",
-                        description: Text("请确认 Mac 已唤醒并运行 abf。如果电脑已撤销授权，请解除配对后重新扫码。"))
+                    offline
                 } else if client.taskID != nil {
                     if let detail = client.detail { Conversation(detail: detail).id(detail.task.id) }
                     else { ProgressView().frame(maxHeight: .infinity) }
@@ -75,8 +86,8 @@ struct Home: View {
             .navigationTitle(client.detail?.task.title ?? client.projects.first(where: { $0.id == client.projectID })?.name ?? "abf")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if client.projectID != nil {
-                    ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if client.projectID != nil {
                         Button {
                             if client.taskID != nil { client.selectTask(nil) } else { client.selectProject(nil) }
                         } label: { Label("返回", systemImage: "chevron.left") }
@@ -87,7 +98,7 @@ struct Home: View {
                 Button("解除配对", role: .destructive) { client.unpair() }
             }
             .sheet(isPresented: $scanning) {
-                NavigationStack {
+                navigationContainer {
                     Scanner { text in
                         scanning = false
                         guard let text else { client.notice = "相机不可用。请在系统设置中允许 abf 使用相机。"; return }
@@ -100,17 +111,35 @@ struct Home: View {
         }
     }
 
+    @ViewBuilder private var offline: some View {
+        let hint = Text("请确认 Mac 已唤醒并运行 abf。如果电脑已撤销授权，请解除配对后重新扫码。")
+        if #available(iOS 17, *) {
+            ContentUnavailableView("电脑离线", systemImage: "desktopcomputer.trianglebadge.exclamationmark", description: hint)
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(.secondary)
+                Text("电脑离线").font(.title2.bold())
+                hint.multilineTextAlignment(.center).foregroundStyle(.secondary)
+            }.padding(32).frame(maxHeight: .infinity)
+        }
+    }
+
     var pairing: some View {
         VStack(spacing: 20) {
-            Image(systemName: "iphone.and.arrow.forward").font(.system(size: 48)).foregroundStyle(.blue)
-            if !client.code.isEmpty {
+            Image(systemName: "iphone").font(.system(size: 48)).foregroundStyle(.blue)
+            if client.provisional {
+                ProgressView("Mac 已允许配对，正在验证设备…")
+                Text("请保持此页面打开，连接中断时会自动重试。")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("取消配对") { client.unpair() }
+            } else if !client.code.isEmpty {
                 Text("核对配对码").font(.title2.bold())
                 Text(client.code).monospacedDigit().font(.largeTitle.bold()).tracking(5)
                 Text("请在 Mac 上确认数字和授权范围一致。").foregroundStyle(.secondary)
                 Button("取消配对") { client.unpair() }
             } else if let value = invitation {
                 Text("确认中转服务").font(.title2.bold())
-                Text((try? value.auth.endpoint().host) ?? "").textSelection(.enabled).bold()
+                Text((try? value.auth.endpoint().host) ?? "").bold().textSelection(.enabled)
                 TextField("设备名称", text: $name).textFieldStyle(.roundedBorder)
                 Button("确认并连接") { invitation = nil; client.pair(value, name: name) }.buttonStyle(.borderedProminent)
                 Button("取消") { invitation = nil }
@@ -161,10 +190,28 @@ struct Composer: View {
     let creating: Bool
     var body: some View {
         let key = (creating ? "project:" : "task:") + scope
-        let text = client.drafts[key, default: ""]
+        let draft = Binding(get: { client.drafts[key] ?? "" }, set: { client.drafts[key] = $0 })
+        let text = draft.wrappedValue
+        let placeholder = creating ? "新建任务…" : "补充消息…"
         HStack(alignment: .bottom) {
-            TextField(creating ? "新建任务…" : "补充消息…", text: Binding(get: { client.drafts[key] ?? "" }, set: { client.drafts[key] = $0 }), axis: .vertical)
-                .lineLimit(1...6).textFieldStyle(.roundedBorder).disabled(client.writing)
+            Group {
+                if #available(iOS 16, *) {
+                    TextField(placeholder, text: draft, axis: .vertical)
+                        .lineLimit(1...6).textFieldStyle(.roundedBorder)
+                } else {
+                    TextEditor(text: draft)
+                        .frame(height: 72)
+                        .overlay(alignment: .topLeading) {
+                            if text.isEmpty {
+                                Text(placeholder).foregroundColor(Color(uiColor: .placeholderText))
+                                    .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(uiColor: .separator)))
+                        .accessibilityLabel(placeholder)
+                }
+            }.disabled(client.writing)
             Button(creating ? "创建" : "发送") {
                 client.request(creating ? "task.create" : "task.send",
                                [creating ? "projectId" : "taskId": scope, "text":text], draft: key)

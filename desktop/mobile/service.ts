@@ -175,7 +175,10 @@ export class MobileService {
         this.error = ''
         const auth = credential()
         const pairing: Pairing = this.pairing = { expiresAt: Date.now() + 120000 }
-        this.expiry = setTimeout(() => this.cancelPairing(), 120000)
+        this.expiry = setTimeout(() => {
+          this.error = '配对已超时，请重新添加设备。'
+          this.cancelPairing()
+        }, 120000)
         this.connect(auth, true)
         const qr = await QRCode.toDataURL(JSON.stringify({ v: 1, url: this.cfg.url, ...auth, expiresAt: pairing.expiresAt }),
           { width: 300, margin: 4 })
@@ -207,7 +210,7 @@ export class MobileService {
       ready: () => { this.attempts = 0; this.error = '' },
       peer: online => {
         if (!online) {
-          if (this.pairing) this.cancelPairing()
+          if (temporary) this.cancelPairing()
           else this.seen()
           return
         }
@@ -236,11 +239,16 @@ export class MobileService {
       closed: code => {
         this.host = undefined
         this.error = code === 'unauthorized' ? '注册令牌无效，请更新配置。' : '中转连接已断开。'
-        if (this.pairing) return this.cancelPairing()
-        if (this.cfg.enabled && this.cfg.device && code !== 'unauthorized') {
-          const delay = Math.min(30000, (750 + Math.random() * 500) * 2 ** Math.min(this.attempts++, 6))
-          this.retry = setTimeout(() => this.connect(this.cfg.device!), delay)
-        }
+        // A phone that saved the grant will retry in the permanent room until expiry.
+        const pending = this.pairing
+        const device = this.cfg.device ?? (pending?.saved ? pending.grant : undefined)
+        if (!device || !this.cfg.enabled || code === 'unauthorized') return this.cancelPairing()
+        if (pending) this.error = ''
+        const delay = Math.min(pending ? 5000 : 30000, (750 + Math.random() * 500) * 2 ** Math.min(this.attempts++, 6))
+        this.retry = setTimeout(() => {
+          if (pending && Date.now() >= pending.expiresAt) return
+          this.connect(device)
+        }, delay)
       },
     })
   }

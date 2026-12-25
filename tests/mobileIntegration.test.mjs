@@ -114,9 +114,23 @@ test('real local relay + isolated Engine: pair, task lifecycle, resync, restart 
   await local('approve',{code:'031426'})
   const grant = await temporary.receive()
   assert.equal(grant.type,'pair.grant')
+  // Drop the Mac's first connection to the permanent room after approval.
+  server.server.once('upgrade', (_request, socket) => socket.destroy())
   temporary.send({type:'pair.saved'})
   await until(()=>temporary.ws.readyState===WebSocket.CLOSED)
   await until(async () => (await local()).pairing?.approving && (await local()).connected)
+  assert.equal(saved.device,undefined)
+  // The phone can also lose connectivity before completing authentication.
+  const interrupted = new WebSocket(url)
+  const hello = new Promise(resolve => interrupted.on('message', raw => {
+    if (JSON.parse(raw).type === 'data') resolve()
+  }))
+  await once(interrupted,'open')
+  interrupted.send(JSON.stringify({v:1,type:'join',room:grant.room}))
+  await hello
+  interrupted.close()
+  await once(interrupted,'close')
+  assert.equal(saved.device,undefined)
   const client = await phone(url,grant)
   await until(async () => (await local()).authenticated)
   assert.equal((await client.call('projects.list',{})).data.projects[0].id,projectId)

@@ -87,13 +87,13 @@ export function MobileSettings({ projects }: { projects: Project[] }) {
               <button onClick={() => revoke(false)}>取消</button></> : <button onClick={() => revoke(true)}>撤销设备</button>}
           </div>
         </> : pairing ? <>
-          {pairing.name ? <>
+          {pairing.approving ? <p>{connected ? '正在等待手机完成验证…' : '正在重新连接中转，请保持手机配对页面打开…'}</p> : pairing.name ? <>
             <p>{pairing.name} · 请核对手机上的六位数字</p>
             <strong className="mobileCode">{pairing.code}</strong>
             <p>{selected.map(p => p.name + (grants[p.id] === 'control' ? '（控制）' : '（仅查看）')).join('、')}</p>
             {state.limit === 'agent-full-access' && <p>可控制项目中的手机新任务具有完全访问权限。</p>}
           </> : connected && pairing.qr ? <img width="240" alt="用 abf 手机端扫码配对" src={pairing.qr} /> : <p>正在注册临时房间…</p>}
-          <p>{pairing.approving ? '正在等待手机保存并重新认证…' : '剩余 ' + Math.max(0, Math.ceil((pairing.expiresAt - Date.now()) / 1000)) + ' 秒'}</p>
+          <p>剩余 {Math.max(0, Math.ceil((pairing.expiresAt - Date.now()) / 1000))} 秒</p>
           <div className="notificationActions">
             {pairing.code && !pairing.approving && <button onClick={() => run('approve', { code: pairing.code })}>核对一致，允许配对</button>}
             {!pairing.code && <button onClick={() => run('pair')}>刷新二维码</button>}

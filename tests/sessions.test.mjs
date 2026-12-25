@@ -79,11 +79,12 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
     const t = engine.create(project, 'codex', 'existing', '', 'worker', {
       codexMode: 'agent-full-access', workerRules: '仅部署到测试服务器',
     })
-    Object.assign(t, { session: 'test', cwd: dir, phase: 'review' })
+    const oldVersion = mode === 'resume-only' ? undefined : 1
+    Object.assign(t, { session: 'test', cwd: dir, phase: 'review', sessionPolicyVersion: oldVersion })
     const id = t.id
     // Connecting for settings must not mark an unsent legacy update as delivered.
     await engine.connect(t, true)
-    assert.equal(t.sessionPolicyVersion, undefined)
+    assert.equal(t.sessionPolicyVersion, oldVersion)
     engine.release(id)
     async function send(text) {
       await engine.command('send', { id, text })
@@ -108,6 +109,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
     const policies = mode === 'modern' ? starts.map(r => r.params.systemPrompt.content[0].text) : [texts[0]]
     for (const policy of policies) {
       assert.match(policy, /already authorized SSH, remote deployment, publishing/)
+      assert.match(policy, /commit the requested changes and push to the same head without separate confirmation/)
       assert.match(policy, /仅部署到测试服务器/)
       assert.doesNotMatch(policy, /Work only in the current directory|No other publishing/)
     }
