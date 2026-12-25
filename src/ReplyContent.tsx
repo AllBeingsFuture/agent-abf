@@ -1,9 +1,41 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, CircleAlert, Copy } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { mediaKind, replyFileAction, replyTarget } from '../desktop/replyLinks'
 
 const OpenLink = createContext<((href: string) => void) | null>(null)
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const pre = useRef<HTMLPreElement>(null)
+  const [result, setResult] = useState<'copied' | 'failed'>()
+  useEffect(() => {
+    if (!result) return
+    const timer = window.setTimeout(() => setResult(undefined), 1800)
+    return () => window.clearTimeout(timer)
+  }, [result])
+
+  async function copy() {
+    const text = pre.current?.querySelector('code')?.textContent
+    if (!text) return
+    try {
+      // Markdown adds one trailing newline to nonempty code blocks.
+      await navigator.clipboard.writeText(text.replace(/\n$/, ''))
+      setResult('copied')
+    } catch {
+      setResult('failed')
+    }
+  }
+
+  const label = result === 'copied' ? '已复制代码' : result === 'failed' ? '无法复制，请手动选择文本。' : '复制代码'
+  const Icon = result === 'copied' ? Check : result === 'failed' ? CircleAlert : Copy
+  return <pre className="replyCode" ref={pre}>
+    {children}
+    <button type="button" title={label} aria-label={label} data-result={result} onClick={copy}>
+      <Icon size={14} />
+    </button>
+  </pre>
+}
 
 function Link({ href, children, image }: { href?: string; children: ReactNode; image?: boolean }) {
   const open = useContext(OpenLink)
@@ -24,6 +56,7 @@ function Link({ href, children, image }: { href?: string; children: ReactNode; i
 export default function ReplyContent({ text, openLink }: { text: string; openLink: (href: string) => void }) {
   return <OpenLink value={openLink}>
     <Markdown remarkPlugins={[remarkGfm]} urlTransform={url => replyTarget(url) ? url : ''} components={{
+      pre: CodeBlock,
       // Let the user open an image explicitly, without fetching remote content.
       img: ({ src, alt }) => <Link image href={typeof src === 'string' ? src : undefined}>{alt || '查看图片'}</Link>,
       a: ({ href, children }) => <Link href={href}>{children}</Link>,
