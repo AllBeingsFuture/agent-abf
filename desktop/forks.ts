@@ -31,9 +31,23 @@ export function recentConversation(t: Task, index = t.messages.length - 1) {
 
 // A full V2 fork carries the visible conversation, including inherited
 // dialogue on nested forks. Keep local tool output and host credentials out.
-export function agentConversation(t: Task) {
-  const messages = t.messages.filter(m => m.role === 'user' || m.role === 'agent')
-  return [t.forkContext, ...messages.map(m => m.role + ' ' + browserReply(m).text)].filter(Boolean).join('\n')
+export function agentConversation(t: Task, tasks: Task[], end = t.messages.length) {
+  const history: string[] = []
+  // Follow only full forks, and never include a parent's later turns on a nested follow-up.
+  while (true) {
+    const messages = t.messages.slice(0, end).filter(m => m.role === 'user' || m.role === 'agent')
+    history.unshift(messages.map(m => m.role + ' ' + browserReply(m).text).join('\n'))
+    if (t.forkContext) {
+      history.unshift(t.forkContext)
+      break
+    }
+    if (!t.agentFork || !t.parent) break
+    const parent = tasks.find(c => c.id === t.parent)
+    if (!parent) break
+    end = t.agentFork.end
+    t = parent
+  }
+  return history.filter(Boolean).join('\n')
 }
 
 export async function forkOptions({ task: t, project }: Source, index: number) {

@@ -23,6 +23,7 @@ export type LiveCompactStatus = { unavailable: string } | {
 export type ProjectGroup = { id: string; name: string; projects: string[]; revision: number }
 export type Workflow = {
   channel?: string
+  // A nested member inherits an unset route. An empty string explicitly selects local Codex.
   workerChannel?: string
   codexMode?: import('./permissions.js').CodexMode
   planner?: string
@@ -41,6 +42,16 @@ export type Workflow = {
   autoConflict?: boolean
   maxFixes?: number
 }
+export function workerChannelFor(task: Task, tasks: Task[]) {
+  if (!task.agentPath && task.parent) return task.workflow?.workerChannel ?? task.workflow?.channel
+  while (task.parent && task.workflow?.workerChannel == null) {
+    const parent = tasks.find(t => t.id === task.parent)
+    if (!parent) break
+    task = parent
+  }
+  return task.workflow?.workerChannel
+}
+
 export type Project = {
   githubIntake?: import('./githubIntakeTypes.js').IntakeOptions
   hiddenBranches?: string[]
@@ -117,6 +128,10 @@ export type Task = {
   teamTemplate?: boolean
   auto?: { work?: string; verifying?: boolean; maxWorkers?: number }
   agentPath?: string
+  // Parent history boundary for a full fork, and its source session until first connection.
+  agentFork?: { end: number; session?: string }
+  agentRole?: { name: string; instructions?: string }
+  spawnSettings?: { model?: string; effort?: string }
   teamBase?: string
   teamRoot?: string
   sharedWorkspace?: boolean

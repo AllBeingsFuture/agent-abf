@@ -1,6 +1,7 @@
 import { parse } from 'smol-toml'
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import type { LocalCli } from './shared.js'
@@ -147,31 +148,92 @@ function query(file: string, args: string[], path: string, cwd: string) {
 }
 
 type CodexProfile = { model?: string; model_provider?: string }
+type AgentLimits = {
+  maxWorkers?: number
+  waitTimeout?: { min: number; max: number; default: number }
+}
+type AgentConfig = {
+  agents?: { max_concurrent_threads_per_session?: number }
+  features?: { multi_agent_v2?: {
+    max_concurrent_threads_per_session?: number
+    min_wait_timeout_ms?: number
+    default_wait_timeout_ms?: number
+    max_wait_timeout_ms?: number
+  } }
+}
 
-export function codexPreferences(home = homedir(), env = process.env) {
+function configFile(home = homedir(), env = process.env) {
+  return join(env.CODEX_HOME || join(home, '.codex'), 'config.toml')
+}
+
+function agentLimits(config: AgentConfig) {
+  const v2 = config.features?.multi_agent_v2
+  const threads = v2?.max_concurrent_threads_per_session
+  const workers = config.agents?.max_concurrent_threads_per_session
+  for (const n of [threads, workers]) {
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 1)) return
+  }
+  const min = v2?.min_wait_timeout_ms ?? 10_000
+  const max = v2?.max_wait_timeout_ms ?? 3_600_000
+  const timeout = v2?.default_wait_timeout_ms ?? 30_000
+  if (![min, timeout, max].every(Number.isSafeInteger) || min < 0 || min > timeout ||
+      timeout > max || max > 3_600_000) return
+  // V2 counts the root in the feature override, but not in [agents].
+  return {
+    maxWorkers: threads === undefined ? workers : threads - 1,
+    waitTimeout: { min, max, default: timeout },
+  }
+}
+
+export function codexPreferences(home = homedir(), env = process.env):
+    AgentLimits & { model?: string; skipsOpenAILogin?: boolean } {
   try {
-    const file = join(env.CODEX_HOME || join(home, '.codex'), 'config.toml')
-    const config = parse(readFileSync(file, 'utf8')) as CodexProfile & {
+    const config = parse(readFileSync(configFile(home, env), 'utf8')) as CodexProfile & AgentConfig & {
       profile?: string
       profiles?: Record<string, CodexProfile>
-      agents?: { max_concurrent_threads_per_session?: number }
-      features?: { multi_agent_v2?: { max_concurrent_threads_per_session?: number } }
       model_providers?: Record<string, { requires_openai_auth?: boolean }>
     }
     const profile = config.profile ? config.profiles?.[config.profile] : undefined
     const model = profile?.model ?? config.model
     const id = profile?.model_provider ?? config.model_provider
-    // Codex V2 counts the root in the feature override, but not in [agents].
-    const threads = config.features?.multi_agent_v2?.max_concurrent_threads_per_session
-    const workers = threads === undefined ? config.agents?.max_concurrent_threads_per_session : threads - 1
     return {
-      maxWorkers: workers !== undefined && Number.isSafeInteger(workers) && workers >= 0 ? workers : undefined,
+      ...agentLimits(config),
       model: typeof model === 'string' ? model.trim() : undefined,
       skipsOpenAILogin: typeof id === 'string' && id !== 'openai' &&
         config.model_providers?.[id]?.requires_openai_auth === false,
     }
   } catch {
     return {}
+  }
+}
+
+// Coalesce simultaneous tool calls. Only read and parse TOML after a change,
+// keeping the last valid limits while an editor is writing an invalid file.
+export class CodexAgentLimits {
+  current: AgentLimits = codexPreferences()
+  private revision?: string
+  private pending?: Promise<void>
+
+  refresh() {
+    return this.pending ??= this.reload().finally(() => { this.pending = undefined })
+  }
+
+  private async reload() {
+    const file = configFile()
+    try {
+      const info = await stat(file, { bigint: true })
+      const revision = [file, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+      if (revision === this.revision) return
+      const source = await readFile(file, 'utf8')
+      this.revision = revision
+      const limits = agentLimits(parse(source) as AgentConfig)
+      if (limits) this.current = limits
+    } catch (error: any) {
+      if (error.code === 'ENOENT') {
+        this.current = {}
+        this.revision = undefined
+      }
+    }
   }
 }
 

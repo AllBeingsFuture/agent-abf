@@ -23,6 +23,7 @@ export async function launch(dir, env = {}, args = [], { notifications = false, 
     const output = file.replace(/\.(c?)ts$/, '.$1js')
     cpSync(join('build', output), join(root, 'build', output))
   }
+  cpSync('build/codex_agents.wasm', join(root, 'build/codex_agents.wasm'))
   if (process.platform === 'win32') cpSync('build/abf-job.exe', join(root, 'build/abf-job.exe'))
   for (const name of ['qrcode', 'ws', 'smol-toml', 'toml-eslint-parser', 'jsonc-parser', 'diff', 'ignore', 'fflate', 'saxes', 'rtf-parser', 'unpdf', 'selfsigned', '@agentclientprotocol/sdk', 'codex-live-compact'])
     if (!existsSync(join(root, 'node_modules', name))) symlinkSync(resolve('node_modules', name), join(root, 'node_modules', name), process.platform === 'win32' ? 'junction' : 'dir')

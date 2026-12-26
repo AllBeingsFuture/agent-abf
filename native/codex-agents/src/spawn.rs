@@ -13,6 +13,10 @@ pub struct SpawnAgentArgs {
     pub message: String,
     pub task_name: String,
     pub agent_type: Option<String>,
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+    // abf can run a role through a separately selected ACP provider.
+    pub worker_provider: Option<String>,
     pub fork_turns: Option<String>,
     pub fork_context: Option<bool>,
 }

@@ -27,6 +27,14 @@ export function supportsCodexModeSwitch(t: Task) {
   return t.agent === 'codex' && t.role === 'worker' && !t.parent && !t.scheduleId
 }
 
+export function readOnlyTeam(root: Task) {
+  return !!root.auto && root.agent === 'codex' && initialCodexMode(root) === 'read-only'
+}
+
+export function canWakeWorker(root: Task, target: Task) {
+  return !readOnlyTeam(root) || (target.agent === 'codex' && initialCodexMode(target) === 'read-only')
+}
+
 export function readMode(mode: SessionControl) {
   return ['read-only', 'plan', 'read'].find(id => mode.options.some(o => o.id === id))
 }

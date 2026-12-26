@@ -29,8 +29,15 @@ input.on('line', line => {
     active.delete(id)
     let body
     try { body = JSON.parse(response) } catch { body = { error: 'Collaboration session ended.' } }
+    // Keep the V2 wait result independent of any mail that could not be
+    // delivered through ACP while the model was blocked on this tool.
+    let mail: string[] = []
+    if (params?.name === 'wait_agent' && Array.isArray(body.result?.messages)) {
+      mail = body.result.messages
+      delete body.result.messages
+    }
     const text = body.error ?? (typeof body.result === 'string' ? body.result : JSON.stringify(body.result))
-    send({ result: { isError: !!body.error, content: [{ type: 'text', text }] } })
+    send({ result: { isError: !!body.error, content: [text, ...mail].map(text => ({ type: 'text', text })) } })
   })
   socket.write(JSON.stringify({ token: process.env.ABF_TEAM_TOKEN, name: params?.name, args: params?.arguments ?? {} }) + '\n')
 })

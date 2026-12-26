@@ -2,6 +2,7 @@ import { isWindows, metaGap } from './platform'
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { phases, type State, type Task } from '../desktop/shared'
+import { readOnlyTeam } from '../desktop/permissions'
 import { ChannelSelect } from './Channels'
 import './team.css'
 
@@ -15,7 +16,9 @@ export function Team({ t, state, call }: {
 }) {
   const [adding, setAdding] = useState(false)
   const [brief, setBrief] = useState('')
-  const [agent, choose] = useState(() => state.agents.find(a => a.id === t.workflow?.executor)?.id ?? t.agent)
+  const [selected, choose] = useState(() => state.agents.find(a => a.id === t.workflow?.executor)?.id ?? t.agent)
+  const codexOnly = readOnlyTeam(t)
+  const agent = codexOnly ? 'codex' : selected
   const [saving, save] = useState(false)
   const [channel, selectChannel] = useState<string>()
   const lead = t
@@ -52,9 +55,9 @@ export function Team({ t, state, call }: {
     {canAdd && <button className="teamAdd" onClick={() => setAdding(!adding)}>
       <Plus size={14}/>{adding ? '取消添加' : '添加成员'}</button>}
     {canAdd && adding && <div className="teamForm">
-      <select aria-label="新成员" value={agent} onChange={e => choose(e.target.value)}>
+      {codexOnly ? <span>Codex（只读）</span> : <select aria-label="新成员" value={agent} onChange={e => choose(e.target.value)}>
         {state.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
+      </select>}
       {agent === 'codex' && <ChannelSelect label="新成员渠道" channels={state.codexChannels}
         value={channel ?? t.workflow?.workerChannel} change={selectChannel} />}
       <input autoFocus placeholder="分配一个新任务…" maxLength={24000} value={brief} onChange={e=>setBrief(e.target.value)}/>

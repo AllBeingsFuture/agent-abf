@@ -5,6 +5,8 @@ const send = (p) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...p }
 const result = (id, result) => send({ id, result })
 const resumeOnly = process.argv.includes('resume-only')
 const steering = process.argv.includes('--steering')
+const canFork = process.argv.includes('--fork')
+let sessionId = 'test'
 let activePrompt, heldPrompt
 let waiting, loaded, previewStep, forms, question
 let repeatFailure = false, cancelAfterQuestion = false
@@ -12,13 +14,20 @@ let cursorClient, previousMessage, turn = 0, rewindMode
 const cursorMessages = new Map()
 const settings = { model: '6.3 Astra', effort: 'medium' }
 if (process.argv.includes('--modes')) settings.mode = 'write'
+const codexModes = process.argv.includes('--codex-modes')
+if (codexModes) settings.mode = process.env.INITIAL_AGENT_MODE || 'agent'
+const modes = codexModes ? ['agent', 'workspace-write', 'read-only'] : ['plan', 'write']
+if (process.argv.includes('--record-channel')) {
+  const baseUrl = JSON.parse(process.env.CODEX_CONFIG || '{}').model_providers?.abf_relay?.base_url
+  appendFileSync(process.argv[3], JSON.stringify({ method: 'fixture/channel', baseUrl }) + '\n')
+}
 function configOptions() {
   const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
   if (settings.model === '6.3 Astra') efforts.push('persistent')
   if (!efforts.includes(settings.effort)) settings.effort = 'medium'
   return Object.entries(settings).map(([id, currentValue]) => ({
     id, name: id, type: 'select', currentValue, category: id === 'effort' ? 'thought_level' : id,
-    options: (id === 'mode' ? ['plan', 'write'] : id === 'model' ? ['6.3 Astra', 'Fast'] : efforts)
+    options: (id === 'mode' ? modes : id === 'model' ? ['6.3 Astra', 'Fast'] : efforts)
       .map(value => ({ value, name: value })),
   }))
 }
@@ -27,7 +36,7 @@ function finish(id, text, usage) {
     send({
       method: 'session/update',
       params: {
-        sessionId: 'test',
+        sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: token } },
       },
     })
@@ -47,16 +56,21 @@ for await (const line of createInterface({ input: process.stdin })) {
       ] : [],
       _meta: steering ? { steering: { supported: true } } : undefined,
       agentCapabilities: { loadSession: !resumeOnly, sessionCapabilities: resumeOnly ? { resume: {} } :
-        process.argv[4] === 'modern' ? { systemPrompt: {} } : {}, promptCapabilities: { image: true } },
+        process.argv[4] === 'modern' ? { systemPrompt: {}, ...(canFork && { fork: {} }) } : {}, promptCapabilities: { image: true } },
       agentInfo: { name: 'Local fixture', version: '1' },
     })
   else if (method === 'authenticate' && process.argv.includes('--login')) {
     appendFileSync(process.argv[3], JSON.stringify(params) + '\n')
     result(id, {})
   }
+  else if (method === 'session/fork' && canFork) {
+    sessionId = params.sessionId + '-fork'
+    result(id, { sessionId, configOptions: configOptions() })
+  }
   else if (method === 'session/new' || method === 'session/load' || method === 'session/resume') {
     if (method === 'session/load' && resumeOnly) throw Error('agent only supports resume')
     loaded = method !== 'session/new' && params.sessionId === 'test'
+    if (canFork && params.sessionId) sessionId = params.sessionId
     send({ method: 'session/update', params: { sessionId: 'test', update: {
       sessionUpdate: 'available_commands_update', availableCommands: [
         { name: 'tests', description: '列出测试', input: { hint: '文件' } },
@@ -64,7 +78,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         { name: 'bad\nname', description: 'invalid' },
       ],
     } } })
-    result(id, { sessionId: 'test', configOptions: configOptions() })
+    result(id, { sessionId, configOptions: configOptions() })
   }
   else if (method === 'session/set_config_option') {
     settings[params.configId] = params.value

@@ -10,6 +10,9 @@ type Output = {
   result: string | Record<string, unknown>
   path: string
   provider?: string
+  worker_provider?: string
+  model?: string
+  reasoning_effort?: string
   message: string
   content: string
   full: boolean
@@ -32,7 +35,8 @@ function controller() {
   return instance
 }
 
-export function dispatchAgentTool(caller: Task, team: Task[], limit: number, name: string, args: unknown, outcome?: WaitOutcome) {
+export function dispatchAgentTool(caller: Task, team: Task[], limit: number, name: string, args: unknown,
+  outcome?: WaitOutcome, timeouts?: { min: number; max: number; default: number }) {
   const agents = team.map(t => {
     const busy = ['queued', 'waiting', 'running', 'team'].includes(t.phase) || !!t.teamInbox?.some(m => !m.passive)
     const includeResult = name === 'list_agents' || name === 'interrupt_agent'
@@ -41,7 +45,7 @@ export function dispatchAgentTool(caller: Task, team: Task[], limit: number, nam
       : { completed: includeResult ? t.messages?.findLast(m => m.role === 'agent')?.text ?? null : null }
     return { path: t.agentPath, busy, status }
   })
-  return invoke({ event: 'tool', caller: caller.agentPath, agents, limit, name, args, outcome })
+  return invoke({ event: 'tool', caller: caller.agentPath, agents, limit, name, args, outcome, timeouts })
 }
 
 export function agentCompletion(report: TeamReport) {
