@@ -17,7 +17,13 @@
 
 在「子任务执行者」中可以指定 Codex、Claude Code，或在本机检测到时为本次任务指定 Gemini CLI。也可以向主助手说明由谁负责哪些任务。跨提供商分派会将任务说明和继承的对话内容发送给相应的提供商。Codex 主助手处于只读模式时仅使用只读 Codex 成员。独立聊天开启自动编排后同样可以直接分派。
 
-成员完成一项工作就向直接派工者报告。主助手可在其他成员继续工作时检查报告、续派修复或中断不再需要的任务。普通消息不会启动空闲成员，续派任务会。等待期间可以补充要求。成员可以继续分工，所有层级共用并发名额。默认最多同时运行 3 个子成员，可通过 Codex 的 `[agents].max_concurrent_threads_per_session` 调整。名额不足时可卸载空闲成员的连接，保留其任务路径和报告。
+在 V2 中可以告诉主助手为某项任务指定角色、模型和思考强度。分派时可用 `agent_type` 选取 `default`、`explorer`、`worker` 或自定义角色，`worker_provider` 选择执行者。原有的 `agent_type` 提供商名称仍可使用。角色指定的模型和思考强度优先于单次分派的 `model` 和 `reasoning_effort`。没有单独指定时，执行模型优先使用项目设置，再读取 Codex 的 `[agents]` 默认配置。
+
+Codex 成员可使用用户配置和已信任项目中的自定义角色。abf 支持角色说明、开发者指令、模型和思考强度。角色要求的工具、技能或权限限制无法执行时，abf 会拒绝分派。更改角色配置后，新建团队即可生效。
+
+成员完成工作后向直接派工者报告。普通消息不会启动空闲成员，续派任务会。主助手通过 `interrupt_agent` 中断某名成员时，其下级仍可完成工作。界面上的停止和归档操作会同时停止下级。恢复成员会一并恢复其上级会话，已停止的任务不会自动执行。若有同名成员占用任务路径，请先归档占用者。
+
+所有层级共用并发名额，默认最多同时运行 3 个子成员。Codex 的 `[agents]` 下 `max_concurrent_threads_per_session` 只统计子成员，`[features.multi_agent_v2]` 下的同名设置优先生效，计入主助手。后者还可配置 `min_wait_timeout_ms`、`default_wait_timeout_ms` 和 `max_wait_timeout_ms`。更改这些设置会影响后续分派和等待。名额不足时可卸载空闲连接，已卸载的成员仍保留路径和报告，可以续派。
 
 手动勾选「分派前确认计划」及已经用旧流程分派的团队保留原有分工方式。已有独立分支的成员继续使用原工作区。
 
@@ -71,6 +77,8 @@
 
 `native/codex-agents` 取自 [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs)，保留 Apache-2.0 许可证和 NOTICE。Rust 模块适配了 `protocol/src/agent_path.rs`、`core/src/agent/registry.rs`、`core/src/tools/handlers/multi_agents_v2` 和结果回传等代码。主动分工提示来自 `prompts/src/model_messages/multi_agent.rs`。
 
-abf 将 Rust 编译为 WebAssembly，使用 `abf_team` 提供六个协作工具。会话、工作区、消息存储、等待唤醒和各提供商的 ACP 连接由 abf 管理。禁止调用 CLI 自带的子 Agent 工具。跨提供商的上下文继承使用可见对话文本和当前附件，无法复制提供商内部状态。
+abf 将 Rust 编译为 WebAssembly，使用 `abf_team` 提供六个协作工具。会话、工作区、消息存储、等待唤醒和各提供商的 ACP 连接由 abf 管理。禁止调用 CLI 自带的子 Agent 工具。
+
+`fork_turns=all` 默认继承上下文。同渠道、同权限的 Codex 成员在适配器支持时通过 `session/fork` 继承原生会话历史，包括工具结果。跨渠道、跨提供商或适配器不支持分叉时，继承可见对话文本和当前附件。设置 `fork_turns=none` 可独立启动，不继承父会话。
 
 常规构建直接使用仓库内的 WebAssembly 文件。修改 Rust 源码后，使用支持 Rust 2024 的工具链，执行 `rustup target add wasm32-unknown-unknown` 和 `npm run build:agents` 重新生成模块，再运行 `npm run build`。

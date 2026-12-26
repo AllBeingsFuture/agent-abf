@@ -8,7 +8,7 @@ import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
 import {
-  chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, supportsCodexModeSwitch, type CodexMode,
+  chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, readOnlyTeam, supportsCodexModeSwitch, type CodexMode,
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
@@ -84,6 +84,7 @@ import {
   archivedBranches,
   memoryScope,
   validateQuotes,
+  workerChannelFor,
   type Agent,
   type State,
   type Task,
@@ -346,13 +347,18 @@ function NewTask({
   const archivedBase = store(s => repo && configured.baseBranch &&
     archivedBranches(repo, s.state.tasks).has(configured.baseBranch))
   // Override the saved default for this task only, so restoring the session brings it back.
-  const workflow = archivedBase ? { ...configured, baseBranch: '' } : configured
+  const defaults = archivedBase ? { ...configured, baseBranch: '' } : configured
+  const codexMode = defaults.codexMode ?? defaultTaskMode
+  const agent = (multi ? defaults.planner : defaults.executor) || 'codex'
+  const codexOnly = auto && agent === 'codex' && codexMode === 'read-only'
+  const workflow = codexOnly && defaults.executor && defaults.executor !== 'codex'
+    ? { ...defaults, executor: 'codex', model: '' } : defaults
   function update(values: WorkflowOptions) {
-    configure({ ...options, [id]: { ...workflow, ...values } })
+    // Preserve the previous executor when switching out of read-only before submitting.
+    const source = values.model == null ? defaults : workflow
+    configure({ ...options, [id]: { ...source, ...values } })
   }
-  const codexMode = workflow.codexMode ?? defaultTaskMode
-  const agent = (multi ? workflow.planner : workflow.executor) || 'codex'
-  const canUseGemini = auto && !manual && geminiDetected && !(agent === 'codex' && codexMode === 'read-only')
+  const canUseGemini = auto && !manual && geminiDetected && !codexOnly
   const useGemini = canUseGemini && geminiWorker
   const usesCodex = useGemini ? agent === 'codex' : template ? template.some(item => item.agent === 'codex') || manual
     : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
@@ -452,7 +458,8 @@ function NewTask({
             <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
           </label>}
           {!template && <label>{auto ? '子任务执行者' : '执行任务'}
-            {multi ? <select value={useGemini ? 'gemini' : workflow.executor || ''} onChange={e => {
+            {codexOnly ? <select disabled><option value="codex">Codex（只读）</option></select>
+              : multi ? <select value={useGemini ? 'gemini' : workflow.executor || ''} onChange={e => {
               chooseGemini(e.target.value === 'gemini')
               if (e.target.value !== 'gemini') update({ executor: e.target.value, model: '' })
             }}>
@@ -499,7 +506,8 @@ function NewTask({
 }
 function Plan({ t }: { t: Task }) {
   const channels = store(s => s.state.codexChannels)
-  const [steps, set] = useState<PlanStep[]>(t.steps || [])
+  const codexOnly = readOnlyTeam(t)
+  const [steps, set] = useState<PlanStep[]>(() => (t.steps || []).map(s => codexOnly ? { ...s, agent: 'codex' } : s))
   function edit(i: number, v: Partial<PlanStep>) {
     set(steps.map((s, k) => (k === i ? { ...s, ...v } : s)))
   }
@@ -514,7 +522,8 @@ function Plan({ t }: { t: Task }) {
               {i + 1}. {s.title}
             </strong>
             <span className="spacer" />
-            <AgentSelect label={'子任务助手 ' + (i + 1)} value={s.agent} set={(agent) => edit(i, { agent })} />
+            {codexOnly ? <span>Codex（只读）</span>
+              : <AgentSelect label={'子任务助手 ' + (i + 1)} value={s.agent} set={(agent) => edit(i, { agent })} />}
             {s.agent === 'codex' && <ChannelSelect label={'子任务渠道 ' + (i + 1)} channels={channels}
               value={s.channel ?? t.workflow?.workerChannel} change={channel => edit(i, { channel })} />}
           </div>
@@ -1087,7 +1096,8 @@ function Detail({
                   if (task) open(task)
                 }} />}
               <div className="composer" {...composerProps}>
-                <ChannelFields channels={state.codexChannels} workflow={t.workflow} main={t.agent === 'codex'}
+                <ChannelFields channels={state.codexChannels}
+                  workflow={{ ...t.workflow, workerChannel: workerChannelFor(t, state.tasks) }} main={t.agent === 'codex'}
                   workers={!!t.auto || t.role === 'lead'} session={!!t.session}
                   disabled={busy || unavailable || submitting || configuring || !!t.archived || !!t.folded}
                   update={value => void configure('switchChannel', 'workerChannel' in value

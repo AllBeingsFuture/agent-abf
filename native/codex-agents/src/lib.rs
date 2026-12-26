@@ -42,6 +42,14 @@ struct Invocation {
     name: String,
     args: Value,
     outcome: Option<WaitOutcome>,
+    timeouts: Option<WaitTimeouts>,
+}
+
+#[derive(Deserialize)]
+struct WaitTimeouts {
+    min: i64,
+    max: i64,
+    default: i64,
 }
 
 #[derive(Deserialize)]
@@ -107,14 +115,22 @@ fn handle_tool(request: Invocation) -> Result<Value, String> {
         name,
         args,
         outcome,
+        timeouts,
     } = request;
     if name == "wait_agent" {
         let args: WaitArgs = parse(args)?;
         let requested_timeout_ms = args.timeout_ms;
+        let bounds = timeouts.unwrap_or(WaitTimeouts {
+            min: 10_000,
+            max: 3_600_000,
+            default: 30_000,
+        });
         let timeout_ms = match requested_timeout_ms {
-            Some(ms) if ms > 3_600_000 => return Err("timeout_ms must be at most 3600000".into()),
-            Some(ms) => ms.max(10_000),
-            None => 30_000,
+            Some(ms) if ms > bounds.max => {
+                return Err(format!("timeout_ms must be at most {}", bounds.max));
+            }
+            Some(ms) => ms.max(bounds.min),
+            None => bounds.default,
         };
         return Ok(match outcome {
             Some(end) => {
@@ -164,10 +180,12 @@ fn handle_tool(request: Invocation) -> Result<Value, String> {
                 agent_id: Some(agents.len()),
                 agent_path: Some(task_name.clone()),
             });
-            Ok(
-                json!({"path": task_name, "full":full, "provider":args.agent_type,"message":message,
-                "result":{"task_name":task_name, "nickname":null}}),
-            )
+            Ok(json!({
+                "path": task_name, "full": full, "provider": args.agent_type,
+                "worker_provider": args.worker_provider, "message": message,
+                "model": args.model, "reasoning_effort": args.reasoning_effort,
+                "result": { "task_name": task_name }
+            }))
         }
         "list_agents" => {
             let args: ListAgentsArgs = parse(args)?;

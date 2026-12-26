@@ -64,6 +64,10 @@ function legacyModels(raw: unknown): SessionControl | undefined {
     return { kind: 'model', key: 'model', value: raw.currentModelId, options, legacy: true }
 }
 
+export function isSlashCommand(text: string) {
+  return /^\s*\/[\p{L}\p{N}_.:-]+(?:\s|$)/u.test(text)
+}
+
 export class Link {
   child: ChildProcessWithoutNullStreams
   readonly compact?: CompactRuntime
@@ -72,6 +76,8 @@ export class Link {
   diagnostic = ''
   closed = false
   load = false
+  forked = false
+  supportsFork = false
   private restoreMethod?: 'session/load' | 'session/resume'
   supportsImages = false
   supportsSteering = false
@@ -225,6 +231,7 @@ export class Link {
       await deadline(this.conn.agent.request('authenticate', { methodId: login }), 180000, '登录')
     }
     this.supportsSystemPrompt = !!info.agentCapabilities?.sessionCapabilities?.systemPrompt
+    this.supportsFork = this.provider === 'codex' && !!info.agentCapabilities?.sessionCapabilities?.fork
     this.restoreMethod = info.agentCapabilities?.loadSession ? 'session/load' :
       info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : undefined
     this.load = !!this.restoreMethod
@@ -239,7 +246,7 @@ export class Link {
       systemPrompt: this.supportsSystemPrompt,
     }
   }
-  async start(cwd: string, previous?: string, instructions = '', refreshInstructions = false) {
+  async start(cwd: string, previous?: string, instructions = '', refreshInstructions = false, forkFrom?: string) {
     if (previous && !this.restoreMethod)
       throw Error('此连接无法恢复。请新建会话或从之前的回复创建分支。')
     const server = this.compact?.server
@@ -262,18 +269,22 @@ export class Link {
     // Legacy adapters retain embedded defaults. Refresh them once when abf changes policy.
     this.firstPromptPrefix = !this.supportsSystemPrompt && (!previous || refreshInstructions) && instructions
       ? (previous ? prompts.policyUpdate : '') + instructions + '\n\n' : ''
-    const info:
-      | import('@agentclientprotocol/sdk/unstable').LoadSessionResponse
-      | import('@agentclientprotocol/sdk/unstable').NewSessionResponse = previous
-      ? await deadline(
-          this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').LoadSessionResponse>(
-            this.restoreMethod!,
-            { ...p, sessionId: previous },
-          ),
-          60000,
-          '恢复会话',
-        )
-      : await deadline(this.conn.agent.request('session/new', p), 60000, '创建会话')
+    type SessionInfo = import('@agentclientprotocol/sdk/unstable').LoadSessionResponse |
+      import('@agentclientprotocol/sdk/unstable').NewSessionResponse
+    let info: SessionInfo
+    if (previous) {
+      info = await deadline(this.conn.agent.request<SessionInfo>(
+        this.restoreMethod!, { ...p, sessionId: previous }), 60000, '恢复会话')
+    } else if (forkFrom && this.supportsFork) {
+      // Fork through the child's own adapter so it receives its own team bridge and instructions.
+      const fork = await deadline(this.conn.agent.request<import('@agentclientprotocol/sdk/unstable').ForkSessionResponse>(
+        'session/fork', { ...p, sessionId: forkFrom }), 60000, '分叉子会话')
+      if (!fork.sessionId || fork.sessionId === forkFrom) throw Error('适配器未创建独立子会话。')
+      this.forked = true
+      info = fork
+    } else {
+      info = await deadline(this.conn.agent.request('session/new', p), 60000, '创建会话')
+    }
     this.session = previous || ('sessionId' in info ? String(info.sessionId) : '')
     if (this.earlyCommands?.id === this.session && !this.closed) this.hooks.update(this.earlyCommands.update)
     this.earlyCommands = undefined
@@ -378,8 +389,7 @@ export class Link {
       // Resolve after model selection and fallback, never from a requested default.
       // Steering stays part of the current turn and slash commands keep their exact input.
       const model = this.modelControl?.value
-      const command = /^\s*\/[\p{L}\p{N}_.:-]+(?:\s|$)/u.test(text)
-      const instructions = model && !command ? this.hooks.turnInstructions?.(model) : undefined
+      const instructions = model && !isSlashCommand(text) ? this.hooks.turnInstructions?.(model) : undefined
       result = await this.conn.agent.request('session/prompt', this.prompt(this.firstPromptPrefix + text, images, instructions))
     } finally {
       state.team?.abort()

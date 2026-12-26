@@ -1,11 +1,9 @@
 import test from 'node:test'
+import { fixture, mcp, until, finishHeld } from './agentFixture.mjs'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { setTimeout as delay } from 'node:timers/promises'
 import { agentCompletion, AgentWaits, dispatchAgentTool } from '../build/codexAgents.js'
 import { Engine } from '../build/engine.js'
 import { git } from '../build/git.js'
@@ -53,63 +51,6 @@ test('only the addressed waiter wakes and cancelled waits release their subscrip
   assert.equal(waits.wake('second'), false)
   assert.equal(await waits.wait('first', 1, new AbortController().signal), 'TimedOut')
 })
-
-async function until(check) {
-  for (let i = 0; i < 500; i++) {
-    if (check()) return
-    await delay(10)
-  }
-  assert.fail(String(check))
-}
-
-function mcp(ctx, spec) {
-  const child = spawn(spec.command, spec.args, { env: {
-    ...process.env, ...Object.fromEntries(spec.env.map(v => [v.name, v.value])),
-  } })
-  const replies = new Map()
-  let id = 0
-  ctx.after(() => child.stdin.end())
-  createInterface({ input: child.stdout }).on('line', line => {
-    const reply = JSON.parse(line)
-    replies.get(reply.id)?.(reply.result)
-    replies.delete(reply.id)
-  })
-  return async (name, args = {}) => {
-    const { promise, resolve } = Promise.withResolvers()
-    replies.set(++id, resolve)
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n')
-    const result = await promise
-    const text = result.content[0].text
-    if (result.isError) throw Error(text)
-    return text ? JSON.parse(text) : ''
-  }
-}
-
-async function fixture(ctx, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'abf-v2-'))
-  const log = join(dir, 'requests')
-  const root = offline(dir, ['--record', log, 'modern', ...(options.text === 'steer-test' ? ['--steering'] : [])])
-  const path = join(dir, 'repo')
-  mkdirSync(path)
-  await git(path, 'init', '-b', 'main')
-  await git(path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
-    '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'start')
-  const e = new Engine(dir, root, process.execPath, () => {})
-  e.maxWorkers = 4
-  ctx.after(async () => {
-    e.shutdown()
-    await until(() => !e.jobs.size)
-    e.db.close()
-    await removeOffline(dir)
-  })
-  const project = await e.command('add', { path })
-  const id = await e.command('create', { project, agent: 'codex', auto: true, text: 'hold-test', ...options })
-  const lead = e.task(id)
-  // Wait for the prompt itself. The running phase also includes checkout setup.
-  await until(() => e.links.get(id)?.currentPrompt)
-  const call = mcp(ctx, e.links.get(id).team.spec())
-  return { e, lead, call, log, find: name => e.state.tasks.find(t => t.agentPath === '/root/' + name) }
-}
 
 test('ACP + MCP runs disjoint providers in one checkout, returns the first report and reuses its owner', { timeout: 15000 }, async ctx => {
   const { e, lead, call, find, log } = await fixture(ctx)
@@ -235,13 +176,51 @@ test('an idle provider unloads at capacity and a follow-up restores its original
   await call('spawn_agent', { task_name: 'two', message: 'next', fork_turns: 'none' })
   await call('wait_agent')
   assert.equal(e.hasLiveSession(one), false)
-  assert.equal((await call('list_agents', { path_prefix: 'one' })).agents[0].agent_status.completed, 'local result')
+  assert.deepEqual((await call('list_agents', { path_prefix: 'one' })).agents, [])
+  assert.deepEqual(await call('interrupt_agent', { target: 'one' }), { previous_status: 'not_found' })
+  await assert.rejects(call('spawn_agent', { task_name: 'one', message: 'duplicate' }), /already exists/)
   await call('followup_task', { target: 'one', message: 'finish' })
   assert.match((await call('wait_agent')).messages[0], /Sender: \/root\/one/)
   assert.equal(find('one').id, one.id)
   assert.equal(e.hasLiveSession(one), true)
+  assert.equal((await call('list_agents', { path_prefix: 'one' })).agents[0].agent_status.completed, 'local result')
   assert.equal(e.hasLiveSession(find('two')), false)
   assert.match(readFileSync(log, 'utf8'), /session\/load/)
+})
+
+test('waking an idle parent during a nested follow-up waits for a shared worker slot', { timeout: 15000 }, async ctx => {
+  const { e, call, find } = await fixture(ctx)
+  e.maxWorkers = 3
+  const spawn = (dispatch, task_name, message = 'hold-test') =>
+    dispatch('spawn_agent', { task_name, message, fork_turns: 'none' })
+  const prompting = task => e.links.get(task.id)?.currentPrompt
+  const running = () => e.state.tasks.filter(t => t.parent && e.jobs.has(t.id))
+
+  await spawn(call, 'owner')
+  const owner = find('owner')
+  await until(() => prompting(owner))
+  const parentCall = mcp(ctx, e.links.get(owner.id).team.spec())
+  await spawn(parentCall, 'leaf', 'review')
+  await parentCall('wait_agent')
+  finishHeld(e, owner)
+  await call('wait_agent')
+  assert.equal(owner.phase, 'review')
+
+  const leaf = find('owner/leaf')
+  await spawn(call, 'one')
+  await spawn(call, 'two')
+  await call('followup_task', { target: 'owner/leaf', message: 'hold-test' })
+  await until(() => [find('one'), find('two'), leaf].every(prompting))
+  const leafCall = mcp(ctx, e.links.get(leaf.id).team.spec())
+  await leafCall('send_message', { target: '/root/owner', message: 'status hold-test' })
+  assert.equal(running().length, e.maxWorkers)
+  assert.equal(e.jobs.has(owner.id), false)
+
+  finishHeld(e, find('one'))
+  await until(() => prompting(owner))
+  assert.equal(running().length, e.maxWorkers)
+  assert.equal(owner.phase, 'running')
+  assert.equal(leaf.phase, 'running')
 })
 
 test('automatic chats use the host tools without the legacy consent plan or JSON marker', async ctx => {
@@ -264,10 +243,6 @@ test('automatic chats use the host tools without the legacy consent plan or JSON
   assert.doesNotMatch(logText, /ABF_AUTO_/)
   assert.equal(lead.messages.at(-1).text, 'local result')
 })
-
-function finishHeld(e, task) {
-  e.links.get(task.id).child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: '_fixture/end' }) + '\n')
-}
 
 test('manual worker stop wakes a parent already waiting for the next result', { timeout: 10000 }, async ctx => {
   const { e, lead, call, find } = await fixture(ctx)

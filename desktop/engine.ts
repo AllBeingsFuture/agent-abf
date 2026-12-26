@@ -1,6 +1,7 @@
 import { withinLimit, type Limit } from './mobile/access.js'
+import { resolveWorker, roleInstructions } from './agentRoles.js'
 import { agentCompletion, AgentWaits, dispatchAgentTool } from './codexAgents.js'
-import { collaborationPolicy, withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, sessionPolicyVersion, teamMessage, verificationPrompt, workerPolicy, worktreePolicy } from './prompts.js'
+import { collaborationPolicy, forkAssignment, withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, sessionPolicyVersion, teamMessage, verificationPrompt, workerPolicy, workerProviders, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
 import { PromptBudget } from './promptContext.js'
 import { MemPalace } from './memPalace.js'
@@ -12,7 +13,7 @@ import { AgentActivity, updateToolEdits } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
-import { chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, supportsCodexModeSwitch } from './permissions.js'
+import { canWakeWorker, chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, readOnlyTeam, supportsCodexModeSwitch } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, validateSteps, assignment, boundedReport, teamResults } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
@@ -35,16 +36,19 @@ import { randomUUID } from 'node:crypto'
 import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
-import { Link, macPath, deadline, ToolInterruption } from './acp.js'
+import { Link, macPath, deadline, isSlashCommand, ToolInterruption } from './acp.js'
 import { compactSettings, compactStatus, compactTitle, freezeCompact } from './liveCompact.js'
-import { cliPath, codexPreferences, discover } from './discovery.js'
+import { cliPath, CodexAgentLimits, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
-import { archiveDays, archiveExpiry, archivedBranches, validateQuotes } from './shared.js'
+import { archiveDays, archiveExpiry, archivedBranches, validateQuotes, workerChannelFor } from './shared.js'
 import type { Workflow, State, Task, Phase, Project, Message, TeamReport, UserMessage, QueuedMessage, PlanStep } from './shared.js'
 
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
+// A follow-up can be queued while the interrupted turn is still unwinding.
+const interruptible = (t: Task) => active(t.phase) || t.phase === 'team' ||
+  !!(t.agentPath && t.phase === 'review' && t.teamInbox?.some(m => !m.passive))
 const independentTask = (t: Task) => !t.parent && !t.scheduleId
 // ACP requires an absolute launch directory. Never make the home folder or app data a writable chat root.
 const chatLaunchDir = process.platform === 'darwin' ? '/var/empty' : tmpdir()
@@ -63,7 +67,13 @@ function isAbfSource(cwd: string) {
 }
 
 type Submission = { item: UserMessage; draftVersion?: string }
-type LivePrompt = { link: Link; sending?: Promise<Error | undefined>; reports?: TeamReport[] }
+type LivePrompt = {
+  link: Link
+  sending?: Promise<Error | undefined>
+  reports?: TeamReport[]
+  steeringItem?: string
+  steeringReports?: Set<TeamReport>
+}
 type SentContext = { policy: string; memories: Set<string>; reports: WeakSet<TeamReport> }
 export class Engine {
   db: DatabaseSync
@@ -84,12 +94,16 @@ export class Engine {
     () => this.state.modelEnhancement?.enabled === true)
   links = new Map<string, Link>()
   private waits = new AgentWaits()
+  private pendingForks = new Map<string, () => void>()
   private reportsInPrompt = new WeakSet<TeamReport>()
   private livePrompts = new Map<string, LivePrompt>()
   private timelines = new WeakMap<Link, Timeline>()
   private sentContext = new WeakMap<Link, SentContext>()
   jobs = new Set<string>()
-  private readonly maxWorkers = codexPreferences().maxWorkers ?? 3
+  private readonly agentLimits = new CodexAgentLimits()
+  private workerOverride?: number
+  private get maxWorkers(): number { return this.workerOverride ?? this.agentLimits.current.maxWorkers ?? 3 }
+  private set maxWorkers(value: number | undefined) { this.workerOverride = value }
   private questions = new Map<string, (answer: AnswerResult) => void>()
   timer?: NodeJS.Timeout
   quitting = false
@@ -289,13 +303,15 @@ export class Engine {
     return t.workflow?.channel ? this.channels.get(t.workflow.channel) : undefined
   }
   private sessionInstructions(t: Task) {
-    const policy = t.agentPath ? collaborationPolicy(t.agentPath, this.providers(t), this.maxWorkers) : t.auto && prompts.autoPolicy
-    if (t.project === 'chat') return [prompts.chat, policy].filter(Boolean).join('\n\n')
+    const policy = t.agentPath ? collaborationPolicy(t.agentPath) : t.auto && prompts.autoPolicy
+    const roles = t.agentPath && roleInstructions(t, this.state)
+    if (t.project === 'chat') return [prompts.chat, roles, policy].filter(Boolean).join('\n\n')
     const roleRules = t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
     return [
       t.workflow?.rules && prompts.projectRules + t.workflow.rules,
       t.auto && !t.parent && t.workflow?.plannerRules && prompts.roleRules + t.workflow.plannerRules,
       roleRules && prompts.roleRules + roleRules,
+      roles,
       policy,
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
         prompts.scheduled,
@@ -310,30 +326,52 @@ export class Engine {
     const link = this.links.get(t.id)
     return !!link && !!link.session && link.session === t.session && !link.closed && !link.conn.signal.aborted
   }
+  private unloadedWorker(t: Task) {
+    return !!t.parent && !!t.agentPath && t.phase === 'review' && !this.hasLiveSession(t) && !interruptible(t)
+  }
+  private reserveWorkerSlot(t: Task) {
+    // Jobs reserve a slot before checkout. A control-only connection publishes
+    // its link before init. Count each worker once across both stages.
+    const occupied = roster(this.state, t).filter(c => {
+      if (!c.parent || c.id === t.id) return false
+      const link = this.links.get(c.id)
+      return this.jobs.has(c.id) || (link && !link.closed && !link.conn.signal.aborted)
+    })
+    const needed = occupied.length + 1 - this.maxWorkers
+    if (needed <= 0) return true
+    // A queued turn and its inbox already live on the task. After a limit
+    // reduction its previous session must not block other queued residents.
+    const idle = occupied.filter(c => this.hasLiveSession(c) && !this.jobs.has(c.id) && !this.busy.has(c.id) &&
+      (c.phase === 'queued' || (!active(c.phase) && !c.teamInbox?.some(m => !m.passive))))
+      .sort((a, b) => Number(a.phase === 'queued') - Number(b.phase === 'queued') || a.updated - b.updated)
+    if (idle.length < needed) return false
+    // A limit reduction can require several evictions. Keep the paths and
+    // saved sessions so follow-ups can reload the same workers.
+    for (const c of idle.slice(0, needed)) this.release(c.id)
+    return true
+  }
   async connect(t: Task, configuring = false) {
+    if ((t.agentPath || t.auto) && (configuring || !t.parent)) {
+      await this.agentLimits.refresh()
+      if (this.quitting || t.archived || (!configuring && !active(t.phase))) throw Error('已取消')
+    }
     const old = this.links.get(t.id)
     if (old?.session && !old.closed && !old.conn.signal.aborted) return old
     old?.close()
     // Established abf teams and explicitly confirmed plans keep their own protocol.
     // Select the runtime before session/new, including connections made to configure a blank task.
     if (t.auto && !t.manual && !t.parent && !t.teamLog && !t.steps) t.agentPath = '/root'
-    if (t.agentPath && t.parent) {
-      // As in Codex V2 residency, unload an idle session only when a new one
-      // needs its slot. Its path and reports survive for future follow-ups.
-      const resident = roster(this.state, t).filter(c => c.parent && c.id !== t.id && this.hasLiveSession(c))
-      if (resident.length >= this.maxWorkers) {
-        const idle = resident.filter(c => c.phase === 'review' && !this.jobs.has(c.id) &&
-          !this.busy.has(c.id) && !c.teamInbox?.some(m => !m.passive))
-          .sort((a, b) => a.updated - b.updated)[0]
-        if (idle) this.release(idle.id)
-      }
-    }
+    if (t.agentPath && t.parent && !this.jobs.has(t.id) && !this.reserveWorkerSlot(t))
+      throw Error('子助手并发名额不足。')
     const activity = new AgentActivity(t)
     delete t.rewindPoints
     const timeline = rewindable(t) ? new Timeline(t) : undefined
     let lastMessageId: string | undefined
     let lastCompactRead = 0
     const cwd = t.project === 'chat' ? chatLaunchDir : t.cwd
+    const childMode = t.agentPath && t.parent && t.agent === 'codex'
+      ? (t.workflow?.codexMode === 'read-only' || readOnlyTeam(this.task(t.teamRoot ?? t.parent))
+        ? 'read-only' : initialCodexMode(t)) : undefined
     const link = new Link(
       t.agentPath && t.agent === 'gemini' ? { id: 'gemini', name: 'Gemini CLI' } : this.agent(t.agent),
       cwd,
@@ -342,7 +380,8 @@ export class Engine {
       {
         cursors: !!timeline,
         team: t.agentPath ? async (name, args, signal) => {
-          if (this.links.get(t.id) !== link || this.quitting || t.archived || t.phase !== 'running' || !this.jobs.has(t.id))
+          await this.agentLimits.refresh()
+          if (signal.aborted || this.links.get(t.id) !== link || this.quitting || t.archived || t.phase !== 'running' || !this.jobs.has(t.id))
             throw Error('Inactive team session.')
           return this.collaborate(t, name, args, signal)
         } : undefined,
@@ -476,7 +515,7 @@ export class Engine {
           })
         },
       },
-      initialCodexMode(t),
+      childMode ?? initialCodexMode(t),
       this.state.liveCompact,
       t.agent === 'codex' ? this.codexChannel(t) : undefined,
     )
@@ -493,15 +532,18 @@ export class Engine {
     if ((!configuring && !active(t.phase)) || this.quitting) throw Error('已取消')
     if (t.agentPath && t.session && !link.load) {
       // Some third-party ACP providers do not implement session/load.
-      t.forkContext = recentConversation(t, t.messages.length - 2).map(m => m.role + ' ' + m.text).join('\n')
+      t.forkContext = agentConversation(t, this.state.tasks, t.messages.length - 1)
       t.session = undefined
     }
-    const wanted = t.model
+    const requested = t.spawnSettings
+    const wanted = requested?.model ?? t.model
     const newChat = !t.session && !t.controls && independentTask(t)
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
     const instructions = this.sessionInstructions(t)
-    const info = await link.start(cwd, t.session, instructions, t.sessionPolicyVersion !== sessionPolicyVersion)
+    const info = await link.start(cwd, t.session, instructions, t.sessionPolicyVersion !== sessionPolicyVersion,
+      t.agentFork?.session)
+    this.pendingForks.get(t.id)?.()
     const policy = link.compact?.server ? instructions + '\n\n' + prompts.liveCompact : instructions
     this.sentContext.set(link, { policy, memories: new Set(), reports: new WeakSet() })
     Object.assign(t, info)
@@ -515,6 +557,8 @@ export class Engine {
       if (!model && t.project === 'chat' && t.agent === 'codex') model = offered(codexPreferences().model)
     }
     if (model && model !== t.model) Object.assign(t, await link.setModel(model))
+    if (requested?.model && t.model !== requested.model)
+      throw Error('子任务适配器不支持指定模型 ' + requested.model)
     if (!configuring && wanted && wanted !== t.model) {
       t.messages.push({ role: 'system', text: '适配器未提供模型 ' + wanted +
         '，本次使用' + (t.model ? ' ' + t.model : '适配器默认模型') + '。' })
@@ -525,13 +569,42 @@ export class Engine {
       if (safe && mode.value !== safe) Object.assign(t, await link.setControl(mode, safe))
     }
     if (t.scheduleId) t.scheduleMode ??= t.controls?.find(c => c.kind === 'mode')?.value ?? ''
-    if (efforts && (newChat || t.model === wanted)) {
+    if (requested?.effort) {
+      // The adapter can return different effort options after switching models.
+      const control = t.controls?.find(c => c.kind === 'reasoning' && c.options.some(o => o.id === requested.effort))
+      if (!control) throw Error('子任务模型不支持指定思考强度 ' + requested.effort)
+      if (control.value !== requested.effort) Object.assign(t, await link.setControl(control, requested.effort))
+      if (!t.controls?.some(c => c.kind === 'reasoning' && c.key === control.key && c.value === requested.effort))
+        throw Error('适配器未确认子任务思考强度。')
+    } else if (efforts && (newChat || t.model === wanted)) {
       for (const prior of efforts) {
         const control = t.controls?.find(c => c.kind === 'reasoning' && c.key === prior.key)
         if (control && control.value !== prior.value && control.options.some(o => o.id === prior.value))
           Object.assign(t, await link.setControl(control, prior.value))
       }
     }
+    if (childMode) {
+      // A fork can start with a persisted parent mode. Never prompt an unconfirmed fork.
+      const current = () => t.controls?.find(c => c.kind === 'mode')
+      const control = current()
+      const expected = control && childMode === 'read-only' ? readMode(control) : childMode
+      try {
+        if (control && expected && control.value !== expected) Object.assign(t, await link.setControl(control, expected))
+        if ((control || link.forked) && (!expected || current()?.value !== expected))
+          throw Error('无法确认 Codex 子任务权限。')
+      } catch (error) {
+        t.session = undefined
+        t.controls = t.controls?.filter(c => c.kind !== 'mode')
+        throw error
+      }
+    }
+    if (link.forked) {
+      // Discard fallback data only after confirming the fork's model and permissions.
+      delete t.forkContext
+      delete t.pendingImages
+    }
+    if (t.agentFork) delete t.agentFork.session
+    delete t.spawnSettings
     this.save()
     return link
   }
@@ -553,27 +626,35 @@ export class Engine {
     }
     t.questions = []
   }
-  private cancelTeamMessages(t: Task) {
-    for (const report of t.teamReports ?? []) {
-      if (report.status === 'queued') report.status = 'cancelled'
+  private cancelTeamMessages(t: Task, keepMail = false) {
+    if (!keepMail) {
+      for (const report of t.teamReports ?? []) {
+        if (report.status === 'queued') report.status = 'cancelled'
+      }
     }
     if (!t.teamInbox?.length) return
     const lead = t.parent ? this.state.tasks.find(c => c.id === (t.teamRoot ?? t.parent)) : t
     for (const item of t.teamInbox) {
+      if (keepMail && item.passive) continue
       const entry = lead?.teamLog?.find(m => m.key === item.id)
       if (entry) entry.status = 'cancelled'
     }
-    delete t.teamInbox
+    if (keepMail) t.teamInbox = t.teamInbox.filter(item => item.passive)
+    if (!keepMail || !t.teamInbox.length) delete t.teamInbox
   }
-  private interrupt(t: Task, stoppedAt?: number) {
+  private interrupt(t: Task, stoppedAt?: number, turnOnly = false) {
     this.cancelOutbox(t)
     // A failed coordinator can still receive reports. Preserve them across restart.
     if (t.phase === 'failed' && t.teamLog && !t.summary) {
       if (stoppedAt == null) return false
       t.summary = true
     }
-    this.cancelTeamMessages(t)
-    if (!active(t.phase) && t.phase !== 'team') return false
+    const pending = interruptible(t)
+    // A V2 interruption cancels work, but its owner can still receive results.
+    // Preserve unread V2 results and notes over restarts, but never replay queued work.
+    const keepMail = turnOnly || (stoppedAt == null && !!t.agentPath && !t.archived)
+    this.cancelTeamMessages(t, keepMail)
+    if (!pending) return false
     const turn = t.messages.findLast(m => m.turn)?.turn
     if (turn && turn.finished == null) {
       turn.interrupted = true
@@ -584,7 +665,7 @@ export class Engine {
     this.preview?.stop(t)
     this.clear(t)
     t.phase = 'paused'
-    if (t.teamLog) t.summary = true
+    if (t.teamLog) t.summary = !turnOnly
     delete t.coordinating
     delete t.rewindPoints
     return true
@@ -593,44 +674,81 @@ export class Engine {
     return this.busy.has(t.id) || this.cleaning.has(t.id) || !!this.preview?.hasGrant(t.id)
   }
   stopTask(t: Task) {
-    if (this.quitting || this.cleaning.has(t.id) || t.archived || (!active(t.phase) && t.phase !== 'team'))
+    if (this.quitting || this.cleaning.has(t.id) || t.archived || !interruptible(t))
       throw Error('任务当前未在执行。')
     this.stop(t)
     this.save()
     this.pump()
     return true
   }
-  private stop(t: Task) {
+  private stop(t: Task, scope: 'tree' | 'descendants' | 'turn' = 'tree') {
     const now = Date.now()
     const group = [t]
     for (const task of group) {
-      if (task.teamLog && !task.summary)
+      // A V2 follow-up can address a descendant directly through an idle owner.
+      if (scope !== 'turn' && task.teamLog && (task.agentPath || !task.summary))
         group.push(...this.state.tasks.filter(c => c.parent === task.id))
+      if (scope === 'descendants' && (task === t || !interruptible(task))) continue
       // A member waiting between turns can still have undelivered messages.
       const stoppingCommand = process.platform === 'win32' &&
         (task.setupRun?.status === 'running' || task.testRun?.status === 'running')
-      if (this.interrupt(task, now)) {
+      if (this.interrupt(task, now, scope === 'turn')) {
         this.links.get(task.id)?.cancel()
-        // A UI stop and interrupt_agent must both unblock the immediate caller.
-        if (task === t && t.agentPath && t.parent) this.waits.wake(t.parent)
+        // An explicit UI stop unblocks a waiting dispatcher. A tool interrupt
+        // already returns the target's status and is not mailbox activity.
+        if (scope === 'tree' && task === t && t.agentPath && t.parent) this.waits.wake(t.parent)
         task.updated = now
         task.messages.push({ role: 'system', text: stoppingCommand ? '任务已暂停，正在停止本地命令。' : '任务已停止。' })
       } else if (task !== t) continue
       this.release(task.id)
     }
+    return group
   }
   private archive(t: Task) {
     if (t.archived) return
-    t.archived = true
-    t.archivedAt ??= Date.now()
-    t.pinned = false
-    this.stop(t)
-    if (t.sharedWorkspace) {
-      this.release(t.id)
-      t.cwd = ''
+    const group = this.stop(t)
+    // V2 paths are hierarchical. Hiding an owner must also hide its descendants.
+    for (const member of t.agentPath ? group : [t]) {
+      if (member.archived) continue
+      member.archived = true
+      member.archivedAt ??= Date.now()
+      member.pinned = false
+      this.release(member.id)
+      if (member.sharedWorkspace) member.cwd = ''
+      closeDevServer(member.id)
+      closeSidechat(this, member.id)
     }
-    closeDevServer(t.id)
-    closeSidechat(this, t.id)
+  }
+  private restore(t: Task) {
+    const group = [t]
+    if (t.agentPath && t.parent) {
+      // Validate the entire chain before exposing any of its paths to the registry.
+      const team = roster(this.state, t)
+      for (const member of group) {
+        if (team.some(c => c !== member && c.agentPath === member.agentPath))
+          throw Error('无法恢复，团队中已有同名成员 ' + member.agentPath + '。请先归档同名成员。')
+        if (!member.parent) break
+        const parent = this.task(member.parent)
+        if (this.cleaning.has(parent.id)) throw Error('上级会话的工作区正在清理，请稍后重试。')
+        group.push(parent)
+      }
+    }
+    const owner = t.sharedWorkspace && t.parent ? this.task(t.teamRoot ?? t.parent) : undefined
+    if (owner && this.cleaning.has(owner.id)) throw Error('主助手的工作区正在清理，请稍后重试。')
+    for (const member of group) {
+      if (member !== t && !member.archived && !member.folded) continue
+      if (owner && member.sharedWorkspace) member.cwd = owner.cwd
+      member.archived = false
+      delete member.folded
+      delete member.archivedAt
+    }
+    if (t.project !== 'chat') this.project(t.project).removed = false
+  }
+  private inactiveOwner(t: Task) {
+    for (let owner = t; owner.parent; ) {
+      owner = this.task(owner.parent)
+      if (owner.archived || owner.phase === 'paused' || owner.phase === 'failed') return owner
+    }
   }
   plan(t: Task) {
     const executor = t.workflow?.executor
@@ -653,15 +771,15 @@ export class Engine {
     return steps
   }
   private memberWorkflow(t: Task, step: Pick<PlanStep, 'agent' | 'channel'>): Workflow {
-    const parentChannel = t.agentPath ? this.task(t.teamRoot ?? t.parent ?? t.id).workflow?.workerChannel
-      : t.parent ? t.workflow?.channel : t.workflow?.workerChannel
-    const channel = step.agent === 'codex' ? this.channels.selection(step.channel ?? parentChannel) : undefined
+    const restricted = readOnlyTeam(this.task(t.teamRoot ?? t.parent ?? t.id))
+    if (restricted && step.agent !== 'codex') throw Error('只读 Codex 主助手仅可分派给只读 Codex 成员。')
+    const channel = step.agent === 'codex' ? this.channels.selection(step.channel ?? workerChannelFor(t, this.state.tasks)) : undefined
     const workflow = { ...t.workflow, channel, workerChannel: undefined }
     if (t.auto) {
-      if (t.agentPath && step.agent === t.agent && !workflow.executor) workflow.model = t.model
       // Run checkout setup and the configured project test once, on the owner.
       workflow.setupCommand = workflow.testCommand = undefined
-      if (t.agent === 'codex' && step.agent === 'codex') workflow.codexMode = initialCodexMode(t)
+      if (restricted) workflow.codexMode = 'read-only'
+      else if (t.agent === 'codex' && step.agent === 'codex') workflow.codexMode = initialCodexMode(t)
     }
     return workflow
   }
@@ -688,13 +806,13 @@ export class Engine {
     t.phase = 'plan'
     if (!t.manual) this.launch(t)
   }
-  launch(t: Task) {
-    if (!t.steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
+  launch(t: Task, steps = t.steps) {
+    if (!steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
     this.agent(t.agent)
     if (t.agent === 'codex') this.channels.selection(t.workflow?.channel)
-    if (t.steps.length > this.slots(t)) throw Error('团队剩余名额不足。')
-    if (t.auto && t.steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
-    const assignments = t.steps.map(step => {
+    if (steps.length > this.slots(t)) throw Error('团队剩余名额不足。')
+    if (t.auto && steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
+    const assignments = steps.map(step => {
       this.agent(step.agent)
       return { step, workflow: this.memberWorkflow(t, step) }
     })
@@ -730,6 +848,7 @@ export class Engine {
     this.save()
   }
   private release(id: string) {
+    this.pendingForks.get(id)?.()
     const task = this.state.tasks.find(t => t.id === id)
     if (task) {
       delete task.rewindPoints
@@ -749,55 +868,87 @@ export class Engine {
   }
   private providers(t: Task) {
     const root = this.task(t.teamRoot ?? t.parent ?? t.id)
-    if (root.agent === 'codex' && initialCodexMode(root) === 'read-only') return ['codex']
+    if (readOnlyTeam(root)) return ['codex']
     if (t.workflow?.executor) return [t.workflow.executor]
     const ids = this.state.agents.map(a => a.id)
     if (cliPath('gemini')) ids.push('gemini')
     return ids
   }
-  private hasOutstanding(t: Task) {
+  private hasOutstanding(t: Task): boolean {
+    // A dispatcher interrupted by a tool can still have running descendants.
     return this.state.tasks.some(c => c.parent === t.id && !c.archived &&
-      (active(c.phase) || c.phase === 'team' || c.teamInbox?.some(m => !m.passive)))
+      (active(c.phase) || c.phase === 'team' || c.teamInbox?.some(m => !m.passive) ||
+        (c.phase === 'paused' && c.teamLog && this.hasOutstanding(c))))
   }
   private async collaborate(t: Task, name: string, args: unknown, signal: AbortSignal) {
     const group = roster(this.state, t).filter(c => c.agentPath)
     const root = this.task(t.teamRoot ?? t.parent ?? t.id)
-    const action = dispatchAgentTool(t, group, this.maxWorkers, name, args)
+    const limit = this.maxWorkers
+    const { waitTimeout } = this.agentLimits.current
+    // Keep unloaded paths reserved and addressable while listing only live workers.
+    const visible = name === 'list_agents' ? group.filter(c => !this.unloadedWorker(c)) : group
+    const action = dispatchAgentTool(t, visible, limit, name, args, undefined, waitTimeout)
     if (action.timeout != null) {
-      // Prefer the tool reply while blocked in wait_agent. Otherwise use live
-      // steering. Never deliver a report twice across these two paths.
+      // A provider may defer acknowledging a steer until this MCP call returns.
+      // Do not wait on it here or duplicate mail already owned by that request.
       const unread = (r: TeamReport) => r.status === 'queued' && !this.reportsInPrompt.has(r)
       const pending = () => t.teamInbox?.length || t.teamReports?.some(unread)
       const outcome = pending() ? 'MailboxActivity' : t.outbox?.length ? 'Steered'
         : await this.waits.wait(t.id, action.timeout, signal)
-      await this.livePrompts.get(t.id)?.sending
       if (signal.aborted || t.phase !== 'running') throw Error('Wait cancelled.')
+      const live = this.livePrompts.get(t.id)
       const messages: string[] = []
-      while (t.teamInbox?.length) {
+      while (t.teamInbox?.length && t.teamInbox[0].id !== live?.steeringItem) {
         const item = this.takeTeamMessage(t)
         messages.push(item.content ?? teamMessage(item.sender, item.text))
       }
-      for (const report of t.teamReports ?? []) if (unread(report)) {
+      for (const report of t.teamReports ?? []) if (unread(report) && !live?.steeringReports?.has(report)) {
         messages.push(agentCompletion(report))
         report.status = 'sent'
       }
       this.save()
-      const { result } = dispatchAgentTool(t, [], this.maxWorkers, name, args, outcome)
+      const { result } = dispatchAgentTool(t, [], limit, name, args, outcome, waitTimeout)
       return messages.length && typeof result === 'object' ? { ...result, messages } : result
     }
     if (name === 'list_agents') return action.result
+    let forkReady: Promise<void> | undefined
     if (name === 'spawn_agent') {
-      const available = this.providers(t)
-      const provider = action.provider ?? (available.includes(t.agent) ? t.agent : available[0])
-      if (!available.includes(provider)) throw Error('Unavailable worker provider. Choose from ' + available.join(', '))
+      const { provider, role, settings } = resolveWorker(t, this.state, action, this.providers(t))
       const workflow = this.memberWorkflow(t, { agent: provider })
+      if (provider === t.agent && workflow.channel === t.workflow?.channel) {
+        if (settings?.model && t.models?.length && !t.models.some(m => m.id === settings.model))
+          throw Error('Unavailable worker model: ' + settings.model)
+        const levels = t.controls?.filter(c => c.kind === 'reasoning')
+        if (settings?.effort && (settings.model ?? workflow.model ?? t.model) === t.model &&
+            levels?.length && !levels.some(c => c.options.some(o => o.id === settings.effort)))
+          throw Error('Unsupported reasoning_effort: ' + settings.effort)
+      }
       const images = action.full && t.pendingImages
         ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview })) : []
       const child = this.create(t.project, provider, action.path.split('/').at(-1)!, action.message, 'worker', workflow, action.path)
+      child.agentRole = role
+      child.spawnSettings = settings
+      if (settings?.model) child.model = settings.model
       this.attachMember(t, child)
+      if (settings?.model) child.controls = undefined
       child.auto = {}
       if (action.full) {
-        child.forkContext = agentConversation(t)
+        const native = t.agent === 'codex' && child.agent === 'codex' && this.links.get(t.id)?.supportsFork &&
+          t.workflow?.channel === workflow.channel && initialCodexMode(t) === initialCodexMode(child)
+        child.agentFork = { end: t.messages.length, session: native ? t.session : undefined }
+        if (child.agentFork.session) {
+          // Keep the source at the tool call until the child has taken its snapshot.
+          forkReady = new Promise<void>(resolve => {
+            const done = () => {
+              this.pendingForks.delete(child.id)
+              signal.removeEventListener('abort', done)
+              resolve()
+            }
+            this.pendingForks.set(child.id, done)
+            signal.addEventListener('abort', done, { once: true })
+          })
+        }
+        child.forkContext = agentConversation(t, this.state.tasks)
         if (images.length) child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
       }
       t.teamLog ??= []
@@ -808,22 +959,17 @@ export class Engine {
       const target = group.find(c => c.agentPath === action.path)
       if (!target || target.archived) throw Error('Worker unavailable.')
       if (name === 'interrupt_agent') {
-        if (active(target.phase) || target.phase === 'team') {
-          this.stop(target)
+        if (this.unloadedWorker(target)) return { previous_status: 'not_found' }
+        if (interruptible(target)) {
+          this.stop(target, 'turn')
           target.teamStatus = 'interrupted'
         }
       } else {
         if (action.trigger && !target.parent) throw Error('A follow-up must target a worker, not the root.')
         if (target === t) throw Error('An agent cannot send a message to itself.')
-        if (action.trigger) {
-          for (let owner = target; owner.parent; ) {
-            owner = this.task(owner.parent)
-            if (owner.archived || owner.phase === 'paused' || owner.phase === 'failed')
-              throw Error('Resume the parent agent ' + owner.agentPath + ' before assigning work to its children.')
-          }
-        }
-        if (action.trigger && root.agent === 'codex' && initialCodexMode(root) === 'read-only' &&
-            (target.agent !== 'codex' || initialCodexMode(target) !== 'read-only'))
+        const inactive = action.trigger && this.inactiveOwner(target)
+        if (inactive) throw Error('Resume the parent agent ' + inactive.agentPath + ' before assigning work to its children.')
+        if (action.trigger && !canWakeWorker(root, target))
           throw Error('Cannot wake a worker with broader permissions in a read-only session.')
         if (action.trigger && (target.phase === 'failed' || target.phase === 'paused')) {
           target.phase = 'review'
@@ -834,6 +980,7 @@ export class Engine {
     }
     this.save()
     this.pump()
+    if (forkReady) await forkReady
     return action.result
   }
   private queueTeamMessage(leader: Task, sender: Task, target: Task, text: string, passive: boolean, content?: string) {
@@ -880,6 +1027,10 @@ export class Engine {
         t.messages.push({ role: 'system', text: (close ? '已关闭' : '已中断') + ' AG-' + to })
         continue
       }
+      if (!passive && !canWakeWorker(leader, target)) {
+        t.messages.push({ role: 'system', text: '只读模式下无法续派给权限更大的成员 AG-' + to + '。' })
+        continue
+      }
       if (target.parent === t.id && !passive) t.summary = false
       this.queueTeamMessage(leader, t, target, text, passive)
     }
@@ -904,7 +1055,7 @@ export class Engine {
     // A successful live delivery consumes the queue entry. Otherwise pump wakes an idle
     // auto lead. Both paths retain the report for final verification.
     ;(leader.teamReports ??= []).push(report)
-    if (this.waits.wake(leader.id)) return
+    if (leader.phase === 'paused' || this.waits.wake(leader.id)) return
     const turn = this.livePrompts.get(leader.id)
     if (turn) {
       ;(turn.reports ??= []).push(report)
@@ -930,6 +1081,18 @@ export class Engine {
     return turn
   }
   async run(t: Task, assessReports = false) {
+    // Mail, reports and user input can wake a parent without a new tool call.
+    // Recheck after I/O because a concurrent pump may already own this turn.
+    const worker = t.agentPath && t.parent
+    if (worker) {
+      const phase = t.phase
+      await this.agentLimits.refresh()
+      if (this.quitting || t.archived || t.phase !== phase || this.jobs.has(t.id) || this.busy.has(t.id)) return
+      if (this.maxWorkers > 0 && !this.reserveWorkerSlot(t)) return
+      // At zero there is no future slot to wait for. Drain existing children
+      // before failing their owner, since owner failure stops its descendants.
+      if (!this.maxWorkers && this.hasOutstanding(t)) return
+    }
     this.jobs.add(t.id)
     // summary also closes a stopped or failed team. Only a completed turn can resume it.
     const followUp = !t.parent && t.summary && !t.fixCount && t.messages.at(-1)?.role === 'user' &&
@@ -945,6 +1108,7 @@ export class Engine {
     t.updated = Date.now()
     this.save()
     try {
+      if (worker && !this.maxWorkers) throw Error('当前 Codex 并发设置不允许启动子助手。')
       if (process.platform === 'win32') {
         await this.commands.retryCleanup(t.id)
         if (!active(t.phase)) return
@@ -980,7 +1144,9 @@ export class Engine {
         ? 'ABF-' + randomUUID() : ''
       const canDelegate = t.parent ? token && leader.auto && !leader.manual : t.auto
       const autoToken = !t.agentPath && canDelegate && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
-      const available = this.state.agents.filter(a => !t.workflow?.executor || a.id === t.workflow.executor)
+      const restricted = readOnlyTeam(leader)
+      const executor = restricted ? 'codex' : t.workflow?.executor
+      const available = this.state.agents.filter(a => !executor || a.id === executor)
       const reports = t.teamReports?.filter(r => r.status === 'queued') ?? []
       const context = this.sentContext.get(link)
       if (t.agentPath) {
@@ -1012,7 +1178,14 @@ export class Engine {
         const included = text === original || text.endsWith(prompts.original + original)
         text = incoming + (included ? '' : prompts.original + original.slice(0, 4000)) + prompts.request + text
       }
-      let controls = ''
+      // A permission change can alter the allowed providers without reconnecting.
+      let controls = t.agentPath && !isSlashCommand(text)
+        ? workerProviders(this.providers(t), this.maxWorkers,
+          roster(this.state, t).filter(c => this.unloadedWorker(c)).map(c => c.agentPath!)) : ''
+      // Codex can preserve the parent's developer message verbatim in the fork.
+      // Identify the child on its first input even when the adapter accepts a new system prompt.
+      if (link.forked && t.agentPath && !t.sessionPolicyVersion)
+        controls = forkAssignment(t.agentPath, t.agentRole) + controls
       if (autoToken) {
         const scope = t.project === 'chat' ? 'chat' : t.branch ? 'worktree' : 'folder'
         controls = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope, !!token, !!t.parent) + prompts.task
@@ -1060,8 +1233,10 @@ export class Engine {
       const updates = t.messages.slice(from)
       const last = updates.findLast(m => m.role === 'agent' && m.text.trim())
       if (autoToken && last) {
-        const next = assignment(last.text, autoToken, available, this.maxWorkers)
+        const next = assignment(last.text, autoToken, restricted ? this.state.agents : available, this.maxWorkers)
         if (next) {
+          // Older planners may still propose a mixed team. Show the actual providers before approval.
+          if (restricted) for (const step of next.steps) step.agent = 'codex'
           if (next.steps.length > this.slots(t)) throw Error('团队剩余名额不足。')
           last.text = next.body || '已拟定分工。'
           t.steps = next.steps
@@ -1131,10 +1306,7 @@ export class Engine {
         // A failed dispatcher can no longer supervise changes in the shared
         // checkout. Stop its own descendants before notifying its parent.
         // Retain the failed dispatcher's inbox for recovery on the next user turn.
-        if (t.agentPath && t.teamLog) {
-          for (const child of this.state.tasks)
-            if (child.parent === t.id && (active(child.phase) || child.phase === 'team')) this.stop(child)
-        }
+        if (t.agentPath && t.teamLog) this.stop(t, 'descendants')
         const parent = t.parent && this.task(t.parent)
         if (parent && parent.auto) this.reportToLead(parent, t, (t.agentPath ? '' : prompts.failed) + (t.error || prompts.noReport))
         this.cancelOutbox(t)
@@ -1187,18 +1359,25 @@ export class Engine {
       if (!t.outbox?.length) {
         const item = t.teamInbox?.[0]
         if (item && (t.auto || (t.parent && this.task(t.parent).auto))) {
+          turn.steeringItem = item.id
           const sent = await link.steer(item.content ?? teamMessage(item.sender, item.text), []).catch(() => false)
-          if (!sent || t.teamInbox?.[0] !== item) return
+          delete turn.steeringItem
+          if (!sent || link.closed || !active(t.phase) || t.teamInbox?.[0] !== item) return
           this.takeTeamMessage(t)
           this.save()
           continue
         }
         if (!turn.reports?.length) return
-        const batch = turn.reports.splice(0)
+        // wait_agent may have consumed reports while an earlier steer was pending.
+        const batch = turn.reports.splice(0).filter(report => report.status === 'queued')
+        if (!batch.length) return
         const context = this.sentContext.get(link)
         // A rejected or late injection leaves the reports pending for the next lead prompt.
         const content = t.agentPath ? batch.map(agentCompletion).join('\n\n') : reportPrompt(batch)
-        if (await link.steer(content, []).catch(() => false)) {
+        turn.steeringReports = new Set(batch)
+        const sent = await link.steer(content, []).catch(() => false)
+        delete turn.steeringReports
+        if (sent && !link.closed && active(t.phase)) {
           for (const report of batch) {
             if (report.status === 'queued') {
               report.status = 'sent'
@@ -1762,6 +1941,10 @@ export class Engine {
       }
       const leadOnly = d.team && !d.auto
       const agent = (d.team || d.auto ? workflow.planner : workflow.executor) || d.agent
+      if (d.auto && agent === 'codex' && workflow.codexMode === 'read-only' && workflow.executor && workflow.executor !== 'codex') {
+        workflow.executor = 'codex'
+        workflow.model = undefined
+      }
       if (d.geminiWorker) {
         if (!d.auto || d.manual || !cliPath('gemini') || (agent === 'codex' && workflow.codexMode === 'read-only'))
           throw Error('当前任务无法使用 Gemini CLI 执行子任务。')
@@ -1836,15 +2019,7 @@ export class Engine {
           for (const member of this.state.tasks) if ((member.teamRoot ?? member.parent) === t.id) this.archive(member)
         }
       } else if (d.action === 'restore') {
-        if (t.sharedWorkspace && t.parent) {
-          const owner = this.task(t.teamRoot ?? t.parent)
-          if (this.cleaning.has(owner.id)) throw Error('主助手的工作区正在清理，请稍后重试。')
-          t.cwd = owner.cwd
-        }
-        t.archived = false
-        delete t.folded
-        delete t.archivedAt
-        if (t.project !== 'chat') this.project(t.project).removed = false
+        this.restore(t)
       } else if (d.action === 'delete') {
         const blocker = this.deleteBlocker(t)
         if (blocker) throw Error(blocker)
@@ -1934,10 +2109,11 @@ export class Engine {
         return true
       } else if (op === 'launch') {
         if (t.phase !== 'plan') throw Error('计划已经启动。')
-        if (d.steps) t.steps = this.userSteps(d.steps, t.auto ? this.maxWorkers : 6)
-        this.launch(t)
+        this.launch(t, d.steps ? this.userSteps(d.steps, t.auto ? this.maxWorkers : 6) : undefined)
       } else if (op === 'send') {
         if (t.phase === 'plan') throw Error('请先确认分工。')
+        const inactive = t.agentPath && this.inactiveOwner(t)
+        if (inactive) throw Error('请先恢复并继续运行上级会话 ' + inactive.agentPath + '，再给此成员发送任务。')
         if (!(t.agentPath && t.agent === 'gemini')) this.agent(t.agent)
         const item = this.sendMessage(t, d, desktop)
         const draftVersion = desktop && typeof d.draftVersion === 'string' ? d.draftVersion : undefined
@@ -1957,7 +2133,7 @@ export class Engine {
         if (!d.worker && activeSidechat(this, t.id)) throw Error('请先结束侧聊再切换渠道。')
         const channel = this.channels.selection(d.channel)
         if (d.worker && (t.auto || t.role === 'lead')) {
-          t.workflow = { ...t.workflow, workerChannel: channel }
+          t.workflow = { ...t.workflow, workerChannel: channel ?? (t.parent ? '' : undefined) }
         } else if (!d.worker && t.agent === 'codex') {
           if (channel === t.workflow?.channel) return
           // Codex pins a persisted thread to its provider. Custom channels share
