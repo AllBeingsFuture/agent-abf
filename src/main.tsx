@@ -426,7 +426,8 @@ function NewTask({
             </button>
           ))}
         </div>
-        {auto && <div className="hint">{isWindows ? '主助手按需分派子任务并验收' : '主助手按需并行分工，逐项接收结果并续派。成员共用工作区和分支。'}</div>}</>}
+        {auto && <div className="hint">{isWindows && !repo?.base ? '主助手按需分派子任务并验收'
+          : '主助手按需并行分工，逐项接收结果并续派。成员共用工作区和分支。'}</div>}</>}
         <textarea
           ref={prompt}
           autoFocus
