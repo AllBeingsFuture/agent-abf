@@ -41,7 +41,7 @@ export function Team({ t, state, call }: {
     }
     save(false)
   }
-  return <details className="teamPanel" open>
+  return <details className="teamPanel">
     <summary>协作团队{metaGap}{finished}/{group.length} 已结束　{reports && `报告已转交 ${delivered}/${group.length}　`}{log.length} 条消息</summary>
     {lead.auto && lead.branch && <div>{group.every(c => c.sharedWorkspace)
       ? '子任务与主助手共用工作区和分支 ' + lead.branch
