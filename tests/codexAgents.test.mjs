@@ -106,6 +106,51 @@ test('nested V2 results go to the immediate parent and user input breaks wait', 
   assert.ok([lead, owner, find('review/scope')].every(t => t.archived))
 })
 
+test('nested automatic assessment sends only the new reply, even without ACP message IDs', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find } = await fixture(ctx)
+  await call('spawn_agent', { task_name: 'owner', message: 'hold-test', fork_turns: 'none' })
+  const owner = find('owner')
+  await until(() => e.links.get(owner.id)?.currentPrompt)
+  const parent = mcp(ctx, e.links.get(owner.id).team.spec())
+  await parent('spawn_agent', { task_name: 'leaf', message: 'hold-test', fork_turns: 'none' })
+  const leaf = find('owner/leaf')
+  await until(() => e.links.get(leaf.id)?.currentPrompt)
+  finishHeld(e, owner)
+  await until(() => owner.phase === 'team')
+  finishHeld(e, leaf)
+  await until(() => lead.teamReports?.length && owner.phase === 'review')
+  // The fixture emits two chunks per reply; the automatic prompt adds no user message.
+  assert.deepEqual(owner.messages.filter(m => m.role === 'agent').map(m => m.text), ['local result', 'local result'])
+  assert.deepEqual(owner.teamReports.map(r => [r.senderPath, r.status]), [['/root/owner/leaf', 'sent']])
+  assert.deepEqual(lead.teamReports.map(r => [r.senderPath, r.text]), [['/root/owner', 'local result']])
+})
+
+for (const live of [true, false]) {
+  test(`four results arrive once without wait or user input (${live ? 'live' : 'next prompt'})`, { timeout: 15000 }, async ctx => {
+    const { e, lead, call, find, log } = await fixture(ctx, { text: live ? 'steer-test' : 'hold-test' })
+    const names = ['a', 'b', 'c', 'd']
+    await Promise.all(names.map(task_name => call('spawn_agent', { task_name, message: 'hold-test', fork_turns: 'none' })))
+    await until(() => names.every(name => e.links.get(find(name).id)?.currentPrompt))
+    for (const name of names) finishHeld(e, find(name))
+    await until(() => lead.teamReports?.length === names.length)
+    if (live) {
+      await until(() => lead.teamReports.every(r => r.status === 'sent'))
+      assert.equal(lead.phase, 'running')
+    } else {
+      assert.ok(lead.teamReports.every(r => r.status === 'queued'))
+      finishHeld(e, lead)
+      await until(() => lead.phase === 'review')
+      assert.ok(lead.teamReports.every(r => r.status === 'sent'))
+    }
+    // Count actual ACP payloads, including multiple reports batched in a single request.
+    const requests = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const report = /Message Type: FINAL_ANSWER\nTask name: \/root\nSender: (\S+)\nPayload:\nlocal result/g
+    const deliveries = requests.flatMap(({ method, params }) =>
+      [...(params.prompt?.[0].text ?? '').matchAll(report)].map(([, sender]) => [sender, method]))
+    assert.deepEqual(deliveries.sort(), names.map(name => ['/root/' + name, live ? '_session/steering' : 'session/prompt']))
+  })
+}
+
 test('Gemini worker uses ACP, preserves managed settings and receives only the abf tool bridge', { timeout: 15000 }, async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-gemini-test-'))
   const entry = join(dir, 'gemini.js')

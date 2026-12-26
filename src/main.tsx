@@ -8,7 +8,7 @@ import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
 import {
-  chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, readOnlyTeam, supportsCodexModeSwitch, type CodexMode,
+  canWakeWorker, chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, readOnlyTeam, supportsCodexModeSwitch, type CodexMode,
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
@@ -973,8 +973,10 @@ function Detail({
     return () => { current = false; off() }
   }, [t.id])
   const unavailable = !state.agents.some(a => a.id === t.agent)
+  const root = t.parent && state.tasks.find(task => task.id === (t.teamRoot ?? t.parent))
+  const permissionBlocked = !!root && !canWakeWorker(root, t)
   const canSteer = t.phase === 'running' || (t.auto && t.phase === 'team')
-  const sendLocked = unavailable || (isWindows && t.questions.length > 0) || t.phase === 'plan' || (busy && !canSteer)
+  const sendLocked = unavailable || permissionBlocked || (isWindows && t.questions.length > 0) || t.phase === 'plan' || (busy && !canSteer)
   const controlsLocked = busy || sendLocked || submitting
   const permission = t.controls?.find(c => c.kind === 'mode')
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
@@ -1105,6 +1107,9 @@ function Detail({
                 {origin && <div className="row previewAccess">
                   <Bot size={15} /><span>AI 可操作 {origin}</span>
                   <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
+                </div>}
+                {permissionBlocked && <div className="hint" role="status">
+                  该成员的权限与主助手当前权限不兼容，无法直接发送消息。请回到主会话重新分派。
                 </div>}
                 <QuoteDraft quotes={quotes} change={setQuotes} />
                 {attachments.thumbnails}

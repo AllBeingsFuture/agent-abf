@@ -40,6 +40,39 @@ test('full Codex forks inherit the source session once and resume their own thre
   assert.doesNotMatch(requests(log).at(-1).params.prompt[0].text, /hold-test/)
 })
 
+for (const manual of [false, true]) {
+  test(`failed image copy rolls back the entire ${manual ? 'plan' : 'native fork'} and permits a retry`, { timeout: 15000 }, async ctx => {
+    const image = { preview: 'data:image/jpeg;base64,/9j/AA==', data: '/9j/AA==' }
+    const { e, lead, call } = await fixture(ctx, manual ? { manual, text: 'plan' } : {}, adapter)
+    // The offline adapter immediately finishes image prompts. Add the originals once the lead is ready.
+    lead.pendingImages = lead.messages[0].images = e.attachments.store(lead.id, [image, image])
+    if (manual) {
+      lead.phase = 'plan'
+      lead.steps = ['first', 'second'].map(title => ({ title, brief: 'inspect', agent: 'codex' }))
+    }
+    const launch = () => manual ? e.command('launch', { id: lead.id }, true)
+      : call('spawn_agent', { task_name: 'first', message: 'inspect' })
+    const count = () => e.db.prepare('SELECT COUNT(*) AS n FROM attachments').get().n
+    const last = e.state.lastSeq
+    assert.equal(count(), 2)
+    e.db.exec(`CREATE TEMP TRIGGER fail_image BEFORE INSERT ON attachments
+      WHEN (SELECT COUNT(*) FROM attachments) = ${manual ? 5 : 3}
+      BEGIN SELECT RAISE(ABORT, 'image copy failed'); END`)
+    await assert.rejects(launch(), /image copy failed/)
+    e.pump()
+    assert.equal(count(), 2)
+    assert.equal(e.state.lastSeq, last)
+    assert.deepEqual(e.state.tasks.map(t => t.id), [lead.id])
+    assert.equal(e.pendingForks.size, 0)
+    assert.equal(lead.teamLog, undefined)
+    e.db.exec('DROP TRIGGER fail_image')
+    await launch()
+    assert.equal(count(), manual ? 6 : 4)
+    assert.equal(e.state.tasks.length, manual ? 3 : 2)
+    assert.equal(e.state.tasks.at(-2).seq, last + 1)
+  })
+}
+
 test('a different channel receives visible context without opening the source session', { timeout: 12000 }, async ctx => {
   const { e, call, find, log } = await fixture(ctx, {}, async init => {
     adapter(init)
@@ -58,12 +91,64 @@ test('a different channel receives visible context without opening the source se
 })
 
 test('an unconfirmed fork cannot receive a prompt', { timeout: 12000 }, async ctx => {
-  const { call, find, log } = await fixture(ctx, { workflow: { codexMode: 'read-only' } }, init => adapter(init, false))
+  const { e, lead, call, find, log } = await fixture(ctx, { workflow: { codexMode: 'read-only' } }, init => adapter(init, false))
   await call('spawn_agent', { task_name: 'unsafe', message: 'review' })
   assert.match((await call('wait_agent')).messages[0], /无法确认 Codex 子任务权限/)
   assert.equal(find('unsafe').phase, 'failed')
   assert.equal(find('unsafe').session, undefined)
   assert.equal(requests(log).filter(r => r.method === 'session/prompt').length, 1)
+
+  // A retry on a capable but different channel must not fork the now-advanced parent.
+  const child = find('unsafe')
+  assert.equal(child.agentFork.session, undefined)
+  lead.messages.push({ role: 'agent', text: 'after-snapshot' })
+  const channel = await e.command('codexChannels', {
+    action: 'save', name: 'retry', baseUrl: 'https://example.invalid/v1', apiKey: 'fixture',
+  }, true)
+  await e.command('switchChannel', { id: child.id, channel }, true)
+  adapter({ dir: e.dir })
+  await call('followup_task', { target: 'unsafe', message: 'retry review' })
+  await until(() => e.links.get(child.id)?.currentPrompt)
+  finishHeld(e, child)
+  await call('wait_agent')
+  const calls = requests(log)
+  assert.equal(calls.filter(r => r.method === 'session/fork').length, 1)
+  assert.equal(calls.filter(r => r.method === 'session/new').length, 2)
+  const retry = calls.findLast(r => r.method === 'session/prompt').params.prompt[0].text
+  assert.match(retry, /user hold-test/)
+  assert.doesNotMatch(retry, /after-snapshot/)
+})
+
+test('interrupting a pending native fork releases the source and retries from captured text', { timeout: 12000 }, async ctx => {
+  const { e, call, find, log } = await fixture(ctx, {}, adapter)
+  const gate = Promise.withResolvers()
+  const connect = e.connect.bind(e)
+  let blocked = false
+  e.connect = async (task, ...args) => {
+    if (task.parent && !blocked) {
+      blocked = true
+      await gate.promise
+      throw Error('cancelled during startup')
+    }
+    return connect(task, ...args)
+  }
+  const spawning = call('spawn_agent', { task_name: 'pending', message: 'check' })
+  try {
+    await until(() => blocked)
+    await call('interrupt_agent', { target: 'pending' })
+    await spawning
+    assert.equal(e.pendingForks.size, 0)
+  } finally {
+    gate.resolve()
+  }
+  const child = find('pending')
+  await until(() => !e.jobs.has(child.id))
+  await call('followup_task', { target: 'pending', message: 'retry' })
+  await until(() => e.links.get(child.id)?.currentPrompt)
+  finishHeld(e, child)
+  await call('wait_agent')
+  assert.equal(requests(log).some(r => r.method === 'session/fork'), false)
+  assert.match(requests(log).findLast(r => r.method === 'session/prompt').params.prompt[0].text, /user hold-test/)
 })
 
 test('nested fallback history follows the original fork boundary after follow-ups', () => {

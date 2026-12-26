@@ -31,8 +31,21 @@ export function readOnlyTeam(root: Task) {
   return !!root.auto && root.agent === 'codex' && initialCodexMode(root) === 'read-only'
 }
 
+// Automatic review can approve additional access; workspace-write cannot.
+const access: Record<CodexMode, number> = { 'read-only': 0, 'workspace-write': 1, agent: 2, 'agent-full-access': 3 }
+
+export function withinCodexMode(value: string, limit: CodexMode) {
+  if (value === 'plan' || value === 'read') return true
+  return isCodexMode(value) && access[value] <= access[limit]
+}
+
 export function canWakeWorker(root: Task, target: Task) {
-  return !readOnlyTeam(root) || (target.agent === 'codex' && initialCodexMode(target) === 'read-only')
+  if (root === target || !root.auto || root.agent !== 'codex') return true
+  const limit = initialCodexMode(root)
+  if (target.agent !== 'codex') return limit !== 'read-only'
+  // A live worker can still have its original permissions after the owner changes mode.
+  const reported = target.controls?.find(c => c.kind === 'mode')?.value
+  return limit === 'agent-full-access' || withinCodexMode(reported ?? target.workflow?.codexMode ?? initialCodexMode(target), limit)
 }
 
 export function readMode(mode: SessionControl) {
@@ -45,9 +58,9 @@ export function isCodexMode(value: unknown): value is CodexMode {
 export function initialCodexMode(task: Pick<Task, 'role' | 'controls' | 'session' | 'workflow'>): CodexMode {
   if (task.role !== 'worker') return 'read-only'
   const previous = task.controls?.find(c => c.kind === 'mode')?.value
-  if (isCodexMode(previous)) return previous
-  // A missing mode must never upgrade a read-only session or its workers.
+  // A stale or missing mode must never upgrade a read-only session or its workers.
   if (task.workflow?.codexMode === 'read-only' || previous === 'plan' || previous === 'read') return 'read-only'
+  if (isCodexMode(previous)) return previous
   // Older sessions without mode metadata must not inherit a broader project default.
   if (task.session || previous) return 'workspace-write'
   return task.workflow?.codexMode ?? 'workspace-write'
