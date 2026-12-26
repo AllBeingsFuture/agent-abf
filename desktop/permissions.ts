@@ -38,6 +38,8 @@ export function initialCodexMode(task: Pick<Task, 'role' | 'controls' | 'session
   if (task.role !== 'worker') return 'read-only'
   const previous = task.controls?.find(c => c.kind === 'mode')?.value
   if (isCodexMode(previous)) return previous
+  // A missing mode must never upgrade a read-only session or its workers.
+  if (task.workflow?.codexMode === 'read-only' || previous === 'plan' || previous === 'read') return 'read-only'
   // Older sessions without mode metadata must not inherit a broader project default.
   if (task.session || previous) return 'workspace-write'
   return task.workflow?.codexMode ?? 'workspace-write'

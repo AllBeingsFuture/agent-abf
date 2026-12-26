@@ -14,6 +14,7 @@ async function setup(ctx) {
   await git(path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
     '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'start')
   const e = new Engine(dir, process.cwd(), process.execPath, () => {})
+  e.maxWorkers = 6
   ctx.after(() => {
     e.shutdown()
     e.db.close()
@@ -99,7 +100,7 @@ test('Auto directly executes simple requests with normal worker settings, even w
   assert.ok(existsSync(join(t.cwd, 'output.txt')))
   assert.equal(prompts.length, 1)
   assert.match(prompts[0].instructions, /规划要求[\s\S]+执行要求[\s\S]+isolated Git worktree/)
-  assert.match(prompts[0].text, /By default answer or complete the work yourself/)
+  assert.match(prompts[0].text, /Proactive multi-agent delegation is active/)
   assert.ok(prompts[0].text.endsWith('改一下按钮颜色'))
   assert.equal(e.state.tasks.length, 1)
   assert.equal(t.teamLog, undefined)
@@ -109,7 +110,7 @@ test('Auto directly executes simple requests with normal worker settings, even w
   assert.equal(t.phase, 'review')
 })
 
-test('Auto waits for approval at dispatch, pins the original commit and verifies reports without diffs before and after rework', async ctx => {
+test('Auto waits for approval, shares the lead checkout and verifies reports before and after rework', async ctx => {
   const { e, project } = await setup(ctx)
   const calls = []
   let checks = 0
@@ -141,7 +142,8 @@ test('Auto waits for approval at dispatch, pins the original commit and verifies
   await settle(e)
   const child = e.state.tasks.find(t => t.parent === id)
   assert.equal(child.start, lead.start)
-  assert.notEqual(child.cwd, lead.cwd)
+  assert.equal(child.cwd, lead.cwd)
+  assert.equal(child.branch, lead.branch)
   assert.equal(child.model, 'child-model')
   assert.equal(child.auto, undefined)
   assert.equal(child.messages[0].text, 'Adjusted UI')
@@ -161,6 +163,104 @@ test('Auto waits for approval at dispatch, pins the original commit and verifies
   }
   assert.equal(lead.teamLog[0].status, 'sent')
   assert.equal(lead.messages.at(-1).text, 'Verified')
+})
+
+test('five original reviewers fix their findings in the same checkout before lead verification', async ctx => {
+  const { e, project } = await setup(ctx)
+  const tasks = ['Engine', 'Memory', 'Git', 'UI', 'Channels'].map(title => ({
+    title, agent: 'codex', brief: 'Review ' + title,
+  }))
+  const leadCalls = [], checks = [], fixes = []
+  e.connect = async t => ({ send: async text => {
+    let reply
+    if (t.parent) {
+      if (text.endsWith('Review ' + t.title)) reply = 'Finding in ' + t.title
+      else {
+        fixes.push({ id: t.id, text })
+        writeFileSync(join(t.cwd, t.title + '.txt'), t.title)
+        reply = 'Fixed ' + t.title
+      }
+    } else if (t.auto.verifying) {
+      checks.push(text)
+      reply = 'Checked'
+    } else if (text.includes('Worker final answers received')) {
+      reply = 'Reviewed progress'
+    } else if (text.endsWith('全部修复一下。')) {
+      const token = text.match(/ABF-[a-f0-9-]+/)?.[0]
+      reply = tasks.map((task, i) => token + ' ' + JSON.stringify({ action: 'followup_task', to: i + 2, text: 'Fix ' + task.title })).join('\n')
+    } else {
+      leadCalls.push(text)
+      reply = leadCalls.length === 1 ? delegate(text, tasks) : 'Direct answer'
+    }
+    t.messages.push({ role: 'agent', text: reply })
+  } })
+  const id = await e.command('create', { project, agent: 'codex', auto: true, text: '审查一下项目' })
+  await settle(e)
+  const lead = e.task(id)
+  const reviewers = e.state.tasks.filter(t => t.parent === id)
+  assert.equal(reviewers.length, 5)
+  await e.command('send', { id, text: '全部修复一下。' })
+  await settle(e)
+  assert.equal(lead.phase, 'review', lead.error)
+  assert.equal(lead.summary, true)
+  assert.equal(leadCalls.length, 1)
+  assert.equal(checks.length, 2)
+  assert.equal(fixes.length, 5)
+  assert.equal(e.state.tasks.length, 6)
+  assert.equal((await git(lead.cwd, 'worktree', 'list', '--porcelain')).match(/^worktree /gm).length, 2)
+  assert.deepEqual(lead.teamLog.map(m => m.status), Array(5).fill('sent'))
+  for (const child of reviewers) {
+    const { text } = fixes.find(f => f.id === child.id)
+    assert.match(text, /全部修复一下。/)
+    assert.ok(text.includes('Finding in ' + child.title))
+    assert.equal(child.branch, lead.branch)
+    assert.equal(child.cwd, lead.cwd)
+    assert.equal(readFileSync(join(lead.cwd, child.title + '.txt'), 'utf8'), child.title)
+    assert.ok(checks[1].includes('Fixed ' + child.title))
+  }
+  await e.command('send', { id, text: '解释一下修复内容' })
+  await settle(e)
+  assert.equal(lead.messages.at(-1).text, 'Direct answer')
+  assert.equal(lead.summary, true)
+  assert.equal(checks.length, 2)
+  assert.equal(fixes.length, 5)
+})
+
+test('a worker can delegate within the root budget and verify the result before reporting up', async ctx => {
+  const { e, project } = await setup(ctx)
+  e.maxWorkers = 2
+  const checks = [], prompts = []
+  e.connect = async t => {
+    t.controls = [{ kind: 'reasoning', key: 'effort', value: 'xhigh', options: [] }]
+    return { send: async text => {
+      prompts.push(text)
+      let reply
+      if (t.auto?.verifying) {
+        checks.push([t.title, text])
+        reply = t.parent ? 'Worker verified the change' : 'Lead verified the result'
+      } else if (t.title === 'Implement') {
+        writeFileSync(join(t.cwd, 'implementation.txt'), 'Done')
+        reply = 'Implementation complete'
+      } else {
+        const title = t.parent ? 'Implement' : 'Component'
+        reply = delegate(text, [{ title, brief: title, agent: 'codex' }])
+      }
+      t.messages.push({ role: 'agent', text: reply })
+    } }
+  }
+  const id = await e.command('create', { project, agent: 'codex', auto: true, text: 'Root' })
+  await settle(e)
+  const root = e.task(id)
+  assert.equal(root.phase, 'review', root.error)
+  assert.equal(e.state.tasks.length, 3)
+  assert.equal(new Set(e.state.tasks.map(t => t.cwd)).size, 1)
+  assert.equal(readFileSync(join(root.cwd, 'implementation.txt'), 'utf8'), 'Done')
+  assert.deepEqual(checks.map(c => c[0]), ['Component', 'Root'])
+  assert.match(checks[0][1], /Implementation complete/)
+  assert.match(checks[1][1], /Worker verified the change/)
+  assert.ok(prompts.every(p => p.includes('Proactive multi-agent delegation is active')))
+  assert.match(prompts[2], /No new workers are available/)
+  assert.ok(e.state.tasks.every(t => t.controls[0].value === 'xhigh'))
 })
 
 test('Auto can work alongside children, delegate again and verify failed assignments without looping', async ctx => {
@@ -184,12 +284,14 @@ test('Auto can work alongside children, delegate again and verify failed assignm
   } })
   const id = await e.command('create', { project, agent: 'codex', auto: true, text: 'root' })
   const lead = e.task(id)
-  for (let n = 0; n < 500 && calls.length < 4; n++) await new Promise(r => setTimeout(r, 10))
+  for (let n = 0; n < 500 && calls.length < 5; n++) await new Promise(r => setTimeout(r, 10))
   release()
   await settle(e)
   assert.equal(lead.phase, 'review')
   assert.ok(existsSync(join(lead.cwd, 'core.txt')))
-  assert.equal(calls.length, 5)
+  assert.equal(calls.length, 6)
+  assert.match(calls[4], /Assignment failed.*B failed/)
+  assert.doesNotMatch(calls[4], /A finished/)
   assert.match(calls.at(-1), /Verify the team results/)
   assert.match(calls.at(-1), /A finished/)
   assert.match(calls.at(-1), /B failed/)

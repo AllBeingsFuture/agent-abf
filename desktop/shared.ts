@@ -61,8 +61,8 @@ export type DraftImage = { preview: string; data: string }
 export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
 export type UserMessage = { mobileLimit?: import('./mobile/access.js').Limit; quotes?: string[]; role: 'user'; text: string; images?: StoredImage[] }
-export type TeamMessage = { sender: number; id: string; text: string }
-export type TeamReport = { from: number; text: string; status: 'queued' | 'sent' | 'cancelled' }
+export type TeamMessage = { sender: number; id: string; text: string; passive?: boolean; content?: string }
+export type TeamReport = { from: number; senderPath?: string; text: string; status: 'queued' | 'sent' | 'cancelled'; failure?: boolean }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
 export type QueuedMessage = UserMessage & { draftText?: string; remote?: boolean }
 export type Message = {
@@ -115,8 +115,12 @@ export type Task = {
   forkOf?: { id: string; seq: number; index: number; head?: string }
   github?: import('./githubTypes.js').GitHubSource
   teamTemplate?: boolean
-  auto?: { work?: string; verifying?: boolean }
+  auto?: { work?: string; verifying?: boolean; maxWorkers?: number }
+  agentPath?: string
   teamBase?: string
+  teamRoot?: string
+  sharedWorkspace?: boolean
+  teamStatus?: 'closed' | 'interrupted'
   coordinating?: boolean
   teamLog?: { from: number; to: number; text: string; time: number; key: string; status: 'queued' | 'sent' | 'cancelled' }[]
   teamReports?: TeamReport[]

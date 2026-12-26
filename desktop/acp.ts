@@ -18,6 +18,8 @@ import {
 } from '@agentclientprotocol/sdk/unstable'
 import type { Agent, SessionControl, Probe, LiveCompactSettings } from './shared.js'
 import { prepareCompact, type CompactRuntime } from './liveCompact.js'
+import { TeamBridge, type TeamHandler } from './teamBridge.js'
+import { geminiWorkerSettings } from './gemini.js'
 import { prompts } from './prompts.js'
 
 export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -30,13 +32,14 @@ export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T
   ]).finally(() => clearTimeout(timer))
 }
 export interface Hooks {
+  team?: TeamHandler
   cursors?: boolean
   turnInstructions?: (model: string) => string | undefined
   question?: (q: CreateElicitationRequest, signal: AbortSignal) => Promise<import('./questions.js').AnswerResult>
   update: (u: SessionUpdate) => void
 }
 
-type PromptState = { failure?: 'tool' | 'permission'; declinedQuestion?: boolean }
+type PromptState = { failure?: 'tool' | 'permission'; declinedQuestion?: boolean; team?: AbortController }
 
 export class ToolInterruption extends Error {
   constructor(readonly reason: 'tool' | 'permission') {
@@ -76,6 +79,8 @@ export class Link {
   private earlyCommands?: { id: string; update: SessionUpdate }
   private firstPromptPrefix = ''
   private currentPrompt?: PromptState
+  private team?: TeamBridge
+  private readonly provider: string
   constructor(
     agent: Agent,
     cwd: string,
@@ -86,7 +91,9 @@ export class Link {
     compact?: LiveCompactSettings,
     channel?: ChannelConnection,
   ) {
-    if (agent.id !== 'codex' && agent.id !== 'claude') throw Error('仅支持内置 Agent。')
+    this.provider = agent.id
+    const gemini = agent.id === 'gemini' && !!hooks.team
+    if (agent.id !== 'codex' && agent.id !== 'claude' && !gemini) throw Error('仅支持内置 Agent。')
     const adapter = agent.id === 'codex' ? 'codex-acp' : 'claude-agent-acp'
     const entry = join(root, 'node_modules', '@agentclientprotocol', adapter, 'dist/index.js')
     const env: NodeJS.ProcessEnv = { ...workspaceEnv(), PATH: macPath() }
@@ -94,7 +101,8 @@ export class Link {
       if (k.startsWith('RELAY_') || k === 'NODE_OPTIONS' || k.startsWith('ELECTRON_')) delete env[k]
     env.ELECTRON_RUN_AS_NODE = '1'
     const file = cliPath(agent.id, env.PATH)
-    if (file) {
+    if (gemini && !file) throw Error('无法找到 Gemini CLI。')
+    if (file && !gemini) {
       env.PATH = dirname(file) + delimiter + env.PATH
       if (agent.id === 'claude') env.CLAUDE_CODE_EXECUTABLE = file
       else if (windowsCodexScript(file)) {
@@ -104,15 +112,43 @@ export class Link {
         env.RELAY_CODEX_JS = file
       } else env.CODEX_PATH = file
     }
+    const handleTeam = hooks.team
+    if (handleTeam) this.team = new TeamBridge(host, async (name, args, signal) => {
+      // The bridge lives for the ACP session, but a pending wait belongs to
+      // exactly one prompt. A provider may finish without cancelling its tools.
+      const turn = this.currentPrompt?.team
+      if (!turn || this.closed) throw Error('Inactive team session.')
+      return handleTeam(name, args, AbortSignal.any([signal, turn.signal]))
+    })
     if (agent.id === 'codex') {
       if (channel) configureChannel(env, channel)
       env.INITIAL_AGENT_MODE = codexMode
+      if (this.team) {
+        const config = JSON.parse(env.CODEX_CONFIG || '{}')
+        const { name, command, args, env: vars } = this.team.spec()
+        // No competing Codex V1/V2 tool surface. Keep unrelated provider and hook settings.
+        env.CODEX_CONFIG = JSON.stringify({
+          ...config,
+          mcp_servers: {
+            ...config.mcp_servers,
+            [name]: {
+              command, args, env: Object.fromEntries(vars.map(v => [v.name, v.value])),
+              enabled: true, required: true, tool_timeout_sec: 3610, default_tools_approval_mode: 'approve',
+            },
+          },
+          agents: { ...config.agents, enabled: false },
+          features: { ...config.features, multi_agent_v2: false },
+        })
+      }
       if (compact?.enabled === true) {
         this.compact = prepareCompact(host, env, compact, cwd)
         if (this.compact.config) env.CODEX_CONFIG = this.compact.config
       }
     }
-    this.child = spawn(groupFile(host, env), [entry], {
+    const cleanup = gemini && geminiWorkerSettings(env)
+    const script = gemini && file?.endsWith('.js')
+    const args = gemini ? [...(script ? [file!] : []), '--acp'] : [entry]
+    this.child = spawn(groupFile(gemini && !script ? file! : host, env), args, {
       cwd,
       env,
       stdio: 'pipe',
@@ -120,6 +156,7 @@ export class Link {
       windowsHide: true,
       shell: false,
     })
+    if (cleanup) this.child.once('close', cleanup)
     this.child.stderr.setEncoding('utf8').on('data', (s) => {
       this.diagnostic = (this.diagnostic + s).slice(-2048)
     })
@@ -166,6 +203,7 @@ export class Link {
         Readable.toWeb(this.child.stdout) as any,
       ),
     )
+    this.conn.signal.addEventListener('abort', () => this.team?.close(), { once: true })
     this.child.once('exit', (code) => this.conn.close(new Error('ACP 适配器已退出 ' + code)))
   }
   async init(login?: 'chat-gpt'): Promise<Probe> {
@@ -206,8 +244,17 @@ export class Link {
       throw Error('此连接无法恢复。请新建会话或从之前的回复创建分支。')
     const server = this.compact?.server
     if (server) instructions = [instructions, prompts.liveCompact].filter(Boolean).join('\n\n')
+    const mcpServers = server ? [server] : []
+    if (this.team) {
+      await this.team.start()
+      if (this.provider !== 'codex') mcpServers.push(this.team.spec())
+    }
     const p = {
-      cwd, mcpServers: server ? [server] : [],
+      cwd, mcpServers,
+      ...(this.team && this.provider === 'claude' && { _meta: { claudeCode: { options: {
+        disallowedTools: ['Agent', 'Task', 'TeamCreate', 'TeamDelete', 'SendMessage'],
+        allowedTools: ['mcp__abf_team__*'],
+      } } } }),
       ...(instructions && this.supportsSystemPrompt ? {
         systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: instructions }] },
       } : {}),
@@ -324,7 +371,7 @@ export class Link {
   }
   async send(text: string, images: string[] = []) {
     const started = performance.now()
-    const state: PromptState = {}
+    const state: PromptState = { team: this.team && new AbortController() }
     this.currentPrompt = state
     let result: import('@agentclientprotocol/sdk/unstable').PromptResponse
     try {
@@ -335,6 +382,7 @@ export class Link {
       const instructions = model && !command ? this.hooks.turnInstructions?.(model) : undefined
       result = await this.conn.agent.request('session/prompt', this.prompt(this.firstPromptPrefix + text, images, instructions))
     } finally {
+      state.team?.abort()
       this.currentPrompt = undefined
     }
     this.firstPromptPrefix = ''

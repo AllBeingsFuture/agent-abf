@@ -325,13 +325,16 @@ function NewTask({
     [mode, setMode] = useState<'auto' | 'single' | 'custom'>('auto'),
     [steps, setSteps] = useState<PlanStep[]>(),
     [manual, m] = useState(false),
+    [geminiWorker, chooseGemini] = useState(false),
     [busy, s] = useState(false)
   const repo = projects.find((v) => v.id === id)
   const auto = !draft && mode === 'auto'
   const multi = !draft && !!repo && mode !== 'single'
+  const geminiDetected = inventory(s => s.items?.some(c => c.id === 'gemini'))
   const template = multi && mode === 'custom' ? steps : undefined
   function selectProject(value: string) {
     setSteps(undefined)
+    chooseGemini(false)
     p(value)
   }
   const { text, set: x, input: prompt, attachments: media, composerProps } =
@@ -349,7 +352,9 @@ function NewTask({
   }
   const codexMode = workflow.codexMode ?? defaultTaskMode
   const agent = (multi ? workflow.planner : workflow.executor) || 'codex'
-  const usesCodex = template ? template.some(item => item.agent === 'codex') || manual
+  const canUseGemini = auto && !manual && geminiDetected && !(agent === 'codex' && codexMode === 'read-only')
+  const useGemini = canUseGemini && geminiWorker
+  const usesCodex = useGemini ? agent === 'codex' : template ? template.some(item => item.agent === 'codex') || manual
     : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
   const agents = store((s) => s.state.agents)
   const canStart = !!repo && !busy && !voice.active && !media.loading
@@ -357,7 +362,7 @@ function NewTask({
     if (!canStart) return
     s(true)
     const task = await call('create', { project: id, agent, text, auto, team: multi && !auto, manual: multi && manual,
-      workflow, images: media.images, template, github: draft?.source, title: draft?.title })
+      geminiWorker: useGemini, workflow, images: media.images, template, github: draft?.source, title: draft?.title })
     if (task) open(task, id)
     s(false)
   }
@@ -421,7 +426,7 @@ function NewTask({
             </button>
           ))}
         </div>
-        {auto && <div className="hint">{isWindows ? '主助手按需分派子任务并验收' : '主助手先检查需求，简单任务直接完成，需要协作时再分派并验收。'}</div>}</>}
+        {auto && <div className="hint">{isWindows ? '主助手按需分派子任务并验收' : '主助手按需并行分工，逐项接收结果并续派。成员共用工作区和分支。'}</div>}</>}
         <textarea
           ref={prompt}
           autoFocus
@@ -447,14 +452,18 @@ function NewTask({
             <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
           </label>}
           {!template && <label>{auto ? '子任务执行者' : '执行任务'}
-            {multi ? <select value={workflow.executor || ''} onChange={e => update({ executor: e.target.value, model: '' })}>
+            {multi ? <select value={useGemini ? 'gemini' : workflow.executor || ''} onChange={e => {
+              chooseGemini(e.target.value === 'gemini')
+              if (e.target.value !== 'gemini') update({ executor: e.target.value, model: '' })
+            }}>
               <option value="">由主助手分配</option>
+              {canUseGemini && <option value="gemini">Gemini CLI（仅本次）</option>}
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
           </label>}
         </div>}
         {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
-          workers={multi && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
+          workers={multi && !useGemini && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
           disabled={busy} update={update} />}
         {repo && usesCodex && <label className="taskPermission">Codex 执行权限
           <select aria-label="Codex 执行权限" value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
@@ -465,7 +474,8 @@ function NewTask({
         {multi && <label className="inline">
           <input type="checkbox" checked={manual} onChange={e => m(e.target.checked)} />分派前确认计划
         </label>}
-        {auto && manual && <div className="hint">只在启动子任务前确认。主助手可按所选权限直接操作项目。</div>}
+        {auto && manual && <div className="hint">使用原有的分工计划，确认后再启动子任务。主助手可按所选权限直接操作项目。</div>}
+        {useGemini && <div className="hint">子任务及继承的对话将发送给本机 Gemini CLI，使用它的登录和权限设置。</div>}
         {repo && <AutomationSettings workflow={workflow} update={update} git={!!repo.base} />}
         {repo && !draft && <details className="taskDefaults">
           <summary>项目规则与默认配置{workflow.setupCommand?.trim() && metaGap + '将运行初始化命令'}</summary>
@@ -954,7 +964,8 @@ function Detail({
     return () => { current = false; off() }
   }, [t.id])
   const unavailable = !state.agents.some(a => a.id === t.agent)
-  const sendLocked = unavailable || (isWindows && t.questions.length > 0) || t.phase === 'plan' || (busy && t.phase !== 'running')
+  const canSteer = t.phase === 'running' || (t.auto && t.phase === 'team')
+  const sendLocked = unavailable || (isWindows && t.questions.length > 0) || t.phase === 'plan' || (busy && !canSteer)
   const controlsLocked = busy || sendLocked || submitting
   const permission = t.controls?.find(c => c.kind === 'mode')
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
@@ -1101,8 +1112,8 @@ function Detail({
                   title={[t.cwd && '输入 @ 引用工作区文件和技能', t.commands?.length && '输入 / 查看可用的 Agent 指令'].filter(Boolean).join(isWindows ? '\n' : ' · ')}
                   value={text}
                   onChange={e => { set(e.target.value); references.track(e.currentTarget) }}
-                  placeholder={isWindows ? (sendLocked ? '暂存草稿' : t.phase === 'running' ? '补充要求' : '输入消息')
-                    : sendLocked ? '当前会话暂时无法发送' : t.phase === 'running' ? '执行中，按回车发送补充消息…' : '输入消息…'}
+                  placeholder={isWindows ? (sendLocked ? '暂存草稿' : canSteer ? '补充要求' : '输入消息')
+                    : sendLocked ? '当前会话暂时无法发送' : canSteer ? '执行中，按回车发送补充消息…' : '输入消息…'}
                   onKeyDown={e => {
                     if (composing(e.nativeEvent)) return
                     if (!references.key(e) && !commands.key(e)) sendOnEnter(e, send)
@@ -1199,7 +1210,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
           <AgentSelect value={agent} set={setAgent} label="聊天助手" marks={isWindows} />
-          <label className="inline" title="主助手按需分派，启动子任务前需要你确认">
+          <label className="inline" title="主助手可主动分派任务，使用 abf 协作工具">
             <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排
           </label>
           <div className="spacer" />
@@ -1239,7 +1250,7 @@ function sessionGroups(tasks: Task[]) {
   const visible = tasks.filter(t => !t.archived && !t.folded).sort(recentFirst)
   const groups = new Map(visible.map(task => [task.id, { task, members: [] as Task[] }]))
   for (const task of visible) {
-    const parent = task.parent && groups.get(task.parent)
+    const parent = task.parent && groups.get(task.teamRoot ?? task.parent)
     // An archived lead must not hide its remaining conversations.
     if (parent && !parent.task.parent) {
       parent.members.push(task)
