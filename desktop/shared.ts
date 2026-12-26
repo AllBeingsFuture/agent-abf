@@ -162,6 +162,8 @@ export type Task = {
   pendingImages?: StoredImage[]
   outbox?: QueuedMessage[]
   teamInbox?: TeamMessage[]
+  // Removed from the inbox while the current prompt owns delivery.
+  pendingTeamMessages?: TeamMessage[]
   session?: string
   sessionPolicyVersion?: number
   contextUsage?: { used: number; size: number }

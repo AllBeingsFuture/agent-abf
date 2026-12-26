@@ -7,7 +7,8 @@ import { ChannelSelect } from './Channels'
 import './team.css'
 
 const reportStatus = { queued: '待转交', sent: '已转交', cancelled: '已取消' }
-const ended = (t: Task) => ['done', 'review', 'paused', 'failed'].includes(t.phase)
+const ended = (t: Task) => ['done', 'review', 'paused', 'failed'].includes(t.phase) &&
+  !t.teamInbox?.some(m => !m.passive)
 
 export function Team({ t, state, call }: {
   t: Task
@@ -28,7 +29,16 @@ export function Team({ t, state, call }: {
   const log = lead.teamLog || []
   const finished = group.filter(ended).length
   const reports = lead.teamReports?.concat(group.flatMap(c => c.teamReports ?? []))
-  const delivered = group.filter(c => reports?.findLast(r => r.from === c.seq)?.status === 'sent').length
+  const reportRows = reports && group.map(c => {
+    const history = reports.filter(r => r.from === c.seq)
+    // A follow-up can sit in the inbox before the member leaves review.
+    const interrupted = c.phase === 'paused' || c.teamStatus === 'interrupted'
+    const current = ended(c) && !interrupted ? history.pop() : undefined
+    const status = current ? reportStatus[current.status] : interrupted ? '已中断，未提供报告'
+      : ended(c) ? '未提供报告' : '等待报告'
+    return { member: c, current, history, status }
+  })
+  const delivered = reportRows?.filter(row => row.current?.status === 'sent').length
   const canAdd = !lead.agentPath && !lead.summary && (lead.phase === 'team' || lead.coordinating) &&
     group.filter(c => c.teamStatus !== 'closed').length < (lead.auto?.maxWorkers ?? 6)
   async function add() {
@@ -42,7 +52,7 @@ export function Team({ t, state, call }: {
     save(false)
   }
   return <details className="teamPanel" open>
-    <summary>协作团队{metaGap}{finished}/{group.length} 已结束　{reports && `报告已转交 ${delivered}/${group.length}　`}{log.length} 条消息</summary>
+    <summary>协作团队{metaGap}{finished}/{group.length} 已结束　{reportRows && `本轮报告已转交 ${delivered}/${group.length}　`}{log.length} 条消息</summary>
     {lead.auto && lead.branch && <div>{group.every(c => c.sharedWorkspace)
       ? '子任务与主助手共用工作区和分支 ' + lead.branch
       : '部分子任务使用独立分支，请在对应工作区查看结果。'}</div>}
@@ -63,16 +73,19 @@ export function Team({ t, state, call }: {
       <input autoFocus placeholder="分配一个新任务…" maxLength={24000} value={brief} onChange={e=>setBrief(e.target.value)}/>
       <button disabled={!brief.trim() || saving} onClick={add}>分派</button>
     </div>}
-    {reports && <details><summary>子任务报告</summary>
-      {group.map(c => {
-        const entries = reports.filter(r => r.from === c.seq)
-        const latest = entries.at(-1)
-        const status = latest ? reportStatus[latest.status] : ended(c) ? '未提供报告' : '等待报告'
-        return <div className="teamEntry" key={c.id}>
-          <small>AG-{c.seq}{metaGap}{c.title}　{status}</small>
-          <div>{entries.map(r => r.text).join('\n\n')}</div>
-        </div>
-      })}
+    {reportRows && <details><summary>子任务报告</summary>
+      <small>按每位成员的最新一轮统计。“已转交”表示已发送给派工助手，不代表已读。</small>
+      {reportRows.map(({ member: c, current, history, status }) => <div className="teamEntry" key={c.id}>
+        <small>AG-{c.seq}{metaGap}{c.title}　本轮：{status}</small>
+        {current && <div>{current.text}</div>}
+        {!!history.length && <details>
+          <summary>历史报告{metaGap}{history.length} 份</summary>
+          {history.map((r, i) => <div key={i}>
+            <small>#{i + 1}{metaGap}{reportStatus[r.status]}</small>
+            <div>{r.text}</div>
+          </div>)}
+        </details>}
+      </div>)}
     </details>}
     {!!log.length && <details><summary>协作消息{metaGap}{log.length}{!lead.auto && '/24'}</summary>
       {log.map(m => <div className="teamEntry" key={m.key}>

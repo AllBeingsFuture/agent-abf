@@ -53,6 +53,123 @@ for (const action of ['interrupt_agent', 'stop', 'dispatcher failure']) {
   })
 }
 
+for (const [fast, fail] of [[true, false], [true, true], [false, false]]) {
+  const result = fail ? 'failed' : 'passed'
+  test(`${result} project tests do not hide a reassigned worker's ${fast ? 'queued report' : 'active turn'}`, { timeout: 15000 }, async ctx => {
+    const { e, lead, call, find, log } = await fixture(ctx)
+    await spawn(call, 'worker', 'inspect')
+    await call('wait_agent')
+    const worker = find('worker')
+    const gate = Promise.withResolvers()
+    let checks = 0
+    lead.workflow.testCommand = 'node --version'
+    e.commands.run = async task => {
+      assert.equal(task, lead)
+      if (++checks === 1) {
+        await gate.promise
+        if (fail) {
+          // The real command runner changes phase before returning a test failure.
+          task.phase = 'review'
+          return false
+        }
+      }
+      return true
+    }
+    finishHeld(e, lead)
+    try {
+      await until(() => checks === 1)
+      await e.command('send', { id: worker.id, text: fast ? 'inspect again' : 'hold-test' }, true)
+      await until(() => fast ? lead.teamReports[1]?.status === 'queued' : prompting(e, worker))
+    } finally {
+      gate.resolve()
+    }
+    if (!fast) {
+      await until(() => !e.jobs.has(lead.id))
+      assert.equal(lead.phase, 'team')
+      finishHeld(e, worker)
+    }
+    await until(() => lead.phase === 'review' && !e.jobs.size)
+    assert.deepEqual(lead.teamReports.map(r => r.status), ['sent', 'sent'])
+    assert.equal(checks, 2)
+    assert.equal(readFileSync(log, 'utf8').split('Sender: /root/worker').length - 1, 1)
+  })
+}
+
+test('a failed dispatcher cancels pending work without blocking its parent or holding a slot', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find, log } = await fixture(ctx)
+  await spawn(call, 'owner')
+  const owner = find('owner')
+  await until(() => prompting(e, owner))
+  const nested = mcp(ctx, e.links.get(owner.id).team.spec())
+  await spawn(nested, 'leaf')
+  await until(() => prompting(e, find('owner/leaf')))
+  await call('send_message', { target: 'owner', message: 'keep-note' })
+  await call('followup_task', { target: 'owner', message: 'obsolete-work' })
+  e.links.get(owner.id).close()
+  assert.match((await call('wait_agent')).messages[0], /Agent errored/)
+  await until(() => e.jobs.size === 1)
+  assert.equal(owner.phase, 'failed')
+  assert.equal(find('owner/leaf').phase, 'paused')
+  assert.deepEqual(owner.teamInbox.map(m => m.text), ['keep-note'])
+  assert.deepEqual(lead.teamLog.map(m => m.status), ['queued', 'cancelled'])
+  e.maxWorkers = 1
+  await spawn(call, 'replacement', 'inspect')
+  await call('wait_agent')
+  finishHeld(e, lead)
+  await until(() => !e.jobs.size && lead.phase === 'review')
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /obsolete-work/)
+})
+
+for (const failure of ['disconnect', 'restart']) {
+  test(`mail in a starting prompt survives a ${failure} without replaying stale work`, { timeout: 15000 }, async ctx => {
+    const { e, lead, call, find, log, restart } = await fixture(ctx)
+    await spawn(call, 'receiver', 'first')
+    await call('wait_agent')
+    const worker = find('receiver')
+    const connect = e.connect.bind(e)
+    const gate = Promise.withResolvers()
+    let blocked = false
+    e.connect = async (task, ...args) => {
+      if (task === worker && !blocked) {
+        blocked = true
+        await gate.promise
+        throw Error('lost connection before prompt')
+      }
+      return connect(task, ...args)
+    }
+    let reopening
+    try {
+      await call('send_message', { target: 'receiver', message: 'before-disconnect' })
+      await call('followup_task', { target: 'receiver', message: 'stale-work' })
+      await until(() => blocked)
+      await call('send_message', { target: 'receiver', message: 'later-note' })
+      assert.deepEqual(lead.teamLog.map(m => m.status), ['queued', 'queued', 'queued'])
+      if (failure === 'restart') reopening = restart()
+    } finally {
+      gate.resolve()
+    }
+    const engine = reopening ? await reopening : e
+    let active = call
+    const root = engine.task(lead.id)
+    if (reopening) {
+      assert.equal(engine.jobs.size, 0)
+      await engine.command('send', { id: root.id, text: 'hold-test' }, true)
+      await until(() => prompting(engine, root))
+      active = mcp(ctx, engine.links.get(root.id).team.spec())
+    } else {
+      assert.match((await call('wait_agent')).messages[0], /lost connection before prompt/)
+    }
+    assert.deepEqual(root.teamLog.map(m => m.status), ['queued', 'cancelled', 'queued'])
+    await active('followup_task', { target: 'receiver', message: 'new-work' })
+    assert.match((await active('wait_agent')).messages[0], /local result/)
+    const requests = readFileSync(log, 'utf8')
+    assert.match(requests, /before-disconnect.*later-note.*new-work/)
+    assert.doesNotMatch(requests, /stale-work/)
+    assert.equal(requests.split('before-disconnect').length, 2)
+    assert.deepEqual(root.teamLog.map(m => m.status), ['sent', 'cancelled', 'sent', 'sent'])
+  })
+}
+
 test('wait_agent keeps the JSON status separate from fallback MCP mail', { timeout: 15000 }, async ctx => {
   const { e, lead, call, find } = await fixture(ctx)
   await spawn(call, 'worker')

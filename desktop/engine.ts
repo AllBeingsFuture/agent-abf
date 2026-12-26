@@ -13,7 +13,7 @@ import { AgentActivity, updateToolEdits } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
-import { canWakeWorker, chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, readOnlyTeam, supportsCodexModeSwitch } from './permissions.js'
+import { canWakeWorker, chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, readOnlyTeam, supportsCodexModeSwitch, withinCodexMode, type CodexMode } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, validateSteps, assignment, boundedReport, teamResults } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
@@ -41,7 +41,7 @@ import { compactSettings, compactStatus, compactTitle, freezeCompact } from './l
 import { cliPath, CodexAgentLimits, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes, workerChannelFor } from './shared.js'
-import type { Workflow, State, Task, Phase, Project, Message, TeamReport, UserMessage, QueuedMessage, PlanStep } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, Message, TeamMessage, TeamReport, UserMessage, QueuedMessage, PlanStep } from './shared.js'
 
 export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
@@ -94,9 +94,11 @@ export class Engine {
     () => this.state.modelEnhancement?.enabled === true)
   links = new Map<string, Link>()
   private waits = new AgentWaits()
-  private pendingForks = new Map<string, () => void>()
+  // A native snapshot is valid only while the spawning tool holds its source turn.
+  private pendingForks = new Map<string, { source: string; done: () => void }>()
   private reportsInPrompt = new WeakSet<TeamReport>()
   private livePrompts = new Map<string, LivePrompt>()
+  private replyIds = new WeakMap<Link, string | undefined>()
   private timelines = new WeakMap<Link, Timeline>()
   private sentContext = new WeakMap<Link, SentContext>()
   jobs = new Set<string>()
@@ -268,10 +270,11 @@ export class Engine {
     role: Task['role'] = 'worker',
     workflow?: Workflow,
     agentPath?: string,
+    batch?: Task[],
   ) {
     const owner = this.project(project)
     if (!(agentPath && agent === 'gemini')) this.agent(agent)
-    const seq = (this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1
+    const seq = (batch?.at(-1)?.seq ?? this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1
     const t: Task = {
       id: randomUUID(),
       archived: owner.removed || undefined,
@@ -295,8 +298,11 @@ export class Engine {
       base: '',
       start: '',
     }
-    this.state.lastSeq = t.seq
-    this.state.tasks.unshift(t)
+    if (batch) batch.push(t)
+    else {
+      this.state.lastSeq = t.seq
+      this.state.tasks.unshift(t)
+    }
     return t
   }
   codexChannel(t: Task) {
@@ -350,13 +356,41 @@ export class Engine {
     for (const c of idle.slice(0, needed)) this.release(c.id)
     return true
   }
+  private async confirmCodexMode(t: Task, link: Link, mode: CodexMode, advertised = false) {
+    if (t.agent !== 'codex' || (mode !== 'read-only' && !(t.agentPath && t.parent))) return
+    const current = () => t.controls?.find(c => c.kind === 'mode')
+    const control = current()
+    // Old adapters can honor INITIAL_AGENT_MODE without exposing controls. A fork
+    // may inherit a different mode, so it always needs explicit confirmation.
+    if (!control && !advertised && !link.forked) return
+    // Do not broaden a session that resumed with fewer permissions. Native
+    // forks still require the exact requested mode (or a read-only alias).
+    const allowed = control && withinCodexMode(control.value, mode)
+    if (allowed && (!link.forked || mode === 'read-only')) return
+    const expected = control && mode === 'read-only' ? readMode(control) : mode
+    try {
+      if (control && expected && !allowed) Object.assign(t, await link.setControl(control, expected))
+      if (!expected || current()?.value !== expected)
+        throw Error(t.parent ? '无法确认 Codex 子任务权限。' : '无法确认 Codex 会话权限。')
+    } catch (error) {
+      if (link.forked) t.session = undefined
+      t.controls = t.controls?.filter(c => c.kind !== 'mode')
+      this.release(t.id)
+      throw error
+    }
+  }
   async connect(t: Task, configuring = false) {
     if ((t.agentPath || t.auto) && (configuring || !t.parent)) {
       await this.agentLimits.refresh()
       if (this.quitting || t.archived || (!configuring && !active(t.phase))) throw Error('已取消')
     }
+    const requestedMode = t.parent && t.agent === 'codex' && readOnlyTeam(this.task(t.teamRoot ?? t.parent))
+      ? 'read-only' : initialCodexMode(t)
     const old = this.links.get(t.id)
-    if (old?.session && !old.closed && !old.conn.signal.aborted) return old
+    if (old?.session && !old.closed && !old.conn.signal.aborted) {
+      await this.confirmCodexMode(t, old, requestedMode)
+      return old
+    }
     old?.close()
     // Established abf teams and explicitly confirmed plans keep their own protocol.
     // Select the runtime before session/new, including connections made to configure a blank task.
@@ -366,12 +400,8 @@ export class Engine {
     const activity = new AgentActivity(t)
     delete t.rewindPoints
     const timeline = rewindable(t) ? new Timeline(t) : undefined
-    let lastMessageId: string | undefined
     let lastCompactRead = 0
     const cwd = t.project === 'chat' ? chatLaunchDir : t.cwd
-    const childMode = t.agentPath && t.parent && t.agent === 'codex'
-      ? (t.workflow?.codexMode === 'read-only' || readOnlyTeam(this.task(t.teamRoot ?? t.parent))
-        ? 'read-only' : initialCodexMode(t)) : undefined
     const link = new Link(
       t.agentPath && t.agent === 'gemini' ? { id: 'gemini', name: 'Gemini CLI' } : this.agent(t.agent),
       cwd,
@@ -411,7 +441,7 @@ export class Engine {
                 throw Error('回退位置不匹配。')
               timeline.apply(u.cursorId, this.db)
               if (t.rewindPending === u.cursorId) delete t.rewindPending
-              lastMessageId = undefined
+              this.replyIds.delete(link)
             } catch {
               this.interrupt(t)
               this.release(t.id)
@@ -459,9 +489,14 @@ export class Engine {
             const text = this.preview?.chunk(t.id, u.content.text) ?? u.content.text
             if (!text) return
             const last = t.messages.at(-1)
-            if (last?.role === 'agent' && (!u.messageId || !lastMessageId || u.messageId === lastMessageId)) last.text += text
-            else t.messages.push({ role: 'agent', agent: t.agent, text })
-            if (u.messageId) lastMessageId = u.messageId
+            const prior = this.replyIds.get(link)
+            if (last?.role === 'agent' && this.replyIds.has(link) && (!u.messageId || !prior || u.messageId === prior)) {
+              last.text += text
+              if (u.messageId) this.replyIds.set(link, u.messageId)
+            } else {
+              t.messages.push({ role: 'agent', agent: t.agent, text })
+              this.replyIds.set(link, u.messageId ?? undefined)
+            }
             timeline?.entity('agent_message', u.messageId, t.messages.at(-1))
           } else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
             const key = u.toolCallId
@@ -515,7 +550,7 @@ export class Engine {
           })
         },
       },
-      childMode ?? initialCodexMode(t),
+      requestedMode,
       this.state.liveCompact,
       t.agent === 'codex' ? this.codexChannel(t) : undefined,
     )
@@ -541,9 +576,9 @@ export class Engine {
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
     const instructions = this.sessionInstructions(t)
+    const fork = this.pendingForks.get(t.id)
     const info = await link.start(cwd, t.session, instructions, t.sessionPolicyVersion !== sessionPolicyVersion,
-      t.agentFork?.session)
-    this.pendingForks.get(t.id)?.()
+      fork?.source).finally(() => fork?.done())
     const policy = link.compact?.server ? instructions + '\n\n' + prompts.liveCompact : instructions
     this.sentContext.set(link, { policy, memories: new Set(), reports: new WeakSet() })
     Object.assign(t, info)
@@ -564,11 +599,10 @@ export class Engine {
         '，本次使用' + (t.model ? ' ' + t.model : '适配器默认模型') + '。' })
     }
     const mode = t.controls?.find(c => c.kind === 'mode')
-    if (mode && (t.role !== 'worker' || (t.scheduleId && t.workflow?.codexMode === 'read-only'))) {
+    if (t.agent !== 'codex' && mode && (t.role !== 'worker' || (t.scheduleId && t.workflow?.codexMode === 'read-only'))) {
       const safe = readMode(mode)
       if (safe && mode.value !== safe) Object.assign(t, await link.setControl(mode, safe))
     }
-    if (t.scheduleId) t.scheduleMode ??= t.controls?.find(c => c.kind === 'mode')?.value ?? ''
     if (requested?.effort) {
       // The adapter can return different effort options after switching models.
       const control = t.controls?.find(c => c.kind === 'reasoning' && c.options.some(o => o.id === requested.effort))
@@ -583,21 +617,8 @@ export class Engine {
           Object.assign(t, await link.setControl(control, prior.value))
       }
     }
-    if (childMode) {
-      // A fork can start with a persisted parent mode. Never prompt an unconfirmed fork.
-      const current = () => t.controls?.find(c => c.kind === 'mode')
-      const control = current()
-      const expected = control && childMode === 'read-only' ? readMode(control) : childMode
-      try {
-        if (control && expected && control.value !== expected) Object.assign(t, await link.setControl(control, expected))
-        if ((control || link.forked) && (!expected || current()?.value !== expected))
-          throw Error('无法确认 Codex 子任务权限。')
-      } catch (error) {
-        t.session = undefined
-        t.controls = t.controls?.filter(c => c.kind !== 'mode')
-        throw error
-      }
-    }
+    await this.confirmCodexMode(t, link, requestedMode, !!mode || info.controls.some(c => c.kind === 'mode'))
+    if (t.scheduleId) t.scheduleMode ??= t.controls?.find(c => c.kind === 'mode')?.value ?? ''
     if (link.forked) {
       // Discard fallback data only after confirming the fork's model and permissions.
       delete t.forkContext
@@ -626,18 +647,27 @@ export class Engine {
     }
     t.questions = []
   }
+  private setTeamMessageStatus(t: Task, item: TeamMessage, status: 'sent' | 'cancelled') {
+    const lead = t.parent ? this.state.tasks.find(c => c.id === (t.teamRoot ?? t.parent)) : t
+    const entry = lead?.teamLog?.find(m => m.key === item.id)
+    if (entry) entry.status = status
+  }
   private cancelTeamMessages(t: Task, keepMail = false) {
     if (!keepMail) {
       for (const report of t.teamReports ?? []) {
         if (report.status === 'queued') report.status = 'cancelled'
       }
     }
+    // A disconnect or restart can precede even the first ACP request. Recover
+    // these notes ahead of newer mail, but never replay an old assignment.
+    if (t.pendingTeamMessages) {
+      t.teamInbox = t.pendingTeamMessages.concat(t.teamInbox ?? [])
+      delete t.pendingTeamMessages
+    }
     if (!t.teamInbox?.length) return
-    const lead = t.parent ? this.state.tasks.find(c => c.id === (t.teamRoot ?? t.parent)) : t
     for (const item of t.teamInbox) {
       if (keepMail && item.passive) continue
-      const entry = lead?.teamLog?.find(m => m.key === item.id)
-      if (entry) entry.status = 'cancelled'
+      this.setTeamMessageStatus(t, item, 'cancelled')
     }
     if (keepMail) t.teamInbox = t.teamInbox.filter(item => item.passive)
     if (!keepMail || !t.teamInbox.length) delete t.teamInbox
@@ -646,7 +676,10 @@ export class Engine {
     this.cancelOutbox(t)
     // A failed coordinator can still receive reports. Preserve them across restart.
     if (t.phase === 'failed' && t.teamLog && !t.summary) {
-      if (stoppedAt == null) return false
+      if (stoppedAt == null) {
+        this.cancelTeamMessages(t, true)
+        return false
+      }
       t.summary = true
     }
     const pending = interruptible(t)
@@ -771,15 +804,19 @@ export class Engine {
     return steps
   }
   private memberWorkflow(t: Task, step: Pick<PlanStep, 'agent' | 'channel'>): Workflow {
-    const restricted = readOnlyTeam(this.task(t.teamRoot ?? t.parent ?? t.id))
-    if (restricted && step.agent !== 'codex') throw Error('只读 Codex 主助手仅可分派给只读 Codex 成员。')
+    const root = this.task(t.teamRoot ?? t.parent ?? t.id)
+    if (readOnlyTeam(root) && step.agent !== 'codex') throw Error('只读 Codex 主助手仅可分派给只读 Codex 成员。')
     const channel = step.agent === 'codex' ? this.channels.selection(step.channel ?? workerChannelFor(t, this.state.tasks)) : undefined
     const workflow = { ...t.workflow, channel, workerChannel: undefined }
     if (t.auto) {
       // Run checkout setup and the configured project test once, on the owner.
       workflow.setupCommand = workflow.testCommand = undefined
-      if (restricted) workflow.codexMode = 'read-only'
-      else if (t.agent === 'codex' && step.agent === 'codex') workflow.codexMode = initialCodexMode(t)
+      if (t.agent === 'codex' && step.agent === 'codex') workflow.codexMode = initialCodexMode(t)
+    }
+    // An intermediary on another provider may retain a workflow from before the owner changed modes.
+    if (root.auto && root.agent === 'codex' && step.agent === 'codex') {
+      const limit = initialCodexMode(root)
+      if (!withinCodexMode(workflow.codexMode ?? 'workspace-write', limit)) workflow.codexMode = limit
     }
     return workflow
   }
@@ -806,6 +843,26 @@ export class Engine {
     t.phase = 'plan'
     if (!t.manual) this.launch(t)
   }
+  private publishMembers(lead: Task, members: Task[], copyImages: boolean) {
+    // Publish only after all copies succeed, including the last image of a batch.
+    const originals = lead.pendingImages
+    if (copyImages && originals?.length) {
+      const images = this.attachments.load(lead.id, originals).map((data, i) => ({ data, preview: originals[i].preview }))
+      this.db.exec('SAVEPOINT member_images')
+      try {
+        for (const child of members)
+          child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
+        this.db.exec('RELEASE member_images')
+      } catch (error) {
+        this.db.exec('ROLLBACK TO member_images; RELEASE member_images')
+        throw error
+      }
+    }
+    for (const child of members) {
+      this.state.lastSeq = child.seq
+      this.state.tasks.unshift(child)
+    }
+  }
   launch(t: Task, steps = t.steps) {
     if (!steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
     this.agent(t.agent)
@@ -817,16 +874,12 @@ export class Engine {
       return { step, workflow: this.memberWorkflow(t, step) }
     })
     const made: Task[] = []
-    const images = t.pendingImages
-      ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview }))
-      : []
     for (const { step, workflow } of assignments) {
-      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', workflow)
+      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', workflow, undefined, made)
       this.attachMember(t, child)
-      if (images.length) child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
       if (step.after) child.after = made[step.after - 1].id
-      made.push(child)
     }
+    this.publishMembers(t, made, true)
     this.beginTurn(t)
     t.phase = 'team'
     t.teamLog ??= []
@@ -848,7 +901,7 @@ export class Engine {
     this.save()
   }
   private release(id: string) {
-    this.pendingForks.get(id)?.()
+    this.pendingForks.get(id)?.done()
     const task = this.state.tasks.find(t => t.id === id)
     if (task) {
       delete task.rewindPoints
@@ -858,7 +911,18 @@ export class Engine {
     this.links.delete(id)
   }
   private async finishWorker(t: Task) {
-    if (t.workflow?.testCommand && !(await this.commands.run(t, () => this.save()))) return
+    if (t.workflow?.testCommand) {
+      const passed = await this.commands.run(t, () => this.save())
+      // The last prompt is over, but a child can be reassigned during project tests.
+      // A failed test also sets review; neither result may hide newly queued work.
+      if (t.agentPath && t.teamLog && (t.phase === 'running' || t.phase === 'review') &&
+          (this.hasOutstanding(t) || t.teamReports?.some(r => r.status === 'queued'))) {
+        t.summary = false
+        t.phase = 'team'
+        return
+      }
+      if (!passed) return
+    }
     if (!active(t.phase)) return
     t.phase = 'review'
     // An after-reply cursor can arrive before the next prompt is known.
@@ -899,7 +963,7 @@ export class Engine {
       const live = this.livePrompts.get(t.id)
       const messages: string[] = []
       while (t.teamInbox?.length && t.teamInbox[0].id !== live?.steeringItem) {
-        const item = this.takeTeamMessage(t)
+        const item = this.takeTeamMessage(t, 'sent')
         messages.push(item.content ?? teamMessage(item.sender, item.text))
       }
       for (const report of t.teamReports ?? []) if (unread(report) && !live?.steeringReports?.has(report)) {
@@ -923,9 +987,8 @@ export class Engine {
             levels?.length && !levels.some(c => c.options.some(o => o.id === settings.effort)))
           throw Error('Unsupported reasoning_effort: ' + settings.effort)
       }
-      const images = action.full && t.pendingImages
-        ? this.attachments.load(t.id, t.pendingImages).map((data, i) => ({ data, preview: t.pendingImages![i].preview })) : []
-      const child = this.create(t.project, provider, action.path.split('/').at(-1)!, action.message, 'worker', workflow, action.path)
+      const made: Task[] = []
+      const child = this.create(t.project, provider, action.path.split('/').at(-1)!, action.message, 'worker', workflow, action.path, made)
       child.agentRole = role
       child.spawnSettings = settings
       if (settings?.model) child.model = settings.model
@@ -933,23 +996,23 @@ export class Engine {
       if (settings?.model) child.controls = undefined
       child.auto = {}
       if (action.full) {
-        const native = t.agent === 'codex' && child.agent === 'codex' && this.links.get(t.id)?.supportsFork &&
-          t.workflow?.channel === workflow.channel && initialCodexMode(t) === initialCodexMode(child)
-        child.agentFork = { end: t.messages.length, session: native ? t.session : undefined }
-        if (child.agentFork.session) {
-          // Keep the source at the tool call until the child has taken its snapshot.
-          forkReady = new Promise<void>(resolve => {
-            const done = () => {
-              this.pendingForks.delete(child.id)
-              signal.removeEventListener('abort', done)
-              resolve()
-            }
-            this.pendingForks.set(child.id, done)
-            signal.addEventListener('abort', done, { once: true })
-          })
-        }
+        child.agentFork = { end: t.messages.length }
         child.forkContext = agentConversation(t, this.state.tasks)
-        if (images.length) child.pendingImages = child.messages[0].images = this.attachments.store(child.id, images)
+      }
+      this.publishMembers(t, made, action.full)
+      const source = t.session
+      if (action.full && source && t.agent === 'codex' && child.agent === 'codex' && this.links.get(t.id)?.supportsFork &&
+          t.workflow?.channel === workflow.channel && initialCodexMode(t) === initialCodexMode(child)) {
+        // Keep the source at the tool call; retries use only the captured visible history.
+        forkReady = new Promise<void>(resolve => {
+          const done = () => {
+            this.pendingForks.delete(child.id)
+            signal.removeEventListener('abort', done)
+            resolve()
+          }
+          this.pendingForks.set(child.id, { source, done })
+          signal.addEventListener('abort', done, { once: true })
+        })
       }
       t.teamLog ??= []
       t.teamReports ??= []
@@ -970,7 +1033,7 @@ export class Engine {
         const inactive = action.trigger && this.inactiveOwner(target)
         if (inactive) throw Error('Resume the parent agent ' + inactive.agentPath + ' before assigning work to its children.')
         if (action.trigger && !canWakeWorker(root, target))
-          throw Error('Cannot wake a worker with broader permissions in a read-only session.')
+          throw Error('Cannot wake a worker with broader permissions than the team owner.')
         if (action.trigger && (target.phase === 'failed' || target.phase === 'paused')) {
           target.phase = 'review'
           target.error = undefined
@@ -1028,7 +1091,8 @@ export class Engine {
         continue
       }
       if (!passive && !canWakeWorker(leader, target)) {
-        t.messages.push({ role: 'system', text: '只读模式下无法续派给权限更大的成员 AG-' + to + '。' })
+        const scope = readOnlyTeam(leader) ? '只读模式' : '当前权限'
+        t.messages.push({ role: 'system', text: scope + '下无法续派给权限更大的成员 AG-' + to + '。' })
         continue
       }
       if (target.parent === t.id && !passive) t.summary = false
@@ -1219,6 +1283,8 @@ export class Engine {
       // Only acknowledged sends suppress later injection. A compaction or rewind
       // during this turn invalidates the old set, even if the prompt succeeds.
       if (!active(t.phase)) return
+      for (const item of t.pendingTeamMessages ?? []) this.setTeamMessageStatus(t, item, 'sent')
+      delete t.pendingTeamMessages
       if (context) {
         for (const content of selected) context.memories.add(content)
         while (context.memories.size > 128) context.memories.delete(context.memories.values().next().value!)
@@ -1305,12 +1371,13 @@ export class Engine {
       if (t.phase === 'failed') {
         // A failed dispatcher can no longer supervise changes in the shared
         // checkout. Stop its own descendants before notifying its parent.
-        // Retain the failed dispatcher's inbox for recovery on the next user turn.
         if (t.agentPath && t.teamLog) this.stop(t, 'descendants')
         const parent = t.parent && this.task(t.parent)
         if (parent && parent.auto) this.reportToLead(parent, t, (t.agentPath ? '' : prompts.failed) + (t.error || prompts.noReport))
         this.cancelOutbox(t)
-        if (!t.teamLog || t.summary) this.cancelTeamMessages(t)
+        // Failed dispatchers cannot consume follow-ups. Leaving them queued
+        // blocks both the parent's completion and future worker reservations.
+        this.cancelTeamMessages(t, !!t.agentPath || (!!t.teamLog && !t.summary))
         delete t.coordinating
       }
       this.clear(t)
@@ -1332,6 +1399,8 @@ export class Engine {
   private async sendPrompt(t: Task, link: Link, text: string, images: string[]) {
     const limit = t.messages.findLast(m => m.role === 'user')?.mobileLimit
     if (limit && !withinLimit(t, limit, true)) throw Error('未能确认移动端任务的执行权限。')
+    // Automatic report prompts have no intervening user message, and ACP message IDs are optional.
+    this.replyIds.delete(link)
     const reply = this.preview && !limit
       ? this.preview.send(t, link, text, images, () => this.notify())
       : link.send(text, images)
@@ -1363,7 +1432,7 @@ export class Engine {
           const sent = await link.steer(item.content ?? teamMessage(item.sender, item.text), []).catch(() => false)
           delete turn.steeringItem
           if (!sent || link.closed || !active(t.phase) || t.teamInbox?.[0] !== item) return
-          this.takeTeamMessage(t)
+          this.takeTeamMessage(t, 'sent')
           this.save()
           continue
         }
@@ -1478,18 +1547,17 @@ export class Engine {
     if (resumeTeam && t.role === 'lead') t.coordinating = true
     if (first) this.prepareTemplate(t)
   }
-  private takeTeamMessage(t: Task) {
+  private takeTeamMessage(t: Task, delivery: 'prompt' | 'sent') {
     const item = t.teamInbox!.shift()!
-    const leader = t.parent ? this.task(t.teamRoot ?? t.parent) : t
-    const entry = leader.teamLog?.find(m => m.key === item.id)
-    if (entry) entry.status = 'sent'
+    if (delivery === 'prompt') (t.pendingTeamMessages ??= []).push(item)
+    else this.setTeamMessageStatus(t, item, 'sent')
     t.messages.push({ role: 'system', text: 'AG-' + item.sender + ' → ' + item.text })
     return item
   }
   private takeTeamNotes(t: Task) {
     const notes: string[] = []
     while (t.teamInbox?.[0]?.passive) {
-      const note = this.takeTeamMessage(t)
+      const note = this.takeTeamMessage(t, 'prompt')
       notes.push(note.content ?? teamMessage(note.sender, note.text))
     }
     return notes
@@ -1497,7 +1565,7 @@ export class Engine {
   private deliverTeamMessage(t: Task) {
     const leader = t.parent ? this.task(t.parent) : t
     const notes = this.takeTeamNotes(t)
-    const item = this.takeTeamMessage(t)
+    const item = this.takeTeamMessage(t, 'prompt')
     const prior = item.sender === leader.seq
       ? leader.teamReports?.findLast(r => r.from === t.seq && r.status === 'sent') : undefined
     this.startTurn(t, [...notes, item.content ?? teamMessage(item.sender, item.text, prior?.text)].join('\n'))
@@ -2114,6 +2182,11 @@ export class Engine {
         if (t.phase === 'plan') throw Error('请先确认分工。')
         const inactive = t.agentPath && this.inactiveOwner(t)
         if (inactive) throw Error('请先恢复并继续运行上级会话 ' + inactive.agentPath + '，再给此成员发送任务。')
+        if (t.parent) {
+          const root = this.task(t.teamRoot ?? t.parent)
+          if (root.auto && !followUp && this.busy.has(root.id)) throw Error('主助手正在处理请求，请稍后重试。')
+          if (!canWakeWorker(root, t)) throw Error('当前成员权限超出主助手权限，请向主助手发送任务。')
+        }
         if (!(t.agentPath && t.agent === 'gemini')) this.agent(t.agent)
         const item = this.sendMessage(t, d, desktop)
         const draftVersion = desktop && typeof d.draftVersion === 'string' ? d.draftVersion : undefined
@@ -2152,12 +2225,14 @@ export class Engine {
       } else if (desktop && op === 'chatMode') {
         if (!supportsCodexModeSwitch(t) || t.phase === 'plan' || !isCodexMode(d.mode))
           throw Error('当前会话无法使用此权限模式。')
+        if (t.auto && !this.teamReady(t)) throw Error('成员正在执行任务，请稍后再切换权限。')
         if (t.session) {
           try {
             const link = await this.connect(t, true)
             const mode = t.controls?.find(c => c.kind === 'mode')
-            Object.assign(t, await link.setControl(mode, d.mode))
-            if (!t.controls?.some(c => c.kind === 'mode' && c.value === d.mode))
+            const expected = mode && d.mode === 'read-only' ? readMode(mode) ?? d.mode : d.mode
+            Object.assign(t, await link.setControl(mode, expected))
+            if (!t.controls?.some(c => c.kind === 'mode' && c.value === expected))
               throw Error('Codex 未确认权限切换，请检查当前权限。')
           } catch (error) {
             // Do not reuse a connection whose effective permissions are uncertain.
