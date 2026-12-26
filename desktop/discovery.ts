@@ -10,7 +10,7 @@ const catalog: Spec[] = [
   { id: 'codex', name: 'Codex', override: 'CODEX_PATH' },
   { id: 'claude', name: 'Claude Code', override: 'CLAUDE_CODE_EXECUTABLE' },
   { id: 'opencode', name: 'OpenCode' },
-  { id: 'gemini', name: 'Gemini CLI' },
+  { id: 'gemini', name: 'Gemini CLI', override: 'GEMINI_CLI_EXECUTABLE' },
   { id: 'copilot', name: 'GitHub Copilot' },
   { id: 'cursor-agent', name: 'Cursor Agent' },
   { id: 'goose', name: 'Goose' },
@@ -99,8 +99,10 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   // entry point: discovery must not execFile a batch or PowerShell script.
   const resolveCli = (file: string) => {
     if (!executable(file)) return
-    if (process.platform === 'win32' && id === 'codex' && /\.(cmd|ps1)$/i.test(file)) {
-      const entry = join(dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
+    if (process.platform === 'win32' && (id === 'codex' || id === 'gemini') && /\.(cmd|ps1)$/i.test(file)) {
+      const entry = id === 'gemini'
+        ? join(dirname(file), 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js')
+        : join(dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
       return executable(entry) ? entry : undefined
     }
     return file
@@ -109,7 +111,7 @@ export function cliPath(id: string, path = macPath(), home = homedir(), env = pr
   const dirs = path.split(delimiter).filter(isAbsolute)
   if (id === 'claude') dirs.push(join(home, '.claude/local'))
   if (id === 'opencode') dirs.push(join(home, '.opencode/bin'))
-  const extensions = process.platform !== 'win32' ? [''] : id === 'codex' ? ['.exe', '.cmd', '.ps1'] : ['.exe']
+  const extensions = process.platform !== 'win32' ? [''] : id === 'codex' || id === 'gemini' ? ['.exe', '.cmd', '.ps1'] : ['.exe']
   const find = (name: string) => {
     for (const dir of dirs) for (const ext of extensions) {
       const file = resolveCli(join(dir, name + ext))
@@ -131,7 +133,7 @@ function query(file: string, args: string[], path: string, cwd: string) {
   return new Promise<string>((resolve) => {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: dirname(file) + delimiter + path }
     delete env.NODE_OPTIONS
-    if (windowsCodexScript(file)) {
+    if (windowsCodexScript(file) || (process.platform === 'win32' && basename(file).toLowerCase() === 'gemini.js')) {
       env.ELECTRON_RUN_AS_NODE = '1'
       args = [file, ...args]
       file = process.execPath
@@ -152,12 +154,18 @@ export function codexPreferences(home = homedir(), env = process.env) {
     const config = parse(readFileSync(file, 'utf8')) as CodexProfile & {
       profile?: string
       profiles?: Record<string, CodexProfile>
+      agents?: { max_concurrent_threads_per_session?: number }
+      features?: { multi_agent_v2?: { max_concurrent_threads_per_session?: number } }
       model_providers?: Record<string, { requires_openai_auth?: boolean }>
     }
     const profile = config.profile ? config.profiles?.[config.profile] : undefined
     const model = profile?.model ?? config.model
     const id = profile?.model_provider ?? config.model_provider
+    // Codex V2 counts the root in the feature override, but not in [agents].
+    const threads = config.features?.multi_agent_v2?.max_concurrent_threads_per_session
+    const workers = threads === undefined ? config.agents?.max_concurrent_threads_per_session : threads - 1
     return {
+      maxWorkers: workers !== undefined && Number.isSafeInteger(workers) && workers >= 0 ? workers : undefined,
       model: typeof model === 'string' ? model.trim() : undefined,
       skipsOpenAILogin: typeof id === 'string' && id !== 'openai' &&
         config.model_providers?.[id]?.requires_openai_auth === false,

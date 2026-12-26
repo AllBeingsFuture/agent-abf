@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { executable, writeCli } from './cli-fixture.mjs'
-import { cliPath, discover, macPath, unixSearchPath } from '../build/discovery.js'
+import { cliPath, codexPreferences, discover, macPath, unixSearchPath } from '../build/discovery.js'
 
 function fixture(ctx) {
   const home = mkdtempSync(join(tmpdir(), 'relay cli-'))
@@ -18,6 +18,15 @@ function fixture(ctx) {
   }
   return { home, file }
 }
+
+test('Codex worker limits distinguish the V2 thread count from the agents worker count', ctx => {
+  const { home, file } = fixture(ctx)
+  const agents = '[agents]\nmax_concurrent_threads_per_session = 128\n'
+  file('.codex/config.toml', agents)
+  assert.equal(codexPreferences(home, {}).maxWorkers, 128)
+  file('.codex/config.toml', agents + '[features.multi_agent_v2]\nmax_concurrent_threads_per_session = 4\n')
+  assert.equal(codexPreferences(home, {}).maxWorkers, 3)
+})
 
 test('find known executables, parse auth privately and refresh on removal', async (ctx) => {
   const { home, file } = fixture(ctx)

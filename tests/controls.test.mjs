@@ -246,6 +246,9 @@ test('Codex project permissions respect restricted roles and previous sessions',
   assert.equal(initialCodexMode({ role: 'lead', workflow }), 'read-only')
   const worker = { role: 'worker', workflow }
   assert.equal(initialCodexMode({ ...worker, session: 'legacy' }), 'workspace-write')
+  assert.equal(initialCodexMode({ ...worker, session: 'legacy', workflow: { codexMode: 'read-only' } }), 'read-only')
+  for (const value of ['read', 'plan'])
+    assert.equal(initialCodexMode({ ...worker, controls: [{ kind: 'mode', value }] }), 'read-only')
   assert.equal(initialCodexMode({ role: 'worker' }), 'workspace-write')
   for (const value of ['agent', 'workspace-write', 'read-only', 'agent-full-access']) {
     assert.equal(isCodexMode(value), true)

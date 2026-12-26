@@ -27,6 +27,7 @@ async function cachedElectron() {
 const expected = globSync(['*.{ts,cts}', 'mobile/*.ts'], { cwd: 'desktop' })
   .filter(file => !file.endsWith('.d.ts'))
   .map(file => file.replace(/\.(c?)ts$/, '.$1js'))
+  .concat(['codex_agents.wasm', 'codex-agents.LICENSE', 'codex-agents.NOTICE'])
   .sort()
 const allowed = ['mobile', ...expected].map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
 const bundleId = 'local.abf.relay'

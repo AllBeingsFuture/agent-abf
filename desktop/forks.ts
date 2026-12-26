@@ -29,6 +29,13 @@ export function recentConversation(t: Task, index = t.messages.length - 1) {
   return history
 }
 
+// A full V2 fork carries the visible conversation, including inherited
+// dialogue on nested forks. Keep local tool output and host credentials out.
+export function agentConversation(t: Task) {
+  const messages = t.messages.filter(m => m.role === 'user' || m.role === 'agent')
+  return [t.forkContext, ...messages.map(m => m.role + ' ' + browserReply(m).text)].filter(Boolean).join('\n')
+}
+
 export async function forkOptions({ task: t, project }: Source, index: number) {
   const history = forkHistory(t, index)
   if (t.project === 'chat' || project.removed || t.github?.sha || !project.base || !t.branch)

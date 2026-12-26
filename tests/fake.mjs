@@ -5,7 +5,7 @@ const send = (p) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...p }
 const result = (id, result) => send({ id, result })
 const resumeOnly = process.argv.includes('resume-only')
 const steering = process.argv.includes('--steering')
-let activePrompt
+let activePrompt, heldPrompt
 let waiting, loaded, previewStep, forms, question
 let repeatFailure = false, cancelAfterQuestion = false
 let cursorClient, previousMessage, turn = 0, rewindMode
@@ -98,6 +98,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         activePrompt = undefined
       }
     }
+  }
+  else if (method === '_fixture/end' && heldPrompt != null) {
+    finish(heldPrompt, 'local result')
+    heldPrompt = undefined
   }
   else if (method === 'session/prompt') {
     const p = params.prompt[0].text
@@ -337,7 +341,8 @@ for await (const line of createInterface({ input: process.stdin })) {
           options: [{ optionId: 'yes', kind: 'allow_once', name: 'Allow' }],
         },
       })
-    } else if (!p.includes('hold-test')) {
+    } else if (p.includes('hold-test')) heldPrompt = id
+    else {
       if (p.includes('code-')) writeFileSync('result.txt', p.slice(-6))
       setTimeout(() => finish(id, 'local result'), 80)
     }

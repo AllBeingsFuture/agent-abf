@@ -89,7 +89,7 @@ test('Auto only accepts a current, final and valid assignment for a permitted ag
   assert.equal(assignment('ok\nnow ' + data, 'now', agents).body, 'ok')
 })
 
-test('Auto chat answers directly, then confirms later delegation and rejects user updates during collaboration', async ctx => {
+test('Auto chat answers directly, confirms later delegation and wakes on user updates while waiting', async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-auto-chat-'))
   const e = new Engine(dir, process.cwd(), process.execPath, () => {})
   const { promise, resolve } = Promise.withResolvers()
@@ -108,7 +108,7 @@ test('Auto chat answers directly, then confirms later delegation and rejects use
     }
     t.messages.push({ role: 'agent', text: reply })
   } })
-  const id = await e.command('chat', { auto: true, agent: 'codex', text: 'hello' })
+  const id = await e.command('chat', { auto: true, manual: true, agent: 'codex', text: 'hello' })
   const lead = e.task(id)
   await wait(() => lead.phase === 'review')
   assert.equal(lead.messages.at(-1).text, 'direct')
@@ -121,12 +121,14 @@ test('Auto chat answers directly, then confirms later delegation and rejects use
   assert.equal(lead.cwd, '')
   assert.equal(child.cwd, '')
   assert.match(e.sessionInstructions(child), /standalone chat/)
-  await assert.rejects(e.command('send', { id, text: 'progress?' }), /正在执行/)
+  await e.command('send', { id, text: 'progress?' })
+  await wait(() => lead.phase === 'team' && calls.at(-1).endsWith('progress?'))
+  assert.equal(child.phase, 'running')
   resolve()
   await wait(() => lead.phase === 'review')
   assert.equal(lead.messages.at(-1).text, 'checked')
   assert.ok(calls.at(-1).includes('"report":"ready"'))
-  assert.ok(calls.every(text => !text.includes('Proactively delegate')))
+  assert.match(calls[0], /Proactive multi-agent delegation is active/)
   assert.doesNotMatch(calls.join('\n'), /separate workspace|share this folder|own workspace|inspect relevant project files/)
   await e.command('send', { id, text: 'thanks' })
   await wait(() => lead.phase === 'review')
@@ -137,6 +139,7 @@ test('Auto chat answers directly, then confirms later delegation and rejects use
 async function dispatchFixture(ctx) {
   const dir = mkdtempSync(join(tmpdir(), 'abf-dispatch-'))
   const e = new Engine(dir, dir, process.execPath, () => {})
+  e.maxWorkers = 6
   ctx.after(() => { e.shutdown(); e.db.close(); rmSync(dir, { recursive: true, force: true }) })
   const project = await e.command('add', { path: dir })
   const steps = [{ title: 'Review', brief: 'Check layout', agent: 'codex' }]
@@ -188,7 +191,7 @@ test('Auto forwards all three reports while the lead works and verifies them eve
       },
     }
   }
-  const id = await e.command('chat', { auto: true, agent: 'codex', text: 'Review' })
+  const id = await e.command('chat', { auto: true, manual: true, agent: 'codex', text: 'Review' })
   const lead = e.task(id)
   await wait(() => lead.phase === 'plan')
   await e.command('launch', { id })
@@ -208,6 +211,102 @@ test('Auto forwards all three reports while the lead works and verifies them eve
   assert.equal(lead.teamReports.filter(r => r.status === 'sent').length, 3)
   assert.deepEqual(lead.messages.filter(m => m.role === 'user').map(m => m.text), ['Review'])
   assert.ok(assignments.every(text => text.includes('AG-1') && text.includes('automatically')))
+})
+
+test('auto assesses a fast worker, follows up and closes it while another worker is still running', async ctx => {
+  const { e, create } = await dispatchFixture(ctx)
+  const slow = Promise.withResolvers()
+  ctx.after(() => slow.resolve())
+  const tasks = ['Fast', 'Slow'].map(title => ({ title, agent: 'codex', brief: title }))
+  const calls = [], reviews = [], checks = []
+  e.connect = async t => ({ send: async text => {
+    const token = text.match(/ABF-[a-f0-9-]+/)?.[0]
+    let reply
+    if (t.title === 'Slow') {
+      await slow.promise
+      reply = 'Slow finished'
+    } else if (t.title === 'Fast') {
+      calls.push(text)
+      reply = calls.length === 1 ? 'Missing case' : 'Case covered'
+    } else if (t.auto.verifying) {
+      checks.push(text)
+      reply = 'All checked'
+    } else if (text.endsWith('Resume Fast')) {
+      reply = token + ' {"action":"followup_task","to":2,"text":"Verify once more"}'
+    } else if (text.endsWith('Start')) {
+      reply = text.match(/ABF_AUTO_[a-f0-9-]+/)[0] + ' ' + JSON.stringify({ tasks })
+    } else {
+      reviews.push(text)
+      reply = reviews.length === 1
+        ? token + ' {"action":"send_message","to":2,"text":"Use existing fixture"}\n' +
+          token + ' {"action":"followup_task","to":2,"text":"Cover the missing case"}'
+        : token + ' {"action":"stop_agent","to":2}'
+    }
+    t.messages.push({ role: 'agent', text: reply })
+  } })
+  const id = await create({ auto: true, text: 'Start' })
+  const fast = () => e.state.tasks.find(t => t.title === 'Fast')
+  await wait(() => fast()?.teamStatus === 'closed')
+  assert.equal(e.state.tasks.find(t => t.title === 'Slow').phase, 'running')
+  assert.equal(checks.length, 0)
+  assert.equal(reviews.length, 2)
+  assert.match(reviews[0], /Missing case/)
+  assert.match(reviews[1], /Case covered/)
+  assert.equal(calls.length, 2)
+  assert.match(calls[1], /Use existing fixture[\s\S]*Cover the missing case/)
+  assert.equal(e.slots(e.task(id)), 5)
+  slow.resolve()
+  await wait(() => !e.jobs.size)
+  assert.equal(checks.length, 1)
+  assert.match(checks[0], /Case covered/)
+  assert.match(checks[0], /Slow finished/)
+  const original = fast().id
+  await e.command('send', { id, text: 'Resume Fast' })
+  await wait(() => !e.jobs.size)
+  assert.equal(fast().id, original)
+  assert.equal(fast().teamStatus, undefined)
+  assert.equal(calls.length, 3)
+  assert.match(calls[2], /Verify once more/)
+  assert.equal(e.slots(e.task(id)), 4)
+  assert.equal(checks.length, 2)
+})
+
+test('a full auto team can receive scoped follow-ups from the lead without allocating new slots', async ctx => {
+  const { e, create } = await dispatchFixture(ctx)
+  const tasks = Array.from('ABCDEF', title => ({ title, agent: 'codex', brief: 'Review ' + title }))
+  const routed = [], verifications = []
+  let followUp
+  e.connect = async t => ({ send: async text => {
+    let reply
+    if (t.parent) {
+      if (text.endsWith('Review ' + t.title)) reply = 'Finding ' + t.title
+      else {
+        routed.push(t.seq)
+        reply = 'Repaired ' + t.title
+      }
+    } else if (t.auto.verifying) {
+      verifications.push(text)
+      reply = 'Verified'
+    } else if (text.endsWith('Start')) {
+      reply = text.match(/ABF_AUTO_[a-f0-9-]+/)[0] + ' ' + JSON.stringify({ tasks })
+    } else {
+      followUp = text
+      const token = text.match(/ABF-[a-f0-9-]+/)?.[0]
+      reply = [2, 3, 4, 5, 6].map(to => token + ' ' + JSON.stringify({ to, text: 'Fix ' + to })).join('\n')
+    }
+    t.messages.push({ role: 'agent', text: reply })
+  } })
+  const id = await create({ auto: true, text: 'Start' })
+  await wait(() => !e.jobs.size)
+  await e.command('send', { id, text: '只修复 A 到 E 的问题' })
+  await wait(() => !e.jobs.size)
+  assert.match(followUp, /Finding E/)
+  assert.doesNotMatch(followUp, /By default answer or complete the work yourself/)
+  assert.deepEqual(routed.sort(), [2, 3, 4, 5, 6])
+  assert.equal(e.state.tasks.length, 7)
+  assert.equal(verifications.length, 2)
+  assert.match(verifications[1], /Repaired E/)
+  assert.equal(e.task(id).phase, 'review')
 })
 
 test('team summaries keep the report across a message-only follow-up and exclude peer messages', async ctx => {
@@ -280,6 +379,7 @@ test('stopping a team cancels pending reports without claiming delivery on a lat
   await wait(() => !e.jobs.size)
   assert.deepEqual(lead.teamReports, [{ from: 2, text: 'Audit A', status: 'cancelled' }])
   assert.doesNotMatch(calls.at(-1), /Audit A/)
+  assert.doesNotMatch(calls.at(-1), /ABF-/)
 })
 
 test('manual template approval preserves edits and the end of long original requests', async ctx => {

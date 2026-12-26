@@ -9,8 +9,8 @@ export function parsePlan(raw: string, agents: Agent[]): PlanStep[] {
   return validateSteps(items, agents, 'model')
 }
 
-export function validateSteps(items: unknown, agents: Agent[], source: 'model' | 'user'): PlanStep[] {
-  if (!Array.isArray(items) || !items.length || items.length > 6)
+export function validateSteps(items: unknown, agents: Agent[], source: 'model' | 'user', limit = 6): PlanStep[] {
+  if (!Array.isArray(items) || !items.length || items.length > limit)
     throw Error('主助手没有返回有效的任务列表，请重试。')
   return items.map((s, i) => {
     if (
@@ -33,24 +33,36 @@ export function validateSteps(items: unknown, agents: Agent[], source: 'model' |
 }
 
 export function roster(state: State, task: Task) {
-  const root = task.parent ?? task.id
-  return state.tasks.filter(t => !t.archived && (t.id === root || t.parent === root))
+  const root = task.teamRoot ?? task.parent ?? task.id
+  return state.tasks.filter(t => !t.archived && (t.id === root || (t.teamRoot ?? t.parent) === root))
 }
 
 export function teamPrompt(state: State, task: Task, token: string, budget: PromptBudget) {
   const members = roster(state, task)
   const list = members.map(t => ({
-    id: t.seq, title: t.title, role: t.auto ? 'lead' : t.role, phase: t.phase,
-    progress: undefined as string | undefined,
+    id: t.seq, title: t.title, role: t.auto && !t.parent ? 'lead' : t.role, phase: t.phase,
+    parent: members.find(m => m.id === t.parent)?.seq,
+    status: t.teamStatus, progress: undefined as string | undefined,
   }))
   const parent = members.find(t => t.id === task.parent)
-  const header = () => teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token, parent?.seq)
+  const header = () => teamInstructions(task.seq, task.role === 'lead', JSON.stringify(list), token, parent?.seq, task.summary)
   const required = header()
   if (!budget.include(required)) {
     budget.remaining = 0
     return required
   }
-  if (task.role === 'lead' || task.auto) {
+  if (task.summary) {
+    // A resumed session may no longer remember which reviewer owns each finding.
+    for (const [index, member] of members.entries()) {
+      if (!member.parent || (member.phase !== 'review' && !member.teamStatus)) continue
+      const owner = members.find(c => c.id === member.parent)
+      const report = task.teamReports?.findLast(r => r.from === member.seq && r.status === 'sent')
+        ?? owner?.teamReports?.findLast(r => r.from === member.seq && r.status === 'sent')
+      if (!report) continue
+      const progress = tokenExcerpt(report.text, 300)
+      if (budget.include(',"progress":' + JSON.stringify(progress))) list[index].progress = progress
+    }
+  } else if (task.role === 'lead' || task.auto) {
     for (const [index, member] of members.entries()) {
       if (!member.parent || member.phase !== 'running') continue
       const progress = member.messages.findLast(m => m.role === 'agent')?.text.slice(-600)
@@ -60,17 +72,23 @@ export function teamPrompt(state: State, task: Task, token: string, budget: Prom
   return header()
 }
 
-export function outgoing(reply: string, token: string) {
+export function outgoing(reply: string, token: string, limit = 2) {
   const lines = reply.trimEnd().split('\n')
-  const messages: { to: number; text: string }[] = []
-  while (lines.length && messages.length < 2) {
+  const messages: { to: number; text: string; action?: 'send_message' | 'followup_task' | 'stop_agent' | 'interrupt_agent' }[] = []
+  while (lines.length && messages.length < limit) {
     const line = lines.at(-1)!.trim()
     if (!line.startsWith(token + ' ')) break
     try {
       const value = JSON.parse(line.slice(token.length))
-      if (!Number.isSafeInteger(value.to) || typeof value.text !== 'string' ||
-          !value.text.trim() || value.text.length > 2000) break
-      messages.unshift({ to: value.to, text: value.text.trim() })
+      if (!Number.isSafeInteger(value.to)) break
+      const action = value.action
+      if (action === 'stop_agent' || action === 'interrupt_agent') {
+        messages.unshift({ to: value.to, action, text: '' })
+      } else {
+        if (action !== undefined && action !== 'send_message' && action !== 'followup_task') break
+        if (typeof value.text !== 'string' || !value.text.trim() || value.text.length > 2000) break
+        messages.unshift({ to: value.to, text: value.text.trim(), ...(action && { action }) })
+      }
       lines.pop()
     } catch { break }
   }
@@ -78,13 +96,13 @@ export function outgoing(reply: string, token: string) {
 }
 
 // Accept only an explicit final line for this turn. Ordinary answers (including JSON) stay intact.
-export function assignment(reply: string, token: string, agents: Agent[]) {
+export function assignment(reply: string, token: string, agents: Agent[], limit = 6) {
   const lines = reply.trimEnd().split('\n')
   const last = lines.at(-1)!.trim()
   if (!last.startsWith(token + ' ')) return
   let value: { tasks?: unknown; work?: unknown }
   try { value = JSON.parse(last.slice(token.length + 1)) } catch { throw Error('分派指令格式无效。') }
-  const steps = validateSteps(value?.tasks, agents, 'model')
+  const steps = validateSteps(value?.tasks, agents, 'model', limit)
   const work = value.work
   if (steps.some(step => step.after) || (work != null && (typeof work !== 'string' || work.length > 24000)))
     throw Error('请只分派独立任务，并检查主助手的工作说明。')
@@ -112,8 +130,9 @@ function reportHistory(reports: TeamReport[], delivered?: WeakSet<TeamReport>) {
 }
 
 export function teamResults(state: State, task: Task, delivered?: WeakSet<TeamReport>) {
-  return roster(state, task).filter(t => t.parent).map(c => {
-    const reports = task.teamReports?.filter(r => r.from === c.seq && r.status !== 'cancelled') ?? []
+  return roster(state, task).filter(t => t.parent === task.id ||
+    (t.teamRoot === task.id && task.teamReports?.some(r => r.from === t.seq))).map(c => {
+    const reports = task.teamReports?.filter(r => r.from === c.seq && !r.failure && r.status !== 'cancelled') ?? []
     return {
       id: c.seq, title: c.title, branch: c.branch, phase: c.phase,
       error: c.phase === 'paused' ? prompts.stopped : c.phase === 'failed' ? prompts.failed + (c.error || prompts.noReport) : undefined,
