@@ -111,6 +111,15 @@ test('worktree delivery instructions are scoped to branch workers and preserve c
     assert.doesNotMatch(instructions({ ...task, ...other }), /isolated Git worktree|default to these branches|clean target checkout/)
 })
 
+test('commits default to main outside PRs and pushing the target requires a request', () => {
+  for (const scope of [{ project: 'chat' }, { project: 'folder' }, { project: 'repo', branch: 'abf/task', base: 'main' }]) {
+    const policy = Engine.prototype.sessionInstructions({ role: 'worker', ...scope })
+    assert.match(policy, /Outside PR workflows, default to main for commits unless the user or project rules specify otherwise/)
+    assert.match(policy, /merge the task commit into the target branch and push that branch only if requested/)
+    assert.match(policy, /A commit or local merge alone does not imply a push/)
+  }
+})
+
 test('a local task merge includes the necessary commit without a second approval or push', () => {
   const policy = Engine.prototype.sessionInstructions({ role: 'worker', branch: 'abf/task', base: 'main' })
   assert.match(policy, /For a local merge, commit pending task changes unless asked to merge existing commits only/)

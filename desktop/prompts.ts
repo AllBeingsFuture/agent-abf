@@ -19,7 +19,7 @@ const assistantPolicy = [
 ].join(' ')
 
 // Bump when legacy sessions need to replace previously embedded application defaults.
-export const sessionPolicyVersion = 9
+export const sessionPolicyVersion = 10
 
 const toolFallback = 'If only a tool is restricted (e.g. desktop control of Terminal), try a permitted CLI or API for the underlying task before reporting it blocked.'
 
@@ -33,6 +33,7 @@ const accessPolicy = [
 
 const gitPolicy = [
   'Follow the user’s current Git request and explicit limits. A review alone is read-only. Earlier GitHub draft limits apply only to that request.',
+  'Outside PR workflows, default to main for commits unless the user or project rules specify otherwise. In an isolated worktree, merge the task commit into the target branch and push that branch only if requested.',
   'When asked to change code in an existing PR, verify its current head repository, branch, commit and write access, including for forks. Base the fix on that head, commit the requested changes and push to the same head without separate confirmation. Verify the PR and return its URL.',
   'Opening a new PR includes pushing its head branch. A commit or local merge alone does not imply a push. Merge a PR or push its base only when requested.',
   'Check the destination and outgoing diff. Preserve unrelated work and avoid force-pushing.',

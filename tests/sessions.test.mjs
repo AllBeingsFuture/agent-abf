@@ -79,7 +79,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
     const t = engine.create(project, 'codex', 'existing', '', 'worker', {
       codexMode: 'agent-full-access', workerRules: '仅部署到测试服务器',
     })
-    const oldVersion = mode === 'resume-only' ? undefined : 8
+    const oldVersion = mode === 'resume-only' ? undefined : 9
     Object.assign(t, { session: 'test', cwd: dir, phase: 'review', sessionPolicyVersion: oldVersion })
     const id = t.id
     // Connecting for settings must not mark an unsent legacy update as delivered.
@@ -111,6 +111,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
       assert.match(policy, /already authorized SSH, remote deployment, publishing/)
       assert.match(policy, /try a permitted CLI or API for the underlying task/)
       assert.match(policy, /Keep replies concise by default/)
+      assert.match(policy, /Outside PR workflows, default to main for commits/)
       assert.match(policy, /commit the requested changes and push to the same head without separate confirmation/)
       assert.match(policy, /仅部署到测试服务器/)
       assert.doesNotMatch(policy, /Work only in the current directory|No other publishing/)
