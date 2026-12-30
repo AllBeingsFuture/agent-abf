@@ -79,7 +79,7 @@ test('business projection, access checks, duplicate writes and response limits',
   assert.equal((await call('task.send',{taskId:'t',text:'hello'})).error.code,'forbidden')
   assert.equal((await call('task.create',{...args,workflow:{}})).error.code,'invalid_request')
   assert.equal((await call('task.create',{...args,text:'x'.repeat(12001)})).error.code,'too_large')
-  for (const workflow of [{executor:'claude'}, {setupCommand:'test'}, {testCommand:'test'}]) {
+  for (const workflow of [{executor:'claude'}, {baseBranch:'release'}]) {
     project.workflow = workflow
     assert.equal((await call('task.create',args)).error.code,'forbidden')
   }

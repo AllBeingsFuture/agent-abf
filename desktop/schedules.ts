@@ -8,6 +8,8 @@ export type Schedule = {
   title: string
   project: string
   agent: string
+  // Older schedules can be pinned to the channel configured when they were created.
+  channel?: string
   text: string
   time: string
   day: number // -1 daily, -2 weekdays, -3 chosen days, 0-6 day of week in the selected time zone
@@ -34,11 +36,6 @@ type Scheduler = {
 
 const dispatching = new WeakSet<Schedule>()
 
-export function scheduleChannel(state: State, item: Schedule) {
-  if (item.agent !== 'codex') return
-  return state.projects.find(p => p.id === item.project && !p.removed)?.workflow?.channel
-}
-
 function validate(state: State, item: Schedule) {
   if (!state.projects.some(p => p.id === item.project && p.id !== 'sample' && !p.removed)) throw Error('请选择可用的本地项目。')
   if (!state.agents.some(a => a.id === item.agent)) throw Error('请选择可用的 Agent。')
@@ -54,9 +51,9 @@ function validate(state: State, item: Schedule) {
     if (typeof item.zone !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_+\-/]{0,100}$/.test(item.zone)) throw Error()
     new Intl.DateTimeFormat('en-US', { timeZone: item.zone })
   } catch { throw Error('请选择有效的时区。') }
-  const channel = scheduleChannel(state, item)
+  const channel = item.agent === 'codex' && item.channel || undefined
   if (channel && !state.codexChannels?.some(c => c.id === channel))
-    throw Error('项目默认的 Codex 渠道已删除，请在新建任务中重新选择渠道并保存为项目默认配置。')
+    throw Error('此定时任务使用的 Codex 渠道已删除，请新建定时任务。')
   return channel
 }
 
@@ -82,6 +79,7 @@ export function editSchedule(state: State, d: Partial<Schedule> & { action: stri
     title: d.title.trim().slice(0, 100),
     text: d.text.trim(),
     agent: d.agent ?? '',
+    channel: existing && existing.project === d.project && existing.agent === d.agent ? existing.channel : '',
     project: d.project ?? '',
     day: d.day ?? -1,
     weekdays: d.day === -3 && Array.isArray(d.weekdays) ? [...d.weekdays] : undefined,
@@ -107,14 +105,12 @@ function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow
   const mode = previous.controls?.find(c => c.kind === 'mode')?.value
   return item.continueLast && previous.scheduleId === item.id && previous.project === item.project &&
     previous.agent === item.agent && previous.role === 'worker' && !!previous.cwd && !!previous.session &&
-    (live || previous.supportsResume === true) && !previous.workflow?.setupCommand &&
+    (live || previous.supportsResume === true) &&
     !previous.archived && !previous.folded && !previous.parent && !previous.forkContext && !previous.github &&
     ['done', 'review'].includes(previous.phase) &&
     previous.workflow?.channel === workflow.channel && previous.workflow?.codexMode === workflow.codexMode &&
     (item.agent === 'codex' ? (mode || initialCodexMode(previous)) === workflow.codexMode
-      : (mode ?? '') === (previous.scheduleMode ?? '')) &&
-    (!item.readOnly || (!previous.workflow?.testCommand &&
-      !previous.workflow?.autoCI && !previous.workflow?.autoFeedback && !previous.workflow?.autoConflict))
+      : (mode ?? '') === (previous.scheduleMode ?? ''))
 }
 
 function recordRun(item: Schedule, run: Run) {
@@ -139,13 +135,8 @@ async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: 
       run.note = '正在创建任务'
       engine.save()
       const channel = validate(engine.state, item)
-      // Scheduled tasks never inherit an install command. Read-only reports
-      // also bypass project tests and any automatic repair triggers.
       const workflow: Workflow = {
         executor: item.agent, channel, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
-        setupCommand: '', ...(item.readOnly ? {
-          testCommand: '', autoCI: false, autoFeedback: false, autoConflict: false, maxFixes: 0,
-        } : {}),
       }
       if (previous && canContinue(engine, previous, item, workflow)) {
         const last = item.history.find(r => r.task === previous.id)

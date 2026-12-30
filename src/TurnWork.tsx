@@ -139,8 +139,7 @@ export function turnActivity(task: Task, from: number, end: number, latest: bool
   }
   const steps = latest ? (task.progress?.length ? task.progress : task.plans?.findLast(p => p.entries?.length)?.entries) : undefined
   const done = steps?.filter(s => s.status === 'completed').length ?? 0
-  const operation = live && (task.testRun?.status === 'running' ? '正在运行测试' :
-    steps?.find(s => s.status === 'in_progress')?.content || (currentTool && toolAction(currentTool)))
+  const operation = live && (steps?.find(s => s.status === 'in_progress')?.content || (currentTool && toolAction(currentTool)))
   const model = live && !operation ? { id: task.id, last: task.messages[end - 1]?.role } : undefined
   return { tools, failed, files, steps, done, current: operation, model, live, waiting: latest && task.questions.length > 0 }
 }

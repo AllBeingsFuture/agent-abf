@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { ChildProcess } from 'node:child_process'
-import { PassThrough } from 'node:stream'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +6,6 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Link } from '../build/acp.js'
-import { WorkspaceCommands } from '../build/automation.js'
 import { pendingStops, stopGroup } from '../build/children.js'
 import { closeDevServers, devserver } from '../build/devserver.js'
 import { discover } from '../build/discovery.js'
@@ -27,26 +24,23 @@ function alive(pid) {
 }
 
 // After both launchers exit a PID snapshot cannot reconstruct the chain.
-// Test detached servers with and without open pipes, not just a mock kill.
-if (process.platform === 'win32') for (const kind of ['workspace', 'workspace with pipes', 'preview', 'ACP'])
+if (process.platform === 'win32') for (const kind of ['preview', 'ACP'])
   test(`Windows ${kind} owns detached workers after two launchers exit`, async ctx => {
     const cwd = mkdtempSync(join(tmpdir(), 'abf job-'))
     const file = name => join(cwd, name)
     const entry = file(kind === 'preview' ? 'node_modules/vite/bin/vite.js'
-      : kind === 'ACP' ? 'node_modules/@agentclientprotocol/codex-acp/dist/index.js' : 'launch.cjs')
+      : 'node_modules/@agentclientprotocol/codex-acp/dist/index.js')
     mkdirSync(dirname(entry), { recursive: true })
-    const task = { id: cwd, cwd, phase: 'running', messages: [], workflow: { testCommand: 'node launch.cjs' } }
-    const commands = new WorkspaceCommands()
-    let link, worker, result
+    const task = { id: cwd, cwd, phase: 'running', messages: [] }
+    let link, worker
     ctx.after(async () => {
-      commands.stop(task)
       closeDevServers()
       link?.close()
       if (worker && alive(worker)) process.kill(worker)
       await removeOffline(cwd)
     })
     writeFileSync(file('package.json'), JSON.stringify({ scripts: { dev: 'vite' } }))
-    const stdio = kind === 'workspace with pipes' ? ['ignore', 'inherit', 'inherit'] : 'ignore'
+    const stdio = 'ignore'
     writeFileSync(entry, `
       const fs = require('node:fs')
       const port = process.argv.includes('--port') ? process.argv.at(-1) : '0'
@@ -65,8 +59,7 @@ if (process.platform === 'win32') for (const kind of ['workspace', 'workspace wi
       })
       setTimeout(() => process.exit(), 30000)`)
     if (kind === 'ACP') link = new Link({ id: 'codex' }, cwd, cwd, process.execPath, { update() {} })
-    else if (kind === 'preview') devserver(task, { action: 'start', script: 'dev', command: 'vite' })
-    else result = commands.run(task, () => {})
+    else devserver(task, { action: 'start', script: 'dev', command: 'vite' })
     await until(() => existsSync(file('ready')) && readFileSync(file('ready'), 'utf8').endsWith(']'))
     const [pid, port] = JSON.parse(readFileSync(file('ready')))
     worker = pid
@@ -78,31 +71,10 @@ if (process.platform === 'win32') for (const kind of ['workspace', 'workspace wi
     writeFileSync(file('release'), '')
     await until(() => !alive(root) && !alive(middle))
     if (kind === 'preview') closeDevServers()
-    else if (link) link.close()
-    else {
-      if (kind === 'workspace with pipes') {
-        assert.equal(task.testRun.status, 'running')
-        assert.equal(await request(), 'worker')
-        commands.stop(task)
-        assert.equal(await result, false)
-        assert.equal(task.testRun.status, 'cancelled')
-      } else assert.equal(await result, true)
-    }
+    else link.close()
     await until(() => !alive(worker))
     await assert.rejects(request())
   })
-
-if (process.platform === 'win32') test('workspace jobs keep batch files out of the no-shell command path', async ctx => {
-  const cwd = mkdtempSync(join(tmpdir(), 'abf command-'))
-  ctx.after(() => removeOffline(cwd))
-  for (const file of ['test.cmd', 'test.BAT']) {
-    writeFileSync(join(cwd, file), '@echo ran > marker')
-    const task = { id: cwd, cwd, phase: 'running', messages: [], workflow: { testCommand: file } }
-    assert.equal(await new WorkspaceCommands().run(task, () => {}), false)
-    assert.match(task.testRun.output, /EINVAL/)
-    assert.equal(existsSync(join(cwd, 'marker')), false)
-  }
-})
 
 function mockWindows(ctx) {
   const original = Object.getOwnPropertyDescriptor(process, 'platform')
@@ -130,54 +102,6 @@ for (const sent of [true, false])
     assert.match(warn.mock.calls[0].arguments[0], sent ? /timed out; retrying/ : /failed; retrying/)
     assert.match(warn.mock.calls[1].arguments[0], /cleanup not confirmed/)
   })
-
-for (const reason of ['stop', 'timeout']) test('unconfirmed workspace ' + reason + ' is visible and retryable', async ctx => {
-  mockWindows(ctx)
-  ctx.mock.method(console, 'warn', () => {})
-  ctx.mock.timers.enable({ apis: ['setTimeout'] })
-  let attempts = 0
-  ctx.mock.method(ChildProcess.prototype, 'spawn', function () {
-    this.pid = 123
-    this.stdout = new PassThrough()
-    this.stderr = new PassThrough()
-    this.kill = () => {
-      if (++attempts <= 4) return false
-      this.signalCode = 'SIGKILL'
-      this.emit('exit', null, this.signalCode)
-      return true
-    }
-    return 0
-  })
-  const commands = new WorkspaceCommands()
-  const task = { id: 'demo', phase: 'running', cwd: process.cwd(), messages: [],
-    workflow: { setupCommand: 'node setup.js', testCommand: 'node test.js' } }
-  const result = commands.run(task, () => {}, reason === 'stop' ? 'setup' : 'test')
-  if (reason === 'stop') {
-    commands.stop(task)
-    task.phase = 'paused'
-  } else ctx.mock.timers.tick(300000)
-  for (let i = 0; i < 2; i++) {
-    ctx.mock.timers.tick(2000)
-    await Promise.resolve()
-  }
-  assert.equal(await result, false)
-  assert.equal(attempts, 2)
-  const run = task.setupRun ?? task.testRun
-  assert.equal(run.status, 'failed')
-  assert.equal(task.phase, reason === 'stop' ? 'paused' : 'failed')
-  assert.match(run.output, /未能确认进程退出/)
-  assert.doesNotMatch(run.output, /已停止/)
-  assert.equal(task.messages.at(-1).text, run.output)
-  const blocked = assert.rejects(commands.retryCleanup(task.id), /仍未确认退出/)
-  for (let i = 0; i < 2; i++) {
-    ctx.mock.timers.tick(2000)
-    await Promise.resolve()
-  }
-  await blocked
-  await commands.retryCleanup(task.id)
-  await commands.retryCleanup(task.id)
-  assert.equal(attempts, 5)
-})
 
 if (process.platform === 'win32') test('real Codex ACP starts the probed npm CLI through Electron without a PATH node.exe', async ctx => {
   const { default: electron } = await import('electron')

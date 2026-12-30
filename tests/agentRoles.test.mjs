@@ -39,20 +39,19 @@ async function expectReport(call, worker, heldEngine) {
   assert.ok(result.messages[0].includes('Sender: ' + worker.agentPath + '\n'))
 }
 
-test('spawn overrides only this worker, preserving project and parent model settings', async ctx => {
+test('spawn overrides only this worker, preserving Codex defaults and the parent model', async ctx => {
   const { call, lead, find, log } = await team(ctx, {
     'config.toml': '[agents]\ndefault_subagent_model="Fast"\ndefault_subagent_reasoning_effort="high"',
-  }, { model: '6.3 Astra' })
+  })
   await spawn(call, 'first', { agent_type: 'explorer', worker_provider: 'codex', model: 'Fast', reasoning_effort: 'low' })
   await call('wait_agent')
   const first = find('first')
   assert.deepEqual([first.model, effort(first), first.agentRole.name], ['Fast', 'low', 'explorer'])
-  assert.equal(first.workflow.model, '6.3 Astra')
   assert.deepEqual(records(log).filter(r => r.method === 'session/set_config_option')
     .map(r => [r.params.configId, r.params.value]), [['model', 'Fast'], ['effort', 'low']])
   await spawn(call, 'second', { agent_type: 'codex' })
   await call('wait_agent')
-  assert.deepEqual([find('second').model, effort(find('second'))], ['6.3 Astra', 'high'])
+  assert.deepEqual([find('second').model, effort(find('second'))], ['Fast', 'high'])
   assert.deepEqual([lead.model, effort(lead)], ['6.3 Astra', 'medium'])
 })
 

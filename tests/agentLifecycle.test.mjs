@@ -53,48 +53,6 @@ for (const action of ['interrupt_agent', 'stop', 'dispatcher failure']) {
   })
 }
 
-for (const [fast, fail] of [[true, false], [true, true], [false, false]]) {
-  const result = fail ? 'failed' : 'passed'
-  test(`${result} project tests do not hide a reassigned worker's ${fast ? 'queued report' : 'active turn'}`, { timeout: 15000 }, async ctx => {
-    const { e, lead, call, find, log } = await fixture(ctx)
-    await spawn(call, 'worker', 'inspect')
-    await call('wait_agent')
-    const worker = find('worker')
-    const gate = Promise.withResolvers()
-    let checks = 0
-    lead.workflow.testCommand = 'node --version'
-    e.commands.run = async task => {
-      assert.equal(task, lead)
-      if (++checks === 1) {
-        await gate.promise
-        if (fail) {
-          // The real command runner changes phase before returning a test failure.
-          task.phase = 'review'
-          return false
-        }
-      }
-      return true
-    }
-    finishHeld(e, lead)
-    try {
-      await until(() => checks === 1)
-      await e.command('send', { id: worker.id, text: fast ? 'inspect again' : 'hold-test' }, true)
-      await until(() => fast ? lead.teamReports[1]?.status === 'queued' : prompting(e, worker))
-    } finally {
-      gate.resolve()
-    }
-    if (!fast) {
-      await until(() => !e.jobs.has(lead.id))
-      assert.equal(lead.phase, 'team')
-      finishHeld(e, worker)
-    }
-    await until(() => lead.phase === 'review' && !e.jobs.size)
-    assert.deepEqual(lead.teamReports.map(r => r.status), ['sent', 'sent'])
-    assert.equal(checks, 2)
-    assert.equal(readFileSync(log, 'utf8').split('Sender: /root/worker').length - 1, 1)
-  })
-}
-
 test('a failed dispatcher cancels pending work without blocking its parent or holding a slot', { timeout: 15000 }, async ctx => {
   const { e, lead, call, find, log } = await fixture(ctx)
   await spawn(call, 'owner')

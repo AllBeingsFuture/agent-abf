@@ -92,7 +92,7 @@ function receive(engine: Engine, project: Project, repo: string, items: Receipt[
       prompts.issue,
       JSON.stringify({ title, body: item.body.slice(0, 12000), truncated: item.body.length > 12000 }),
     ].join('\n')
-    const task = engine.create(project.id, 'codex', '#' + item.number + ' · ' + title, text, 'worker', { codexMode: 'read-only' })
+    const task = engine.create(project.id, 'codex', '#' + item.number + ' · ' + title, text, { codexMode: 'read-only' })
     task.github = { kind: 'issue', number: item.number, repo, url: item.url }
     task.phase = 'paused'
     task.messages.push({ role: 'system', text: '自动收件 · 尚未启动。请先核对 Issue 内容，确认后 Codex 将以只读模式分析。' })

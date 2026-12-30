@@ -12,21 +12,8 @@ const channel = (e, name) => e.command('codexChannels', {
 }, true)
 const spawn = (call, task_name) => call('spawn_agent', { task_name, message: 'review', fork_turns: 'none' })
 
-for (const executor of [undefined, 'codex']) {
-  test('Codex workers use the execution model with ' + (executor || 'automatic') + ' routing', async ctx => {
-    const workflow = { planner: 'codex', executor, plannerModel: '6.3 Astra', model: 'Fast' }
-    const { lead, log, call, find } = await fixture(ctx, { workflow })
-    await spawn(call, 'assigned')
-    await call('wait_agent')
-    assert.equal(lead.model, workflow.plannerModel)
-    assert.equal(find('assigned').model, workflow.model)
-    assert.ok(requests(log).some(r => r.method === 'session/set_config_option' &&
-      r.params.configId === 'model' && r.params.value === workflow.model))
-  })
-}
-
 test('read-only auto overrides an incompatible executor without dropping the worker channel', async ctx => {
-  const workflow = { executor: 'claude', model: 'Fast', codexMode: 'read-only' }
+  const workflow = { executor: 'claude', codexMode: 'read-only' }
   const { call, find } = await fixture(ctx, { workflow }, async ({ e }) => {
     workflow.workerChannel = await channel(e, 'restricted')
   })
@@ -37,65 +24,9 @@ test('read-only auto overrides an incompatible executor without dropping the wor
   assert.equal(worker.agent, 'codex')
   assert.equal(worker.workflow.codexMode, 'read-only')
   assert.equal(worker.workflow.channel, workflow.workerChannel)
-  assert.notEqual(worker.model, workflow.model)
 })
-
-for (const codexMode of ['read-only', 'workspace-write']) {
-  test('manual confirmation respects Codex permissions in ' + codexMode, async ctx => {
-    const restricted = codexMode === 'read-only'
-    const workflow = { planner: 'codex', codexMode, model: 'Fast', plannerModel: '6.3 Astra' }
-    const { e, lead, log } = await fixture(ctx, { manual: true, text: '检查导航和键盘操作', workflow },
-      ({ dir }) => configure(dir, 'modern', '--windows-team', '--codex-modes'))
-    assert.equal(lead.phase, 'plan', lead.error)
-    const agents = ['codex', restricted ? 'codex' : 'claude']
-    assert.deepEqual(lead.steps.map(step => step.agent), agents)
-    if (restricted) {
-      const prompt = requests(log).find(r => r.method === 'session/prompt').params.prompt[0].text
-      assert.match(prompt, /agent IDs: \["codex"\]/)
-      const steps = [lead.steps[0], { ...lead.steps[1], agent: 'claude' }]
-      await assert.rejects(e.command('launch', { id: lead.id, steps }), /只读/)
-      assert.equal(e.state.tasks.length, 1)
-      assert.deepEqual(lead.steps.map(step => step.agent), agents)
-    }
-    await e.command('launch', { id: lead.id })
-    if (restricted)
-      await assert.rejects(e.command('teamAdd', { id: lead.id, agent: 'claude', text: 'review' }), /只读/)
-    await until(() => !e.jobs.size)
-    const workers = e.state.tasks.filter(t => t.parent === lead.id).reverse()
-    assert.deepEqual(workers.map(t => t.agent), agents)
-    assert.ok(workers.every(t => t.model === workflow.model && t.workflow.codexMode === codexMode))
-    if (!restricted) {
-      await e.command('chatMode', { id: lead.id, mode: 'read-only' }, true)
-      for (const worker of workers) {
-        const reply = { role: 'agent', text: 'MARK ' + JSON.stringify({ action: 'followup_task', to: worker.seq, text: 'fix' }) }
-        e.teamReply(lead, lead, [reply], reply, 'MARK')
-        assert.match(lead.messages.at(-1).text, /只读模式下无法续派/)
-        await assert.rejects(e.command('send', { id: worker.id, text: 'direct fix' }, true), /超出主助手权限/)
-        assert.ok(!worker.teamInbox?.length)
-      }
-    }
-  })
-}
 
 const modeOf = task => task.controls.find(c => c.kind === 'mode').value
-
-test('read-only manual plans confirm the adapter alias on the owner and every worker', async ctx => {
-  const { e, lead, log } = await fixture(ctx, {
-    manual: true, text: 'planning fixture', workflow: { codexMode: 'read-only' },
-  }, ({ dir }) => configure(dir, 'modern', '--modes'))
-  assert.equal(lead.phase, 'plan', lead.error)
-  assert.equal(modeOf(lead), 'plan')
-  const switches = () => requests(log).filter(r => r.method === 'session/set_config_option' && r.params.configId === 'mode')
-  assert.equal(switches().length, 1)
-  assert.ok(requests(log).findIndex(r => r.method === 'session/set_config_option' && r.params.configId === 'mode') <
-    requests(log).findIndex(r => r.method === 'session/prompt'))
-  await e.command('launch', { id: lead.id })
-  await until(() => !e.jobs.size)
-  const workers = e.state.tasks.filter(t => t.parent === lead.id)
-  assert.equal(workers.length, 2)
-  assert.ok(workers.every(t => t.phase === 'review' && modeOf(t) === 'plan'))
-  assert.deepEqual(switches().map(r => r.params.value), ['plan', 'plan', 'plan'])
-})
 
 test('a live read-only owner cannot prompt after its adapter stops confirming the mode', async ctx => {
   const { e, lead, log } = await fixture(ctx, { workflow: { codexMode: 'read-only' } },
@@ -133,8 +64,10 @@ for (const mode of ['read-only', 'workspace-write']) {
     finishHeld(e, lead)
     await until(() => lead.phase === 'review' && !e.jobs.size)
     await e.command('chatMode', { id: lead.id, mode }, true)
+    const beforeSend = requests(log).length
     await e.command('send', { id: lead.id, text: 'hold-test' }, true)
-    await until(() => e.links.get(lead.id)?.currentPrompt)
+    // The client sets currentPrompt before the offline adapter records the request.
+    await until(() => requests(log).slice(beforeSend).some(r => r.method === 'session/prompt'))
     const count = requests(log).length
     for (const worker of workers) {
       await assert.rejects(e.command('send', { id: worker.id, text: 'direct fix' }, true), /超出主助手权限/)
@@ -179,25 +112,6 @@ test('an idle member cannot accept a direct turn while the owner is switching pe
   }
   assert.equal(modeOf(lead), 'workspace-write')
   await assert.rejects(send(), /超出主助手权限/)
-})
-
-test('a manual team owner cannot change permissions while a directly messaged member is working', async ctx => {
-  const { e, lead } = await fixture(ctx, {
-    manual: true, text: 'planning fixture', workflow: { codexMode: 'workspace-write' },
-  }, ({ dir }) => configure(dir, 'modern', '--codex-modes'))
-  await e.command('launch', { id: lead.id })
-  await until(() => lead.phase === 'review' && !e.jobs.size)
-  const worker = e.state.tasks.find(t => t.parent === lead.id)
-  await e.command('send', { id: worker.id, text: 'hold-test' }, true)
-  await until(() => e.links.get(worker.id)?.currentPrompt)
-  assert.equal(lead.phase, 'review')
-  const change = () => e.command('chatMode', { id: lead.id, mode: 'read-only' }, true)
-  await assert.rejects(change(), /成员正在执行任务/)
-  assert.equal(modeOf(lead), 'workspace-write')
-  finishHeld(e, worker)
-  await until(() => !e.jobs.size)
-  await change()
-  assert.equal(modeOf(lead), 'read-only')
 })
 
 test('widening the owner does not upgrade an existing read-only worker on reload', async ctx => {

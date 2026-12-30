@@ -11,7 +11,7 @@ type Selection = Channels & {
   change: (id: string) => void
 }
 
-export function ChannelSelect({ label, channels = [], value, disabled, change }: Selection) {
+function ChannelSelect({ label, channels = [], value, disabled, change }: Selection) {
   if (!channels.length && !value) return null
   const selected = channels.find(c => c.id === value)
   return <select className="channelSelect" aria-label={label} title={selected?.baseUrl || label}

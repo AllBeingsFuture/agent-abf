@@ -67,7 +67,7 @@ export async function forkOptions({ task: t, project }: Source, index: number) {
 export async function forkSession(engine: {
   project(id: string): Project
   agent(id: string): Agent
-  create(project: string, agent: string, title: string, text: string, role: 'worker', workflow: Workflow): Task
+  create(project: string, agent: string, title: string, text: string, workflow: Workflow): Task
   quitting: boolean
   busy: Set<string>
   jobs: Set<string>
@@ -84,11 +84,9 @@ export async function forkSession(engine: {
   if (engine.quitting || project.removed || !ready(t) || t.updated !== revision ||
       engine.busy.has(t.id) || engine.jobs.has(t.id)) throw Error('会话状态已变化，请重试。')
   engine.agent(agent)
-  const next = engine.create(chat ? 'chat' : t.project, agent, '分支 · ' + text, text, 'worker', {
+  const next = engine.create(chat ? 'chat' : t.project, agent, '分支 · ' + text, text, {
     channel: agent === 'codex' && t.agent === 'codex' ? t.workflow?.channel : undefined,
     executor: agent, codexMode: chat ? chatMode(mode) : mode ?? 'workspace-write',
-    rules: chat ? undefined : t.workflow?.rules,
-    workerRules: chat ? undefined : t.workflow?.workerRules,
     baseBranch: chat ? undefined : t.base,
   })
   next.forkOf = { id: t.id, seq: t.seq, index, head: head || undefined }

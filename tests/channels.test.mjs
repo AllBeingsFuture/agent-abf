@@ -5,7 +5,8 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Engine, parsePlan } from '../build/engine.js'
+import { finishHeld, mcp, until } from './agentFixture.mjs'
+import { Engine } from '../build/engine.js'
 import { configureChannel } from '../build/channels.js'
 import { tickSchedules } from '../build/schedules.js'
 import { offline, removeOffline } from './offline.mjs'
@@ -104,23 +105,21 @@ test('auto lead, delegated members and resumed sessions receive the correct chan
     'require("node:fs").appendFileSync(' + JSON.stringify(log) + ', (name || "default") + "\\n")',
     readFileSync(entry, 'utf8'),
   ].join('\n'))
-  const a = await manage(channel('a')), b = await manage(channel('b')), c = await manage(channel('c'))
+  const a = await manage(channel('a')), b = await manage(channel('b'))
   const project = await e.command('add', { path: dir })
   const workflow = { planner: 'codex', executor: 'codex', channel: a, workerChannel: b }
-  await e.command('workflow', { project, workflow })
-  const id = await e.command('create', { project, agent: 'codex', auto: true, manual: true, text: 'planning fixture' })
+  const id = await e.command('create', { project, agent: 'codex', auto: true, workflow, text: 'hold-test' })
   const task = e.task(id)
   await assert.rejects(e.command('switchChannel', { id, channel: b }, true), /正在执行/)
-  await waitFor(e, task, 'plan')
-  await e.command('config', { id, key: 'effort', value: 'xhigh' })
-  const steps = task.steps.map((step, i) => i ? { ...step, channel: c } : step)
-  await e.command('launch', { id, steps })
+  await until(() => e.links.get(id)?.currentPrompt)
+  const call = mcp(ctx, e.links.get(id).team.spec())
+  await call('spawn_agent', { task_name: 'review', message: 'review', fork_turns: 'none' })
+  await call('wait_agent')
+  finishHeld(e, task)
   await waitFor(e, task, 'review')
   assert.equal(task.workflow.channel, a)
-  for (const member of e.state.tasks)
-    assert.equal(member.controls.find(c => c.kind === 'reasoning').value, 'xhigh')
-  assert.deepEqual(e.state.tasks.filter(t => t.parent === id).map(t => t.workflow.channel).sort(), [b, c].sort())
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').sort(), ['a', 'b', 'c'])
+  assert.equal(e.state.tasks.find(t => t.parent === id).workflow.channel, b)
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['a', 'b'])
   const side = action => e.command('sidechat', { id, agent: 'codex', action, text: 'hello' }, true)
   await side('models')
   await side('send')
@@ -138,60 +137,29 @@ test('auto lead, delegated members and resumed sessions receive the correct chan
   await e.command('switchChannel', { id, channel: '' }, true)
   assert.equal(task.session, undefined)
   assert.match(task.forkContext, /verify-load/)
-  assert.equal(e.project(project).workflow.channel, a)
+  assert.equal(e.project(project).workflow, undefined)
 })
 
-test('explicit defaults, templates and added members stay independent of the lead and generated plan', async ctx => {
-  const { dir, engine: e, manage } = setup(ctx)
-  const a = await manage(channel('a')), b = await manage(channel('b'))
-  const step = { title: 'Task', brief: 'test', agent: 'codex', channel: a }
-  assert.equal(parsePlan(JSON.stringify({ tasks: [step] }), e.state.agents)[0].channel, undefined)
-  const project = await e.command('add', { path: dir })
+test('standalone chat uses only the selected main channel', async ctx => {
+  const { engine: e, manage } = setup(ctx)
+  const channelId = await manage(channel('chat'))
   e.pump = () => {}
-  const id = await e.command('create', { project, text: 'team', agent: 'codex', team: true,
-    workflow: { channel: a, workerChannel: b }, template: [step, { ...step, channel: '' }, { ...step, agent: 'claude' }] })
-  const lead = e.task(id)
-  assert.deepEqual(e.state.tasks.filter(t => t.parent === id).map(t => t.workflow.channel), [undefined, undefined, a])
-  const member = await e.command('teamAdd', { id, agent: 'codex', text: 'another' })
-  assert.equal(e.task(member).workflow.channel, b)
-  assert.equal(lead.workflow.channel, a)
-  await assert.rejects(manage({ id: b }, 'delete'), /正在执行/)
-  const chat = await e.command('chat', { agent: 'codex', text: 'chat', auto: true, channel: b, workerChannel: a })
-  assert.equal(e.task(chat).workflow.channel, b)
-  assert.equal(e.task(chat).workflow.workerChannel, a)
+  const chat = await e.command('chat', { agent: 'codex', text: 'chat', channel: channelId })
+  assert.equal(e.task(chat).workflow.channel, channelId)
+  assert.equal(e.task(chat).workflow.workerChannel, undefined)
 })
 
-test('pending plans protect their channels and a restored plan can repair a missing lead before dispatch', async ctx => {
-  const { dir, engine: e, manage } = setup(ctx)
-  const a = await manage(channel('a')), b = await manage(channel('b'))
-  const project = await e.command('add', { path: dir })
-  const template = [{ title: 'Check', brief: 'Check layout', agent: 'codex', channel: b }]
-  const id = await e.command('create', { project, agent: 'codex', team: true, manual: true,
-    workflow: { channel: a }, template, text: 'Review' })
-  const lead = e.task(id)
-  for (const key of [a, b]) await assert.rejects(manage({ id: key }, 'delete'), /分工/)
-  assert.equal(e.state.codexChannels.length, 2)
-  await e.command('session', { id, action: 'archive' })
-  await manage({ id: a }, 'delete')
-  await e.command('session', { id, action: 'restore' })
-  await assert.rejects(e.command('launch', { id, steps: lead.steps }), /渠道/)
-  assert.equal(lead.phase, 'plan')
-  assert.equal(e.state.tasks.length, 1)
-  await e.command('switchChannel', { id, channel: '' }, true)
-  await e.command('launch', { id, steps: lead.steps })
-  await waitFor(e, lead, 'done')
-  assert.equal(e.state.tasks.find(t => t.parent === id).workflow.channel, b)
-})
-
-test('scheduled Codex runs validate the project channel before enabling and resume only on the same channel', async ctx => {
-  const { dir, engine: e, manage } = setup(ctx)
-  const a = await manage(channel('a')), b = await manage(channel('b'))
-  const project = await e.command('add', { path: dir })
-  const select = channel => e.command('workflow', { project, workflow: { channel } })
+test('existing schedules retain their channel and new schedules ignore old project defaults', async ctx => {
+  const { dir, engine, manage, reopen } = setup(ctx)
+  const a = await manage(channel('a'))
+  const project = await engine.command('add', { path: dir })
   const schedule = { action: 'save', project, title: 'Daily', text: 'Review', agent: 'codex',
     time: '09:00', day: -1, continueLast: true }
-  await select(a)
-  const id = await e.command('schedule', schedule)
+  const id = await engine.command('schedule', schedule)
+  engine.project(project).workflow = { channel: a }
+  delete engine.state.schedules[0].channel
+  engine.save()
+  const e = reopen()
   const item = e.state.schedules.find(s => s.id === id)
   const toggle = () => e.command('schedule', { action: 'toggle', id })
   const run = async () => {
@@ -202,22 +170,15 @@ test('scheduled Codex runs validate the project channel before enabling and resu
   }
   const first = await run()
   assert.equal(first.workflow.channel, a)
+  assert.equal((await run()).id, first.id)
+  assert.equal(item.history[0].continued, true)
   await assert.rejects(manage({ id: a }, 'delete'), /定时任务/)
   await toggle()
   await manage({ id: a }, 'delete')
-  await assert.rejects(e.command('schedule', schedule), /渠道/)
   await assert.rejects(toggle(), /渠道/)
   assert.equal(item.enabled, false)
-  assert.equal(e.state.schedules.length, 1)
-  const other = await e.command('schedule', { ...schedule, agent: 'claude' })
-  await e.command('schedule', { action: 'delete', id: other })
-  await select(b)
-  await toggle()
-  const second = await run()
-  assert.notEqual(second.id, first.id)
-  assert.equal(second.workflow.channel, b)
-  assert.equal((await run()).id, second.id)
-  assert.equal(item.history[0].continued, true)
+  const next = await e.command('schedule', schedule)
+  assert.equal(e.state.schedules.find(s => s.id === next).channel, '')
 })
 
 test('rotating and deleting a channel invalidate only its own idle connections and never reroute silently', async ctx => {

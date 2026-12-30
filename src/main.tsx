@@ -1,13 +1,11 @@
 import { drafts } from './prompts'
-import { TeamTemplates } from './TeamTemplates'
-import { ChannelFields, ChannelSelect } from './Channels'
+import { ChannelFields } from './Channels'
 import { SideChat } from './SideChat'
-import { AutomationSettings } from './Automation'
-import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
+import { BranchPicker } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
 import {
-  canWakeWorker, chatModes, claudeModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, readOnlyTeam, supportsModeSwitch, type ClaudeMode, type CodexMode,
+  canWakeWorker, chatModes, claudeModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, supportsModeSwitch, type ClaudeMode, type CodexMode,
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
@@ -18,7 +16,6 @@ import { Schedules } from './Schedules'
 import { Settings } from './Settings'
 import { memoryLabels, memoryReceipt } from './MemPalace'
 import { ReadAloud, stopSpeech, useDictation } from './speech/Controls'
-import { Issues } from './Issues'
 import type { GitHubDraft } from '../desktop/githubTypes'
 import { Files } from './Files'
 import { Preview } from './Preview'
@@ -74,12 +71,10 @@ import {
   Package,
   SquareTerminal,
   Undo2,
-  Users,
   X,
   RefreshCw,
 } from 'lucide-react'
 import {
-  archivedBranches,
   memoryScope,
   validateQuotes,
   workerChannelFor,
@@ -89,7 +84,6 @@ import {
   type Bridge,
   type Probe,
   type LocalCli,
-  type PlanStep,
 } from '../desktop/shared'
 import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quotes'
 import './style.css'
@@ -321,19 +315,14 @@ function NewTask({
   const channels = store(s => s.state.codexChannels)
   const [id, p] = useState(current || projects[0]?.id || ''),
     [options, configure] = useState<Record<string, WorkflowOptions>>({}),
-    [mode, setMode] = useState<'auto' | 'single' | 'custom'>('auto'),
-    [steps, setSteps] = useState<PlanStep[]>(),
-    [manual, m] = useState(false),
+    [mode, setMode] = useState<'auto' | 'single'>('auto'),
     [geminiWorker, chooseGemini] = useState(false),
     [busy, s] = useState(false)
   const repo = projects.find((v) => v.id === id)
   const [claudeMode, setClaudeMode] = useState<ClaudeMode>()
   const auto = !draft && mode === 'auto'
-  const multi = !draft && !!repo && mode !== 'single'
   const geminiDetected = inventory(s => s.items?.some(c => c.id === 'gemini'))
-  const template = multi && mode === 'custom' ? steps : undefined
   function selectProject(value: string) {
-    setSteps(undefined)
     setClaudeMode(undefined)
     chooseGemini(false)
     p(value)
@@ -341,36 +330,30 @@ function NewTask({
   const { text, set: x, input: prompt, attachments: media, composerProps } =
     useComposer({ text: draft?.text ?? initial ?? '', images: [] }, toast)
   const voice = useDictation(prompt, x, toast, busy)
-  const configured = options[id] ?? (draft ? {
-    rules: repo?.workflow?.rules, codexMode: draft.review ? 'read-only' : 'workspace-write',
-  } as WorkflowOptions : repo?.workflow) ?? {}
-  const archivedBase = store(s => repo && configured.baseBranch &&
-    archivedBranches(repo, s.state.tasks).has(configured.baseBranch))
-  // Override the saved default for this task only, so restoring the session brings it back.
-  const defaults = archivedBase ? { ...configured, baseBranch: '' } : configured
+  const defaults: WorkflowOptions = options[id] ?? (draft ? {
+    codexMode: draft.review ? 'read-only' : 'workspace-write',
+  } : {})
   const codexMode = defaults.codexMode ?? defaultTaskMode
-  const agent = (multi ? defaults.planner : defaults.executor) || 'codex'
-  const claudeMain = agent === 'claude' && !draft && (!multi || auto)
+  const agent = (auto ? defaults.planner : defaults.executor) || 'codex'
+  const claudeMain = agent === 'claude' && !draft
   const codexOnly = auto && agent === 'codex' && codexMode === 'read-only'
   const workflow = codexOnly && defaults.executor && defaults.executor !== 'codex'
-    ? { ...defaults, executor: 'codex', model: '' } : defaults
+    ? { ...defaults, executor: 'codex' } : defaults
   function update(values: WorkflowOptions) {
-    // Preserve the previous executor when switching out of read-only before submitting.
-    const source = values.model == null ? defaults : workflow
-    configure({ ...options, [id]: { ...source, ...values } })
+    configure({ ...options, [id]: { ...defaults, ...values } })
   }
-  const canUseGemini = auto && !manual && geminiDetected && !codexOnly
+  const canUseGemini = auto && geminiDetected && !codexOnly
   const useGemini = canUseGemini && geminiWorker
-  const usesCodex = useGemini ? agent === 'codex' : template ? template.some(item => item.agent === 'codex') || manual
-    : (auto && agent === 'codex') || !workflow.executor || workflow.executor === 'codex'
+  const codexWorkers = auto && !useGemini && (!workflow.executor || workflow.executor === 'codex')
+  const usesCodex = agent === 'codex' || codexWorkers
   const agents = store((s) => s.state.agents)
   const canStart = !!repo && !busy && !voice.active && !media.loading
   async function submit() {
     if (!canStart) return
     s(true)
-    const task = await call('create', { project: id, agent, text, auto, team: multi && !auto, manual: multi && manual,
+    const task = await call('create', { project: id, agent, text, auto,
       claudeMode: claudeMain ? claudeMode : undefined,
-      geminiWorker: useGemini, workflow, images: media.images, template, github: draft?.source, title: draft?.title })
+      geminiWorker: useGemini, workflow, images: media.images, github: draft?.source, title: draft?.title })
     if (task) open(task, id)
     s(false)
   }
@@ -422,12 +405,10 @@ function NewTask({
         <div className="modes" role="group" aria-label="任务模式">
           {([
             ['auto', Bot, '自动编排'], ['single', SquareTerminal, '单 Agent 执行'],
-            ['custom', Users, '自定义团队'],
           ] as const).map(([key, Icon, label]) => (
-            <button key={key} disabled={key === 'custom' && !repo} aria-pressed={mode === key}
+            <button key={key} aria-pressed={mode === key}
               className={mode === key ? 'sel' : ''} onClick={() => {
                 setMode(key)
-                setSteps(undefined)
                 prompt.current?.focus({ preventScroll: true })
               }}>
               <Icon/>{label}
@@ -449,31 +430,25 @@ function NewTask({
         <div className="row taskTools">
           {voice.button}
           <button onClick={media.pick}><ImagePlus size={15}/>添加图片</button>
-          {!draft && repo?.base && <Issues key={repo.id} project={repo} call={call}
-            onImport={value => x(draft => draft ? draft + '\n\n' + value : value)} />}
         </div>
-        {multi && mode === 'custom' && <TeamTemplates key={id} project={id} agents={agents}
-          channels={channels} workerChannel={workflow.workerChannel}
-          executor={workflow.executor || agent} steps={steps} update={setSteps}/>}
         {repo && <div className="roleGrid">
-          {multi && <label>{auto ? '主助手' : template ? '协调与汇总' : '制定计划'}
-            <AgentSelect value={agent} set={planner => update({ planner, plannerModel: '' })} />
+          {auto && <label>主助手
+            <AgentSelect value={agent} set={planner => update({ planner })} />
           </label>}
-          {!template && <label>{auto ? '子任务执行者' : '执行任务'}
+          <label>{auto ? '子任务执行者' : '执行任务'}
             {codexOnly ? <select disabled><option value="codex">Codex（只读）</option></select>
-              : multi ? <select value={useGemini ? 'gemini' : workflow.executor || ''} onChange={e => {
+              : auto ? <select value={useGemini ? 'gemini' : workflow.executor || ''} onChange={e => {
               chooseGemini(e.target.value === 'gemini')
-              if (e.target.value !== 'gemini') update({ executor: e.target.value, model: '' })
+              if (e.target.value !== 'gemini') update({ executor: e.target.value })
             }}>
               <option value="">由主助手分配</option>
               {canUseGemini && <option value="gemini">Gemini CLI（仅本次）</option>}
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select> : <AgentSelect value={agent} set={executor => update({executor, model: ''})} />}
-          </label>}
+            </select> : <AgentSelect value={agent} set={executor => update({executor})} />}
+          </label>
         </div>}
         {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
-          workers={multi && !useGemini && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
-          disabled={busy} update={update} />}
+          workers={codexWorkers} disabled={busy} update={update} />}
         {repo && claudeMain && <label className="taskPermission">Claude 执行权限
           <Permissions modes={claudeModes} value={claudeMode} disabled={busy} change={setClaudeMode} reset={() => setClaudeMode(undefined)} />
           <span className="hint">{claudeMode ? claudeModes[claudeMode].detail : '沿用 Claude Code 的权限设置。'}</span>
@@ -484,22 +459,10 @@ function NewTask({
           </select>
           <span className="hint">{codexModes[codexMode].detail}</span>
         </label>}
-        {multi && <label className="inline">
-          <input type="checkbox" checked={manual} onChange={e => m(e.target.checked)} />分派前确认计划
-        </label>}
-        {auto && manual && <div className="hint">使用原有的分工计划，确认后再启动子任务。主助手可按所选权限直接操作项目。</div>}
         {useGemini && <div className="hint">子任务及继承的对话将发送给本机 Gemini CLI，使用它的登录和权限设置。</div>}
-        {repo && <AutomationSettings workflow={workflow} update={update} git={!!repo.base} />}
-        {repo && !draft && <details className="taskDefaults">
-          <summary>项目规则与默认配置{workflow.setupCommand?.trim() && metaGap + '将运行初始化命令'}</summary>
-          <RoleDefaults workflow={workflow} update={update} git={!!repo.base} />
-          <button className="secondary" onClick={async () => {
-            if (await call('workflow', { project: id, workflow }) !== null) toast('已保存当前项目的默认配置')
-          }}>保存为项目默认配置</button>
-        </details>}
         </TaskBody>
         <div className="row taskFooter">
-          <div className="hint">{multi ? '任务和上下文可能发给多家模型服务。'
+          <div className="hint">{auto ? '任务和上下文可能发给多家模型服务。'
             : text.trim() || media.images.length ? '开始任务后才会发送内容。' : '先进入工作区，稍后再发送消息。'}</div>
           <span className="spacer" />
           <button className="primary" disabled={!canStart} onClick={submit}>
@@ -507,39 +470,6 @@ function NewTask({
           </button>
         </div>
       </div>
-    </div>
-  )
-}
-function Plan({ t }: { t: Task }) {
-  const channels = store(s => s.state.codexChannels)
-  const codexOnly = readOnlyTeam(t)
-  const [steps, set] = useState<PlanStep[]>(() => (t.steps || []).map(s => codexOnly ? { ...s, agent: 'codex' } : s))
-  function edit(i: number, v: Partial<PlanStep>) {
-    set(steps.map((s, k) => (k === i ? { ...s, ...v } : s)))
-  }
-  return (
-    <div className="setup form taskPlan">
-      <h3>确认分工</h3>
-      {t.auto?.work && <p>主助手并行处理{isWindows ? '：' : ' · '}{t.auto.work}</p>}
-      {steps.map((s, i) => (
-        <div key={i}>
-          <div className="row">
-            <strong>
-              {i + 1}. {s.title}
-            </strong>
-            <span className="spacer" />
-            {codexOnly ? <span>Codex（只读）</span>
-              : <AgentSelect label={'子任务助手 ' + (i + 1)} value={s.agent} set={(agent) => edit(i, { agent })} />}
-            {s.agent === 'codex' && <ChannelSelect label={'子任务渠道 ' + (i + 1)} channels={channels}
-              value={s.channel ?? t.workflow?.workerChannel} change={channel => edit(i, { channel })} />}
-          </div>
-          {s.after && <p>依赖任务 {s.after}</p>}
-          <textarea aria-label={'子任务描述 ' + (i + 1)} value={s.brief} onChange={(e) => edit(i, { brief: e.target.value })} />
-        </div>
-      ))}
-      <button className="primary" onClick={() => call('launch', { id: t.id, steps })}>
-        启动 {steps.length} 项任务
-      </button>
     </div>
   )
 }
@@ -675,7 +605,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
     }
     const turns = Array.from(conversationTurns(t, start, prefix), turn => {
       const compact = isWindows && turn.latest && live && !turn.timing?.interrupted
-      const showStatus = compact && t.setupRun?.status !== 'running' &&
+      const showStatus = compact &&
         !(last?.compact && last.text === '正在压缩上下文') &&
         !(last?.role === 'agent' && turn.workEnd === turn.end && turn.from === turn.end - 1)
       const activity = isWindows ? turnActivity(t, turn.origin, turn.end, turn.latest, showStatus) : undefined
@@ -723,12 +653,11 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
       } else if (m.role === 'agent') {
         const index = i
         const streaming = live && m === last
-        const { text, titles } = browserReply(m, streaming)
+        const { text: reply, titles } = browserReply(m, streaming)
         if (titles.length) {
           const activity = work ?? rows
           activity.push(<BrowserCompletions key={'completion-' + i} titles={titles} />)
         }
-        const reply = streaming && t.auto ? text.replace(/^\s*ABF_AUTO_.*$/m, '').trimEnd() : text
         if (!reply.trim()) continue
         rows.push(<div key={i} className="replyTurn">
           <Reply text={reply} live={streaming} openLink={openLink} />
@@ -872,14 +801,13 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   )
 }
 
-function Permissions<M extends Record<string, { name: string; detail: string }>>({ modes, value, options, disabled, change, reset, prefix = '' }: {
+function Permissions<M extends Record<string, { name: string; detail: string }>>({ modes, value, options, disabled, change, reset }: {
   modes: M
   value?: string
   options?: { id: string }[]
   disabled: boolean
   change: (mode: keyof M & string) => void
   reset?: () => void
-  prefix?: string
 }) {
   const provider = 'bypassPermissions' in modes ? 'Claude' : 'Codex'
   const current = value && Object.hasOwn(modes, value) ? value : undefined
@@ -891,7 +819,7 @@ function Permissions<M extends Record<string, { name: string; detail: string }>>
     onChange={e => e.target.value ? change(e.target.value) : reset?.()}>
     {reset ? <option value="">跟随 Claude</option> : !current && <option value="" disabled>{value ? '自定义权限' : '权限'}</option>}
     {Object.keys(modes).map(id => <option key={id} value={id} title={modes[id].detail}
-      disabled={options && !options.some(o => o.id === id)}>{prefix}{modes[id].name}</option>)}
+      disabled={options && !options.some(o => o.id === id)}>{modes[id].name}</option>)}
   </select>
 }
 
@@ -983,7 +911,7 @@ function Detail({
   const root = t.parent && state.tasks.find(task => task.id === (t.teamRoot ?? t.parent))
   const permissionBlocked = !!root && !canWakeWorker(root, t)
   const canSteer = t.phase === 'running' || (t.auto && t.phase === 'team')
-  const sendLocked = unavailable || permissionBlocked || (isWindows && t.questions.length > 0) || t.phase === 'plan' || (busy && !canSteer)
+  const sendLocked = unavailable || permissionBlocked || (isWindows && t.questions.length > 0) || (busy && !canSteer)
   const controlsLocked = busy || sendLocked || submitting
   const permission = t.controls?.find(c => c.kind === 'mode')
   const githubProject = (t.github || t.pr) && state.projects.find(p => p.id === t.project && p.base)
@@ -1052,7 +980,7 @@ function Detail({
             }} />
           ) : (
             <>
-              <Team t={t} state={state} call={call} />
+              <Team t={t} state={state} />
               <Conversation t={t} sent={sent} restore={restore} quote={quote} openLink={openLink} append={append}
                 openFile={path => { selectFile(path); change('files') }}
                 rewind={t.phase !== 'review' || t.teamInbox?.length || t.folded || submitting || configuring || t.rewindPending ? undefined : async point => {
@@ -1066,7 +994,7 @@ function Detail({
                     toast('会话已回退，原消息保存在本地回退记录中。')
                   }
                 }}
-                fork={busy || t.phase === 'plan' || t.folded ? undefined : setForkIndex}>
+                fork={busy || t.folded ? undefined : setForkIndex}>
                 {unavailable && <p className="hint">原 Agent 已不可用，历史记录仍可查看。</p>}
                 {t.phase === 'ready' && t.checkoutPending && t.error &&
                   <p role="alert" className="hint">工作区尚未就绪，发送消息时将重试。{t.error}</p>}
@@ -1076,13 +1004,7 @@ function Detail({
                 {isWindows && t.phase === 'failed' && t.error && <aside role="alert" className="turnFailure">
                   <CircleAlert size={16}/><div>{t.error}</div>
                 </aside>}
-                {t.after && t.phase === 'queued' && <p className="hint">等待前置任务完成并提交改动。</p>}
-                {t.setupRun && t.setupRun.status !== 'passed' && <SetupStatus key={t.workflow?.setupCommand} task={t} action={configure} />}
-                {t.testRun?.status === 'failed' && t.testRun.output && <details className="automationStatus">
-                  <summary>查看测试输出</summary><pre>{t.testRun.output}</pre>
-                </details>}
-                <AgentHints task={t} insert={!busy && t.phase !== 'plan' ? append : undefined}/>
-                {t.phase === 'plan' && !unavailable && <Plan t={t} />}
+                <AgentHints task={t} insert={!busy ? append : undefined}/>
                 {t.questions.map((q) => (
                   <React.Suspense key={q.id} fallback={<p>正在载入问题…</p>}>
                     <Question request={q} submit={answer => action('answer', { key: q.id, ...answer })}/>
@@ -1107,7 +1029,7 @@ function Detail({
               <div className="composer" {...composerProps}>
                 <ChannelFields channels={state.codexChannels}
                   workflow={{ ...t.workflow, workerChannel: workerChannelFor(t, state.tasks) }} main={t.agent === 'codex'}
-                  workers={!!t.auto || t.role === 'lead'} session={!!t.session}
+                  workers={!!t.auto} session={!!t.session}
                   disabled={busy || unavailable || submitting || configuring || !!t.archived || !!t.folded}
                   update={value => void configure('switchChannel', 'workerChannel' in value
                     ? { channel: value.workerChannel, worker: true } : { channel: value.channel })}/>
@@ -1179,10 +1101,9 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const [workflow, configure] = useState<WorkflowOptions>({})
   const [agent, setAgent] = useState(() => agents.find(a => a.id === localStorage.chatAgent)?.id || agents[0]?.id)
   const { text: draft, set: setDraft, input, append, attachments, composerProps, beginSend } = useDraft('new-chat', initial, toast)
-  const [auto, setAuto] = useState(false)
   const [mode, setMode] = useState<CodexMode>(defaultChatMode)
   const [claudeMode, setClaudeMode] = useState<ClaudeMode>()
-  const usesCodex = agent === 'codex' || auto
+  const usesCodex = agent === 'codex'
   const permissionHint = agent === 'claude' && claudeMode === 'bypassPermissions' ? claudeModes[claudeMode].detail
     : usesCodex && mode === 'agent-full-access'
     ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
@@ -1194,8 +1115,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
     if (!canSend) return
     setSending(true)
     const id = await call('chat', {
-      ...workflow,
-      agent, auto, mode: usesCodex ? mode : undefined, text: draft,
+      agent, channel: usesCodex ? workflow.channel : undefined, mode: usesCodex ? mode : undefined, text: draft,
       claudeMode: agent === 'claude' ? claudeMode : undefined,
       images: attachments.images, draftVersion: beginSend(),
     })
@@ -1228,7 +1148,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
       {isWindows ? permissionHint && <p>{permissionHint}</p>
         : <p>不创建工作区。{permissionHint ?? '可直接拖入文件、文件夹或图片。'}</p>}
       <div className="composer" {...composerProps}>
-        <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'} workers={auto}
+        <ChannelFields channels={channels} workflow={workflow} main={usesCodex} workers={false}
           disabled={sending} update={value => configure({ ...workflow, ...value })}/>
         {attachments.thumbnails}
         <textarea ref={input} autoFocus aria-label="输入消息" placeholder="输入消息…" value={draft}
@@ -1236,14 +1156,10 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
         <div className="row">
           <ComposerTools pick={attachments.pick} append={append} />
           <AgentSelect value={agent} set={setAgent} label="聊天助手" marks={isWindows} />
-          <label className="inline" title="主助手可主动分派任务，使用 abf 协作工具">
-            <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排
-          </label>
           <div className="spacer" />
           {agent === 'claude' && <Permissions modes={claudeModes} value={claudeMode} disabled={sending}
-            change={setClaudeMode} reset={() => setClaudeMode(undefined)} prefix={auto ? 'Claude ' : ''} />}
-          {usesCodex && <Permissions modes={chatModes} value={mode} disabled={sending} change={setMode}
-            prefix={agent === 'claude' ? 'Codex ' : ''} />}
+            change={setClaudeMode} reset={() => setClaudeMode(undefined)} />}
+          {usesCodex && <Permissions modes={chatModes} value={mode} disabled={sending} change={setMode} />}
           {voice.button}
           <button className="primary send" title="发送" onClick={send} disabled={!canSend}>
             <ArrowUp />
@@ -1355,7 +1271,6 @@ function SidebarSessions({ tasks, current, open, chat, create }: {
           {t.pinned ? <SessionPin className="sessionPin" /> : (t.parent || (chat && !team)) && <Mark id={t.agent} />}
           <span>{t.title}</span>
           {waiting ? <em title={t.phase === 'waiting' ? '等待回答' : '子任务待回答'}>待回答</em>
-            : t.phase === 'plan' ? <em>待确认</em>
             : running && <i className="runningDot" title={t.phase === 'running' ? '执行中' : '子任务执行中'} />}
         </button>
         {team && <button className="teamToggle" aria-expanded={team.expanded}

@@ -118,7 +118,7 @@ for (const mode of ['modern', 'legacy', 'resume-only']) {
     let engine = new Engine(dir, root, process.execPath, () => {})
     ctx.after(() => { engine.shutdown(); engine.db.close(); return removeOffline(dir) })
     const project = await engine.command('add', { path: dir })
-    const t = engine.create(project, 'codex', 'existing', '', 'worker', {
+    const t = engine.create(project, 'codex', 'existing', '', {
       codexMode: 'agent-full-access', workerRules: '仅部署到测试服务器',
     })
     const oldVersion = mode === 'resume-only' ? undefined : 9
@@ -339,9 +339,8 @@ test('single-agent and auto project tasks can switch Codex permissions before an
   const engine = new Engine(dir, offline(dir, [], ['codex']), process.execPath, () => {})
   ctx.after(() => { engine.shutdown(); engine.db.close(); return removeOffline(dir) })
   const project = await engine.command('add', { path: dir })
-  await engine.command('workflow', { project, workflow: { codexMode: 'workspace-write' } })
   for (const auto of [false, true]) {
-    const id = await engine.command('create', { project, agent: 'codex', auto })
+    const id = await engine.command('create', { project, agent: 'codex', auto, workflow: { codexMode: 'workspace-write' } })
     const task = engine.task(id)
     const change = mode => engine.command('chatMode', { id, mode }, true)
     const current = () => task.controls.find(c => c.kind === 'mode').value
@@ -357,7 +356,7 @@ test('single-agent and auto project tasks can switch Codex permissions before an
     assert.equal(engine.links.get(id), link)
     assert.equal(current(), 'agent')
     assert.equal(task.workflow.codexMode, 'agent')
-    assert.equal(engine.project(project).workflow.codexMode, 'workspace-write')
+    assert.equal(engine.project(project).workflow, undefined)
   }
 })
 
@@ -365,7 +364,7 @@ test('Codex permission changes respect restricted sessions and modes offered by 
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chat-limits-'))
   const engine = new Engine(dir, offline(dir), process.execPath, () => {})
   ctx.after(() => { engine.shutdown(); engine.db.close(); return removeOffline(dir) })
-  const t = engine.create('chat', 'codex', 'paused', '', 'worker', { codexMode: 'agent' })
+  const t = engine.create('chat', 'codex', 'paused', '', { codexMode: 'agent' })
   const change = mode => engine.command('chatMode', { id: t.id, mode }, true)
   await change('read-only')
   assert.equal(t.workflow.codexMode, 'read-only')
@@ -425,7 +424,8 @@ test('upgrade keeps history without launching old providers, queued messages or 
   engine.state.agents.push({ id: 'custom', name: 'Old', exe: 'removed' })
   engine.state.projects.push({ id: 'p', workflow: { executor: 'custom', model: 'old', rules: '保留规则' } })
   engine.state.schedules = [{ id: 's', agent: 'custom', enabled: true, next: 1 }]
-  const lead = engine.create('p', 'codex', 'Lead', '不要自动发送', 'lead')
+  const lead = engine.create('p', 'codex', 'Lead', '不要自动发送')
+  lead.role = 'lead'
   lead.phase = 'team'
   lead.teamLog = [{ key: 'internal', status: 'queued' }]
   const member = engine.create('p', 'claude', 'Member', 'result')
@@ -435,7 +435,7 @@ test('upgrade keeps history without launching old providers, queued messages or 
   engine = open()
   assert.deepEqual(engine.state.agents.map(a => a.id), ['codex', 'claude'])
   assert.equal(engine.state.schedules[0].enabled, false)
-  assert.deepEqual(engine.project('p').workflow, { rules: '保留规则' })
+  assert.equal(engine.project('p').workflow.rules, '保留规则')
   assert.equal(engine.task(old.id).messages[0].text, '原始请求')
   assert.match(engine.task(old.id).messages[1].text, /未发送/)
   assert.deepEqual(engine.task(old.id).questions, [])

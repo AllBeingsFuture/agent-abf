@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Engine } from '../build/engine.js'
-import { planPrompt, prompts, repairPrompt, teamMessage } from '../build/prompts.js'
+import { prompts, teamMessage } from '../build/prompts.js'
 import { drafts } from '../src/prompts.ts'
 
 test('built-in prompt catalogs contain no Chinese text', () => {
@@ -70,13 +70,12 @@ test('tool-specific restrictions allow permitted alternatives without retrying a
   assert.match(prompts.continueAfterFailure, /Do not repeat completed actions, retry a denied operation or bypass restrictions/)
 })
 
-test('full access preserves explicit project rules and read-only scheduled reports', () => {
+test('legacy project rules are inactive and scheduled reports stay read-only', () => {
   const task = { role: 'worker', project: 'folder', workflow: {
     codexMode: 'agent-full-access', rules: '仅部署到测试服务器', workerRules: '保留我的规则',
   } }
   const policy = Engine.prototype.sessionInstructions(task)
-  assert.match(policy, /仅部署到测试服务器/)
-  assert.match(policy, /保留我的规则/)
+  assert.doesNotMatch(policy, /仅部署到测试服务器|保留我的规则/)
   assert.match(Engine.prototype.sessionInstructions({ ...task, scheduleId: 'report', workflow: { codexMode: 'read-only' } }),
     /This scheduled report is read-only.*Do not edit files, publish content, or change external state/)
 })
@@ -97,11 +96,10 @@ test('abf development rules apply once to its own checkout, not other projects o
     assert.doesNotMatch(instructions({ role: 'worker', ...task }), /desktop\/prompts|src\/prompts|generated draft text/)
 })
 
-test('worktree delivery instructions are scoped to branch workers and preserve custom rules', () => {
+test('worktree delivery instructions are scoped to branch workers', () => {
   const instructions = task => Engine.prototype.sessionInstructions(task)
-  const task = { role: 'worker', branch: 'abf/task', base: 'main', workflow: { rules: '保留我的规则' } }
+  const task = { role: 'worker', branch: 'abf/task', base: 'main' }
   const policy = instructions(task)
-  assert.match(policy, /保留我的规则/)
   assert.match(policy, /"branch":"abf\/task","base":"main"/)
   assert.match(policy, /For a new PR, default to these branches as head and base/)
   assert.match(policy, /outgoing commits against the remote base, reuse a matching PR and return its URL/)
@@ -149,11 +147,7 @@ test('GitHub review drafts limit the review without barring later PR changes in 
   assert.match(policy, /When asked to change code in an existing PR/)
 })
 
-test('English prompts preserve non-English requirements, team messages and diagnostics', () => {
+test('English prompts preserve non-English team messages', () => {
   const text = '请核对中文输入'
-  assert.ok(planPrompt('codex', ['codex'], text).endsWith(text))
   assert.ok(teamMessage(7, text).endsWith(text))
-  const repair = repairPrompt(['conflict'], text)
-  assert.match(repair, /Analyze conflicts against the local target branch/)
-  assert.ok(repair.endsWith(JSON.stringify(text)))
 })

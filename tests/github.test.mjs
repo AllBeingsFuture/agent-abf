@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { git } from '../build/git.js'
 import { Engine } from '../build/engine.js'
-import { routeFeedback } from '../build/automation.js'
 import { github, prepareGitHubTask } from '../build/github.js'
 
 const repo = 'org/repo'
@@ -164,7 +163,6 @@ test('PR and run tasks pin the verified commit before worktree creation, reject 
   const e = open()
   e.connect=async()=>({send:async()=>{}})
   const id=await e.command('add',{path})
-  await e.command('workflow',{project:id,workflow:{autoCI:true,testCommand:'false',codexMode:'agent-full-access'}})
   const start = github=>e.command('create',{project:id,github,text:'Review',agent:'codex'},true)
   await assert.rejects(e.command('create',{project:id,github:source,text:'Review',agent:'codex'}))
   const pr=e.task(await start(source))
@@ -174,8 +172,6 @@ test('PR and run tasks pin the verified commit before worktree creation, reject 
   for(const task of [pr,run,issue]) {
     assert.equal(task.phase,'review',task.error)
     assert.equal(task.workflow.codexMode,'read-only')
-    assert.equal(task.workflow.autoCI,false)
-    assert.equal(task.testRun,undefined)
     assert.equal(task.start,task===issue?base:sha)
     assert.equal(readFileSync(join(task.cwd,'value'),'utf8'),task===issue?'local':'github')
   }
@@ -183,30 +179,6 @@ test('PR and run tasks pin the verified commit before worktree creation, reject 
   assert.equal(pr.pr.number,42)
   assert.equal(await g('rev-parse','HEAD'),base)
   assert.equal(await g('status','--porcelain'),'')
-})
-
-test('automatic log feedback requires opt-in and a matching run, and dedupes independently of log text', async ctx => {
-  const { path, g, request, pr, mock, base } = await fixture(ctx)
-  await g('switch','remote')
-  const pull = (await request({ action:'detail',number:42 })).pull
-  const make = enabled => ({
-    project:'p', branch:'remote', base:'main', cwd:path, role:'worker', phase:'review',
-    messages:[], pr:pull, workflow:{ autoCI:true, autoCILogs:enabled, maxFixes:2 },
-  })
-  const noLog = make(false)
-  await routeFeedback(noLog,()=>false)
-  assert.doesNotMatch(noLog.pending,/job test failed/)
-  const opted = make(true)
-  await routeFeedback(opted,()=>false)
-  assert.match(opted.pending,/job test failed/)
-  assert.doesNotMatch(opted.pending,/shouldnotleak/)
-  mock({ ...pr, headRefOid: base })
-  opted.phase='review'
-  await routeFeedback(opted,()=>false)
-  assert.equal(opted.fixCount,1)
-  const stale = make(true)
-  await routeFeedback(stale,()=>false)
-  assert.doesNotMatch(stale.pending,/job test failed/)
 })
 
 test('transient GitHub read failures retry once, permission failures never retry', async ctx => {

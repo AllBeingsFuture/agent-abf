@@ -25,9 +25,9 @@ const index = join(root, 'dist', 'index.html')
 const appIcon = join(root, 'dist', 'abf.png')
 const windows = process.platform === 'win32'
 const ops = new Set(
-  ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
-   'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
-   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake archiveRetention notifications ' +
+  ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop model ' +
+   'loadControls config codexChannels switchChannel chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
+   'schedule extensions sidechat devserver localBranches analyzeIssue github githubIntake archiveRetention notifications ' +
    'liveCompact freezeCompact modelActivity modelEnhancement enhancementUpdates memPalace').split(' '),
 )
 let win: BrowserWindow | null = null
@@ -107,9 +107,8 @@ function activateNotification() {
   if (!quitting) show()
 }
 async function notifyCompletion(task: Task, sound: boolean) {
-  const title = task.testRun?.status === 'failed' ? '任务结束，测试未通过' : '任务已完成'
   const body = task.title.replace(/\s+/g, ' ').trim() || 'AG-' + task.seq
-  const delivered = await sendNotification(title, body, sound, activateNotification)
+  const delivered = await sendNotification('任务已完成', body, sound, activateNotification)
   if (!delivered && !task.archived && !quitting && win && !win.isDestroyed() && !win.isFocused() &&
       engine.state.notifications?.enabled !== false) app.dock?.bounce('informational')
 }

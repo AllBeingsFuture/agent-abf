@@ -28,19 +28,7 @@ export type Workflow = {
   codexMode?: import('./permissions.js').CodexMode
   planner?: string
   executor?: string
-  model?: string
-  plannerModel?: string
-  rules?: string
-  plannerRules?: string
-  workerRules?: string
   baseBranch?: string
-  setupCommand?: string
-  testCommand?: string
-  autoCI?: boolean
-  autoCILogs?: boolean
-  autoFeedback?: boolean
-  autoConflict?: boolean
-  maxFixes?: number
 }
 export function workerChannelFor(task: Task, tasks: Task[]) {
   if (!task.agentPath && task.parent) return task.workflow?.workerChannel ?? task.workflow?.channel
@@ -66,7 +54,6 @@ export type Phase =
   | 'failed'
   | 'review'
   | 'done'
-  | 'plan'
   | 'team'
 export type DraftImage = { preview: string; data: string }
 export type ReferenceList = { paths: string[]; truncated: boolean }
@@ -98,14 +85,11 @@ export type SessionControl = {
   legacy?: boolean
 }
 export type QuestionRequest = { id: string } & import('./questions.js').QuestionForm
-export type PlanStep = { title: string; brief: string; agent: string; after?: number; channel?: string }
-export type CommandRun = { status: 'running' | 'failed' | 'passed' | 'cancelled'; output?: string }
 export type CleanupRow = { id: string; status: 'ready' | 'skipped' | 'released'; reason?: string }
 export type Pull = {
   url: string; number: number; state: string; checks: string; review: string
   ci?: 'passed' | 'pending' | 'failed' | 'none'
   failures?: string
-  failedJob?: { runId: number; jobId: number }
   feedback?: string
   mergeable?: string
   mergeStateStatus?: string
@@ -127,8 +111,7 @@ export type Task = {
   commands?: { name: string; description: string; hint?: string }[]
   forkOf?: { id: string; seq: number; index: number; head?: string }
   github?: import('./githubTypes.js').GitHubSource
-  teamTemplate?: boolean
-  auto?: { work?: string; verifying?: boolean; maxWorkers?: number }
+  auto?: boolean
   agentPath?: string
   // Parent history boundary for a full fork, and its source session until first connection.
   agentFork?: { end: number; session?: string }
@@ -138,14 +121,9 @@ export type Task = {
   teamRoot?: string
   sharedWorkspace?: boolean
   teamStatus?: 'closed' | 'interrupted'
-  coordinating?: boolean
   teamLog?: { from: number; to: number; text: string; time: number; key: string; status: 'queued' | 'sent' | 'cancelled' }[]
   teamReports?: TeamReport[]
   workflow?: Workflow
-  fixCount?: number
-  setupRun?: CommandRun
-  testRun?: CommandRun
-  handledFeedback?: string[]
   id: string
   seq: number
   project: string
@@ -179,9 +157,8 @@ export type Task = {
   forkContext?: string
   questions: QuestionRequest[]
   parent?: string
+  // Older worktrees can still be referenced by another task. Keep cleanup conservative.
   after?: string
-  steps?: PlanStep[]
-  manual?: boolean
   summary?: boolean
   error?: string
   pr?: Pull
@@ -261,7 +238,6 @@ export const phases: Record<Phase, string> = {
   failed: '需处理',
   review: '待验收',
   done: '已完成',
-  plan: '确认计划',
   team: '协作中',
 }
 export type LocalCli = {

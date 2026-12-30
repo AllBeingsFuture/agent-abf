@@ -74,10 +74,6 @@ export async function fixture(ctx, options = {}, init) {
   await init?.({ e, dir, root, options })
   const id = await e.command('create', { project, agent: 'codex', auto: true, text: 'hold-test', ...options })
   const lead = e.task(id)
-  if (options.manual) {
-    await until(() => !e.jobs.has(id) && lead.phase !== 'queued')
-    return { e, lead, log }
-  }
   // Wait for the prompt itself. The running phase also includes checkout setup.
   await until(() => e.links.get(id)?.currentPrompt)
   const call = mcp(ctx, e.links.get(id).team.spec())

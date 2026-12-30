@@ -1,7 +1,7 @@
 import { withinLimit, type Limit } from './mobile/access.js'
 import { resolveWorker, roleInstructions } from './agentRoles.js'
-import { agentCompletion, AgentWaits, dispatchAgentTool } from './codexAgents.js'
-import { collaborationPolicy, forkAssignment, withQuotes, autoPrompt, parallelPrompt, planPrompt, prompts, reportPrompt, sessionPolicyVersion, teamMessage, verificationPrompt, workerPolicy, workerProviders, worktreePolicy } from './prompts.js'
+import { agentCompletion, AgentWaits, dispatchAgentTool, roster } from './codexAgents.js'
+import { collaborationPolicy, forkAssignment, withQuotes, prompts, sessionPolicyVersion, teamMessage, workerPolicy, workerProviders, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
 import { PromptBudget } from './promptContext.js'
 import { MemPalace } from './memPalace.js'
@@ -13,36 +13,32 @@ import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
 import { canWakeWorker, chatMode, defaultTaskMode, initialCodexMode, isClaudeMode, isCodexMode, readMode, readOnlyTeam, supportsModeSwitch, withinCodexMode, type CodexMode } from './permissions.js'
-import { roster, teamPrompt, outgoing, parsePlan, validateSteps, assignment, boundedReport, teamResults } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
 import { agentConversation, forkOptions, forkSession, recentConversation } from './forks.js'
-import { automationOptions, routeFeedback, WorkspaceCommands } from './automation.js'
 import type { PreviewAgent } from './previewAgent.js'
 import { files } from './files.js'
 import { archivedWorkspaces } from './archive.js'
 import { extensions } from './extensions.js'
-import { issues } from './issues.js'
 import { github, prepareGitHubTask } from './github.js'
 import { githubIntake } from './githubIntake.js'
 import { githubRepos } from './githubRepos.js'
 import { githubWrite } from './githubWrite.js'
-import { editSchedule, runSchedule, scheduleChannel } from './schedules.js'
+import { editSchedule, runSchedule } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexChannels } from './channels.js'
 import { randomUUID } from 'node:crypto'
 import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { Link, macPath, deadline, isSlashCommand, ToolInterruption } from './acp.js'
 import { cleanupCompact, compactHome, compactSettings, compactStatus, compactTitle, freezeCompact } from './liveCompact.js'
 import { cliPath, CodexAgentLimits, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes, workerChannelFor } from './shared.js'
-import type { Workflow, State, Task, Phase, Project, Message, TeamMessage, TeamReport, UserMessage, QueuedMessage, PlanStep } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, TeamMessage, TeamReport, UserMessage, QueuedMessage } from './shared.js'
 
-export { parsePlan } from './team.js'
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
 // A follow-up can be queued while the interrupted turn is still unwinding.
@@ -73,13 +69,12 @@ type LivePrompt = {
   steeringItem?: string
   steeringReports?: Set<TeamReport>
 }
-type SentContext = { policy: string; memories: Set<string>; reports: WeakSet<TeamReport> }
+type SentContext = { policy: string; memories: Set<string> }
 export class Engine {
   db: DatabaseSync
   private channels: CodexChannels
   private attachments: Attachments
   private drafts: Drafts
-  private commands = new WorkspaceCommands()
   state: State
   readonly memPalace: MemPalace
   readonly enhancementUpdates = new ResourceUpdater(enhancementSource,
@@ -143,21 +138,14 @@ export class Engine {
     this.state.codexChannels = this.channels.list()
     const supported = (id: string) => agents.some(a => a.id === id)
     for (const schedule of this.state.schedules ?? []) {
+      // Preserve the original route of existing schedules without applying it to new tasks.
+      if (schedule.agent === 'codex' && schedule.channel == null)
+        schedule.channel = this.state.projects.find(p => p.id === schedule.project)?.workflow?.channel ?? ''
       if (!supported(schedule.agent)) { schedule.enabled = false; schedule.next = 0 }
     }
     this.state.gh = macPath()
       .split(delimiter)
       .some((p) => existsSync(join(p, process.platform === 'win32' ? 'gh.exe' : 'gh')))
-    for (const p of this.state.projects) {
-      if (p.workflow?.executor && !supported(p.workflow.executor)) {
-        delete p.workflow.executor
-        delete p.workflow.model
-      }
-      if (p.workflow?.planner && !supported(p.workflow.planner)) {
-        delete p.workflow.planner
-        delete p.workflow.plannerModel
-      }
-    }
     for (const t of this.state.tasks) {
       // Older sidebar archives only hid the task. Keep their original retention clock.
       if (t.folded) t.archived = true
@@ -165,11 +153,14 @@ export class Engine {
       // Detach legacy chat folders without moving or deleting any of their files.
       if (t.project === 'chat') t.cwd = ''
       t.questions = []
-      if (t.phase !== 'plan' && !(t.phase === 'ready' && t.teamTemplate)) delete t.steps
-      for (const key of ['setupRun', 'testRun'] as const) {
-        const run = t[key]
-        if (run) t[key] = run.status === 'failed' ? { status: 'failed', output: run.output } : { status: run.status }
-      }
+      // A saved plan was never approved. Keep its conversation idle after an upgrade.
+      if ((t.phase as string) === 'plan') t.phase = 'paused'
+      if (!t.agentPath && t.teamLog) t.summary = true
+      if (t.agentPath) t.auto = true
+      else if (t.auto && t.phase === 'ready' && t.project !== 'chat' && !t.parent) {
+        t.auto = true
+        t.agentPath = '/root'
+      } else delete t.auto
       delete t.rewindPoints
       if (t.rewindPending) uncertainRewind(t)
       delete t.suggestions
@@ -233,45 +224,20 @@ export class Engine {
       await this.detectGit(p).catch(() => {})
     }
   }
-  private workflow(value: Workflow = {}, defaults: Workflow = {}): Workflow {
-    const { codexMode, channel, workerChannel, planner, executor, rules, plannerRules, workerRules,
-      baseBranch, maxFixes = 1 } = { ...defaults, ...value }
+  private workflow({ codexMode, channel, workerChannel, planner, executor, baseBranch }: Workflow = {}): Workflow {
     if (codexMode !== undefined && !isCodexMode(codexMode)) throw Error('Codex 权限模式无效。')
     if (planner) this.agent(planner)
-    if (executor && !(executor === 'gemini' && defaults.executor === executor)) this.agent(executor)
-    const model = value.model ?? (defaults.executor === executor ? defaults.model : undefined)
-    const plannerModel = value.plannerModel ?? (defaults.planner === planner ? defaults.plannerModel : undefined)
-    if (!Number.isInteger(maxFixes) || maxFixes < 0 || maxFixes > 3)
-      throw Error('自动修复次数必须为 0 到 3。')
-    if ([rules, plannerRules, workerRules].some(v =>
-      v != null && (typeof v !== 'string' || v.length > 12000)))
-      throw Error('每组规则最多 12000 个字符。')
-    if ([model, plannerModel].some(v => v != null && (typeof v !== 'string' || v.length > 512)))
-      throw Error('模型名称无效。')
+    if (executor) this.agent(executor)
     if (baseBranch != null && (typeof baseBranch !== 'string' || baseBranch.length > 1024))
       throw Error('请选择有效的本地分支。')
-    return {
-      codexMode,
-      channel,
-      workerChannel,
-      planner: planner || undefined,
-      executor: executor || undefined,
-      rules: rules?.trim() || undefined,
-      plannerRules: plannerRules?.trim() || undefined,
-      workerRules: workerRules?.trim() || undefined,
-      baseBranch: baseBranch || undefined,
-      model: model?.trim() || undefined,
-      plannerModel: plannerModel?.trim() || undefined,
-      ...automationOptions({ ...defaults, ...value }),
-      maxFixes,
-    }
+    return { codexMode, channel, workerChannel, planner: planner || undefined, executor: executor || undefined,
+      baseBranch: baseBranch || undefined }
   }
   create(
     project: string,
     agent: string,
     title: string,
     text: string,
-    role: Task['role'] = 'worker',
     workflow?: Workflow,
     agentPath?: string,
     batch?: Task[],
@@ -285,14 +251,13 @@ export class Engine {
       archived: owner.removed || undefined,
       archivedAt: owner.removed ? now : undefined,
       seq,
+      auto: agentPath ? true : undefined,
       agentPath,
       project,
       agent,
       title: title.trim().slice(0, 100) || text.slice(0, 40) || emptyTaskTitle(seq),
-      role,
+      role: 'worker',
       workflow,
-      model: role === 'lead' ? workflow?.plannerModel
-        : !workflow?.executor || workflow.executor === agent ? workflow?.model : undefined,
       phase: text ? (owner.removed ? 'paused' : 'queued') : 'ready',
       pending: text,
       updated: now,
@@ -314,14 +279,10 @@ export class Engine {
     return t.workflow?.channel ? this.channels.get(t.workflow.channel) : undefined
   }
   private sessionInstructions(t: Task) {
-    const policy = t.agentPath ? collaborationPolicy(t.agentPath) : t.auto && prompts.autoPolicy
+    const policy = t.agentPath && collaborationPolicy(t.agentPath)
     const roles = t.agentPath && roleInstructions(t, this.state)
     if (t.project === 'chat') return [prompts.chat, roles, policy].filter(Boolean).join('\n\n')
-    const roleRules = t.role === 'lead' ? t.workflow?.plannerRules : t.workflow?.workerRules
     return [
-      t.workflow?.rules && prompts.projectRules + t.workflow.rules,
-      t.auto && !t.parent && t.workflow?.plannerRules && prompts.roleRules + t.workflow.plannerRules,
-      roleRules && prompts.roleRules + roleRules,
       roles,
       policy,
       t.scheduleId && t.workflow?.codexMode === 'read-only' &&
@@ -393,7 +354,7 @@ export class Engine {
       throw Error((t.agent === 'claude' ? 'Claude' : 'Codex') + ' 未确认权限切换，请检查当前权限。')
   }
   async connect(t: Task, configuring: boolean | 'switchMode' = false) {
-    if ((t.agentPath || t.auto) && (configuring || !t.parent)) {
+    if (t.agentPath && (configuring || !t.parent)) {
       await this.agentLimits.refresh()
       if (this.quitting || t.archived || (!configuring && !active(t.phase))) throw Error('已取消')
     }
@@ -405,9 +366,6 @@ export class Engine {
       return old
     }
     old?.close()
-    // Established abf teams and explicitly confirmed plans keep their own protocol.
-    // Select the runtime before session/new, including connections made to configure a blank task.
-    if (t.auto && !t.manual && !t.parent && !t.teamLog && !t.steps) t.agentPath = '/root'
     if (t.agentPath && t.parent && !this.jobs.has(t.id) && !this.reserveWorkerSlot(t))
       throw Error('子助手并发名额不足。')
     const activity = new AgentActivity(t)
@@ -433,7 +391,7 @@ export class Engine {
           if (this.links.get(t.id) !== link) return
           if (u.sessionUpdate === 'session_rewound' || u.sessionUpdate === 'compaction_update') {
             const context = this.sentContext.get(link)
-            if (context) this.sentContext.set(link, { policy: context.policy, memories: new Set(), reports: new WeakSet() })
+            if (context) this.sentContext.set(link, { policy: context.policy, memories: new Set() })
           }
           if (link.compact?.home && link.session && Date.now() - lastCompactRead > 1000 &&
               (u.sessionUpdate === 'usage_update' || u.sessionUpdate === 'compaction_update' ||
@@ -600,7 +558,7 @@ export class Engine {
     const info = await link.start(cwd, t.session, instructions, t.sessionPolicyVersion !== sessionPolicyVersion,
       fork?.source).finally(() => fork?.done())
     const policy = link.compact?.server ? instructions + '\n\n' + prompts.liveCompact : instructions
-    this.sentContext.set(link, { policy, memories: new Set(), reports: new WeakSet() })
+    this.sentContext.set(link, { policy, memories: new Set() })
     Object.assign(t, info)
     t.liveCompact = link.compact && compactStatus(link.compact, link.session)
     const archiveId = link.compact?.claude?.id ?? link.session
@@ -721,12 +679,10 @@ export class Engine {
       // Recovery after a crash has no reliable stop time.
       if (stoppedAt != null || this.quitting) turn.finished = stoppedAt ?? Date.now()
     }
-    this.commands.stop(t)
     this.preview?.stop(t)
     this.clear(t)
     t.phase = 'paused'
     if (t.teamLog) t.summary = !turnOnly
-    delete t.coordinating
     delete t.rewindPoints
     return true
   }
@@ -750,15 +706,13 @@ export class Engine {
         group.push(...this.state.tasks.filter(c => c.parent === task.id))
       if (scope === 'descendants' && (task === t || !interruptible(task))) continue
       // A member waiting between turns can still have undelivered messages.
-      const stoppingCommand = process.platform === 'win32' &&
-        (task.setupRun?.status === 'running' || task.testRun?.status === 'running')
       if (this.interrupt(task, now, scope === 'turn')) {
         this.links.get(task.id)?.cancel()
         // An explicit UI stop unblocks a waiting dispatcher. A tool interrupt
         // already returns the target's status and is not mailbox activity.
         if (scope === 'tree' && task === t && t.agentPath && t.parent) this.waits.wake(t.parent)
         task.updated = now
-        task.messages.push({ role: 'system', text: stoppingCommand ? '任务已暂停，正在停止本地命令。' : '任务已停止。' })
+        task.messages.push({ role: 'system', text: '任务已停止。' })
       } else if (task !== t) continue
       this.release(task.id)
     }
@@ -810,38 +764,14 @@ export class Engine {
       if (owner.archived || owner.phase === 'paused' || owner.phase === 'failed') return owner
     }
   }
-  plan(t: Task) {
-    const executor = t.workflow?.executor
-    const list = executor ? [executor] : this.state.agents.map(a => a.id)
-    return planPrompt(executor || t.agent, list, t.pending)
-  }
-  private slots(t: Task) {
-    const root = t.teamRoot ?? t.parent ?? t.id
-    const limit = this.task(root).auto ? this.maxWorkers : 6
-    return Math.max(0, limit - this.state.tasks.filter(c =>
-      (c.teamRoot ?? c.parent) === root && !c.archived && c.teamStatus !== 'closed').length)
-  }
-  // Model-generated plans never get to choose where a task's context is sent.
-  private userSteps(items: PlanStep[], limit = 6) {
-    const steps = validateSteps(items, this.state.agents, 'user', limit)
-    for (const [i, step] of steps.entries()) {
-      const id = items[i].channel
-      if (step.agent === 'codex' && id != null) step.channel = this.channels.selection(id) ?? ''
-    }
-    return steps
-  }
-  private memberWorkflow(t: Task, step: Pick<PlanStep, 'agent' | 'channel'>): Workflow {
+  private memberWorkflow(t: Task, agent: string): Workflow {
     const root = this.task(t.teamRoot ?? t.parent ?? t.id)
-    if (readOnlyTeam(root) && step.agent !== 'codex') throw Error('只读 Codex 主助手仅可分派给只读 Codex 成员。')
-    const channel = step.agent === 'codex' ? this.channels.selection(step.channel ?? workerChannelFor(t, this.state.tasks)) : undefined
+    if (readOnlyTeam(root) && agent !== 'codex') throw Error('只读 Codex 主助手仅可分派给只读 Codex 成员。')
+    const channel = agent === 'codex' ? this.channels.selection(workerChannelFor(t, this.state.tasks)) : undefined
     const workflow = { ...t.workflow, channel, workerChannel: undefined }
-    if (t.auto) {
-      // Run checkout setup and the configured project test once, on the owner.
-      workflow.setupCommand = workflow.testCommand = undefined
-      if (t.agent === 'codex' && step.agent === 'codex') workflow.codexMode = initialCodexMode(t)
-    }
+    if (t.agent === 'codex' && agent === 'codex') workflow.codexMode = initialCodexMode(t)
     // An intermediary on another provider may retain a workflow from before the owner changed modes.
-    if (root.auto && root.agent === 'codex' && step.agent === 'codex') {
+    if (root.auto && root.agent === 'codex' && agent === 'codex') {
       const limit = initialCodexMode(root)
       if (!withinCodexMode(workflow.codexMode ?? 'workspace-write', limit)) workflow.codexMode = limit
     }
@@ -849,7 +779,6 @@ export class Engine {
   }
   private attachMember(lead: Task, child: Task) {
     child.parent = lead.id
-    if (!lead.auto) return
     if (lead.parent) child.teamRoot = lead.teamRoot ?? lead.parent
     if (child.agent === lead.agent) {
       child.model ??= lead.model
@@ -863,12 +792,6 @@ export class Engine {
     child.branch = lead.branch
     child.base = lead.base
     child.start = lead.start
-  }
-  private prepareTemplate(t: Task) {
-    if (!t.teamTemplate || !t.steps) return
-    t.steps = t.steps.map(step => ({ ...step, brief: step.brief + prompts.original + t.pending }))
-    t.phase = 'plan'
-    if (!t.manual) this.launch(t)
   }
   private publishMembers(lead: Task, members: Task[], copyImages: boolean) {
     // Publish only after all copies succeed, including the last image of a batch.
@@ -890,43 +813,6 @@ export class Engine {
       this.state.tasks.unshift(child)
     }
   }
-  launch(t: Task, steps = t.steps) {
-    if (!steps?.length || t.phase !== 'plan') throw Error('计划已执行或为空。')
-    this.agent(t.agent)
-    if (t.agent === 'codex') this.channels.selection(t.workflow?.channel)
-    if (steps.length > this.slots(t)) throw Error('团队剩余名额不足。')
-    if (t.auto && steps.some(s => s.after)) throw Error('自动编排只支持独立分派。')
-    const assignments = steps.map(step => {
-      this.agent(step.agent)
-      return { step, workflow: this.memberWorkflow(t, step) }
-    })
-    const made: Task[] = []
-    for (const { step, workflow } of assignments) {
-      const child = this.create(t.project, step.agent, step.title, step.brief, 'worker', workflow, undefined, made)
-      this.attachMember(t, child)
-      if (step.after) child.after = made[step.after - 1].id
-    }
-    this.publishMembers(t, made, true)
-    this.beginTurn(t)
-    t.phase = 'team'
-    t.teamLog ??= []
-    t.teamReports ??= []
-    // Only a template skips the planning turn, so its lead still needs the images.
-    if (!t.teamTemplate) t.pendingImages = undefined
-    if (t.auto) {
-      delete t.rewindPoints
-      t.summary = false
-      t.auto.verifying = false
-      t.messages.push({ role: 'system', text: '已分派给 ' + made.map(c => 'AG-' + c.seq).join('、') + (t.auto.work ? '，主助手继续并行处理。' : '。') })
-      if (t.auto.work) {
-        t.pending = parallelPrompt(t.auto.work)
-        t.phase = 'queued'
-        delete t.auto.work
-      }
-    }
-    delete t.steps
-    this.save()
-  }
   private release(id: string) {
     this.pendingForks.get(id)?.done()
     const task = this.state.tasks.find(t => t.id === id)
@@ -937,19 +823,7 @@ export class Engine {
     this.links.get(id)?.close()
     this.links.delete(id)
   }
-  private async finishWorker(t: Task) {
-    if (t.workflow?.testCommand) {
-      const passed = await this.commands.run(t, () => this.save())
-      // The last prompt is over, but a child can be reassigned during project tests.
-      // A failed test also sets review; neither result may hide newly queued work.
-      if (t.agentPath && t.teamLog && (t.phase === 'running' || t.phase === 'review') &&
-          (this.hasOutstanding(t) || t.teamReports?.some(r => r.status === 'queued'))) {
-        t.summary = false
-        t.phase = 'team'
-        return
-      }
-      if (!passed) return
-    }
+  private finishWorker(t: Task) {
     if (!active(t.phase)) return
     t.phase = 'review'
     // An after-reply cursor can arrive before the next prompt is known.
@@ -1005,23 +879,22 @@ export class Engine {
     let forkReady: Promise<void> | undefined
     if (name === 'spawn_agent') {
       const { provider, role, settings } = resolveWorker(t, this.state, action, this.providers(t))
-      const workflow = this.memberWorkflow(t, { agent: provider })
+      const workflow = this.memberWorkflow(t, provider)
       if (provider === t.agent && workflow.channel === t.workflow?.channel) {
         if (settings?.model && t.models?.length && !t.models.some(m => m.id === settings.model))
           throw Error('Unavailable worker model: ' + settings.model)
         const levels = t.controls?.filter(c => c.kind === 'reasoning')
-        if (settings?.effort && (settings.model ?? workflow.model ?? t.model) === t.model &&
+        if (settings?.effort && (settings.model ?? t.model) === t.model &&
             levels?.length && !levels.some(c => c.options.some(o => o.id === settings.effort)))
           throw Error('Unsupported reasoning_effort: ' + settings.effort)
       }
       const made: Task[] = []
-      const child = this.create(t.project, provider, action.path.split('/').at(-1)!, action.message, 'worker', workflow, action.path, made)
+      const child = this.create(t.project, provider, action.path.split('/').at(-1)!, action.message, workflow, action.path, made)
       child.agentRole = role
       child.spawnSettings = settings
       if (settings?.model) child.model = settings.model
       this.attachMember(t, child)
       if (settings?.model) child.controls = undefined
-      child.auto = {}
       if (action.full) {
         child.agentFork = { end: t.messages.length }
         child.forkContext = agentConversation(t, this.state.tasks)
@@ -1085,63 +958,18 @@ export class Engine {
     leader.teamLog!.push({ from: sender.seq, to: target.seq, text, time: Date.now(), key, status: 'queued' })
     ;(target.teamInbox ??= []).push({ id: key, sender: sender.seq, text, passive, content })
     sender.messages.push({ role: 'system', text: '已发往 AG-' + target.seq + ' · ' + text })
-    if (leader.auto && !this.waits.wake(target.id)) void this.flushOutbox(target)
-  }
-  private teamReply(t: Task, leader: Task, turn: Message[], last: Message, token: string) {
-    if (!leader.teamLog || (leader.summary && t !== leader)) return
-    const { body, messages } = outgoing(last.text, token, leader.auto ? Infinity : 2)
-    if (!messages.length) return body
-    last.text = body || '已处理协作请求。'
-    const members = roster(this.state, t)
-    const resuming = leader.summary
-    for (const { to, text, action } of messages) {
-      const target = members.find(m => m.seq === to)
-      const passive = action === 'send_message' && target !== leader && target?.phase !== 'team'
-      const manages = t === leader || target?.parent === t.id
-      const resume = target?.teamStatus && manages && !passive
-      if (!target || target === t || this.busy.has(target.id) ||
-          (!resume && (['done', 'failed', 'paused'].includes(target.phase) || (resuming && target.phase !== 'review'))) ||
-          (resume && this.jobs.has(target.id)) ||
-          (target.teamStatus === 'closed' && !passive && (!resume || this.slots(leader) < 1)) ||
-          (!leader.auto && (leader.teamLog.length >= 24 || (target.teamInbox?.length ?? 0) >= 12))) {
-        t.messages.push({ role: 'system', text: '未投递给 AG-' + to + '，目标不可用或已达到通信上限。' })
-        continue
-      }
-      if (action === 'stop_agent' || action === 'interrupt_agent') {
-        if (!manages || !leader.auto || target.outbox?.length || target.teamInbox?.length) continue
-        const close = action === 'stop_agent'
-        if (active(target.phase)) this.stop(target)
-        else if (close) this.release(target.id)
-        else continue
-        target.teamStatus = close ? 'closed' : 'interrupted'
-        t.messages.push({ role: 'system', text: (close ? '已关闭' : '已中断') + ' AG-' + to })
-        continue
-      }
-      if (!passive && !canWakeWorker(leader, target)) {
-        const scope = readOnlyTeam(leader) ? '只读模式' : '当前权限'
-        t.messages.push({ role: 'system', text: scope + '下无法续派给权限更大的成员 AG-' + to + '。' })
-        continue
-      }
-      if (target.parent === t.id && !passive) t.summary = false
-      this.queueTeamMessage(leader, t, target, text, passive)
-    }
-    // Some adapters put the routing lines in a separate message after the answer.
-    const previous = turn[turn.lastIndexOf(last) - 1]
-    const answer = previous?.role === 'agent' && !previous.text.includes(token) ? previous.text : ''
-    return body || answer || messages.filter(m => m.to === leader.seq && !m.action).map(m => m.text).join('\n')
+    if (!this.waits.wake(target.id)) void this.flushOutbox(target)
   }
   private reportToLead(leader: Task, worker: Task, text: string) {
-    // A root follow-up can directly address a descendant whose parent already finished.
-    if (!worker.agentPath && leader.summary && worker.teamRoot) leader = this.task(worker.teamRoot)
-    if (worker.agentPath && leader.phase === 'review') {
+    if (leader.phase === 'review') {
       leader.summary = false
       leader.phase = 'team'
     }
-    if (leader.summary || (!worker.agentPath && !text.trim())) return
+    if (leader.summary) return
     const failure = worker.phase === 'failed'
     const report: TeamReport = {
       from: worker.seq, status: 'queued', ...(failure && { failure }),
-      ...(worker.agentPath ? { senderPath: worker.agentPath, text } : { text: boundedReport(text.trim()) }),
+      senderPath: worker.agentPath, text,
     }
     // A successful live delivery consumes the queue entry. Otherwise pump wakes an idle
     // auto lead. Both paths retain the report for final verification.
@@ -1152,16 +980,6 @@ export class Engine {
       ;(turn.reports ??= []).push(report)
       void this.flushOutbox(leader)
     }
-  }
-  private separateCoordinator(t: Task) {
-    if (this.project(t.project).base || !t.coordinating) return
-    const path = join(this.dir, 'coordinators', t.id)
-    if (path === t.cwd) return
-    mkdirSync(path, { recursive: true, mode: 0o700 })
-    this.release(t.id)
-    t.session = undefined
-    t.cwd = path
-    t.contextUsage = t.turnUsage = undefined
   }
   // Team prompts and live follow-ups share the initiating message's clock.
   private beginTurn(t: Task): import('./shared.js').TurnTiming {
@@ -1185,10 +1003,6 @@ export class Engine {
       if (!this.maxWorkers && this.hasOutstanding(t)) return
     }
     this.jobs.add(t.id)
-    // summary also closes a stopped or failed team. Only a completed turn can resume it.
-    const followUp = !t.parent && t.summary && !t.fixCount && t.messages.at(-1)?.role === 'user' &&
-      !t.messages.findLast(m => m.turn)?.turn?.interrupted &&
-      this.teamReady(t) && roster(this.state, t).some(c => c.parent && (c.phase === 'review' || c.teamStatus))
     const turn = this.beginTurn(t)
     t.phase = 'running'
     t.progress = undefined
@@ -1200,75 +1014,33 @@ export class Engine {
     this.save()
     try {
       if (worker && !this.maxWorkers) throw Error('当前 Codex 并发设置不允许启动子助手。')
-      if (process.platform === 'win32') {
-        await this.commands.retryCleanup(t.id)
-        if (!active(t.phase)) return
-      }
       if (t.project !== 'chat') {
-        this.separateCoordinator(t)
         if (t.sharedWorkspace && t.parent) {
           const owner = this.task(t.teamRoot ?? t.parent)
           if (this.cleaning.has(owner.id)) throw Error('主助手的工作区正在清理，请稍后重试。')
-          if (!owner.cwd) await workspace(owner, this.project(t.project), this.dir, undefined,
+          if (!owner.cwd) await workspace(owner, this.project(t.project), this.dir,
             () => this.writeState(this.state))
           t.cwd = owner.cwd
         }
-        await workspace(t, this.project(t.project), this.dir, t.after ? this.task(t.after) : undefined,
+        await workspace(t, this.project(t.project), this.dir,
           () => this.writeState(this.state))
       }
       if (!active(t.phase)) return
-      // Setup belongs to a worker checkout, never to a planner or imported PR.
-      if (t.role === 'worker' && t.branch && !t.github && t.workflow?.setupCommand && t.setupRun?.status !== 'passed') {
-        if (!await this.commands.run(t, () => this.save(), 'setup') || !active(t.phase)) return
-        await workspace(t, this.project(t.project), '')
-        if (!active(t.phase)) return
-        this.save()
-      }
       const link = await this.connect(t)
       if (!active(t.phase)) return
       let from = t.messages.length
       let text = t.pending
-      const plan = t.role === 'lead' && !t.teamLog && !t.summary && !t.coordinating
-      const leader = t.parent ? this.task(t.teamRoot ?? t.parent) : t
-      if (leader.auto) leader.auto.maxWorkers = this.maxWorkers
-      const token = !t.agentPath && leader.teamLog && (followUp || (!leader.summary && (t.coordinating || t.parent || t.auto)))
-        ? 'ABF-' + randomUUID() : ''
-      const canDelegate = t.parent ? token && leader.auto && !leader.manual : t.auto
-      const autoToken = !t.agentPath && canDelegate && !t.fixCount ? 'ABF_AUTO_' + randomUUID() : ''
-      const restricted = readOnlyTeam(leader)
-      const executor = restricted ? 'codex' : t.workflow?.executor
-      const available = this.state.agents.filter(a => !executor || a.id === executor)
-      const reports = t.teamReports?.filter(r => r.status === 'queued') ?? []
+      const reports = t.teamReports?.filter(r => r.status === 'queued' && r.senderPath) ?? []
       const context = this.sentContext.get(link)
       if (t.agentPath) {
         const mail = reports.map(agentCompletion)
         if (assessReports) text = prompts.continueTeam
         text = [...mail, text].join('\n\n')
-      } else if (assessReports && t.auto) {
-        // More workers can finish while the lead reconnects. Use one final verification
-        // instead of sending an interim prompt when the whole team is already ready.
-        t.auto.verifying = this.teamReady(t)
-        if (!t.auto.verifying) {
-          text = prompts.assessReports
-          t.messages.push({ role: 'system', text: '主助手正在检查 ' + reports.map(r => 'AG-' + r.from).join('、') + ' 的报告。' })
-        } else {
-          t.messages.push({ role: 'system', text: '子任务已结束，主助手正在检查结果。' })
-        }
       }
-      if (!t.agentPath && t.auto?.verifying) text = verificationPrompt(teamResults(this.state, t, context?.reports))
-      if (plan) text = this.plan(t)
       t.turnUsage = undefined
       if (t.forkContext)
         text = prompts.forkContext +
           t.forkContext + prompts.request + text
-      if (token) {
-        const request = leader.messages.findLast(m => m.role === 'user')
-        const incoming = reports.length && !t.auto?.verifying ? reportPrompt(reports) : ''
-        const original = (request || leader.messages[0]).text
-        // A template already appends the full request to each editable brief.
-        const included = text === original || text.endsWith(prompts.original + original)
-        text = incoming + (included ? '' : prompts.original + original.slice(0, 4000)) + prompts.request + text
-      }
       // A permission change can alter the allowed providers without reconnecting.
       let controls = t.agentPath && !isSlashCommand(text)
         ? workerProviders(this.providers(t), this.maxWorkers,
@@ -1277,14 +1049,10 @@ export class Engine {
       // Identify the child on its first input even when the adapter accepts a new system prompt.
       if (link.forked && t.agentPath && !t.sessionPolicyVersion)
         controls = forkAssignment(t.agentPath, t.agentRole) + controls
-      if (autoToken) {
-        const scope = t.project === 'chat' ? 'chat' : t.branch ? 'worktree' : 'folder'
-        controls = autoPrompt(autoToken, available.map(a => a.id), this.slots(t), scope, !!token, !!t.parent) + prompts.task
-      }
       const question = t.messages.findLast(m => m.role === 'user')?.text
       const budget = new PromptBudget([context?.policy ?? this.sessionInstructions(t), controls, text,
         enhancementInstructions(this.state, t.agent, t.model ?? '')].join('\n\n'), t.contextUsage)
-      text = controls + (token ? teamPrompt(this.state, t, token, budget) : '') + text
+      text = controls + text
       const selected = new Set<string>()
       text = await this.memPalace.prepare(t, text, question, { budget, known: context?.memories, selected })
       if (!active(t.phase)) return
@@ -1316,32 +1084,13 @@ export class Engine {
         for (const content of selected) context.memories.add(content)
         while (context.memories.size > 128) context.memories.delete(context.memories.values().next().value!)
       }
-      for (const report of reports) {
-        report.status = 'sent'
-        context?.reports.add(report)
-      }
+      for (const report of reports) report.status = 'sent'
       t.forkContext = undefined
       t.turnUsage = usage
       if (link.compact) t.liveCompact = compactStatus(link.compact, link.session)
       const updates = t.messages.slice(from)
       const last = updates.findLast(m => m.role === 'agent' && m.text.trim())
-      if (autoToken && last) {
-        const next = assignment(last.text, autoToken, restricted ? this.state.agents : available, this.maxWorkers)
-        if (next) {
-          // Older planners may still propose a mixed team. Show the actual providers before approval.
-          if (restricted) for (const step of next.steps) step.agent = 'codex'
-          if (next.steps.length > this.slots(t)) throw Error('团队剩余名额不足。')
-          last.text = next.body || '已拟定分工。'
-          t.steps = next.steps
-          t.auto ??= {}
-          t.auto.work = next.work
-          t.auto.verifying = false
-          t.phase = 'plan'
-          if (!t.manual) this.launch(t)
-          return
-        }
-      }
-      if (!plan) t.pendingImages = undefined
+      t.pendingImages = undefined
       // The V2 controller executes tools during the turn. A provider without
       // steering can also end a turn before delegated results arrive.
       if (t.agentPath && t.teamLog) {
@@ -1351,28 +1100,8 @@ export class Engine {
         }
         t.summary = true
       }
-      const report = token && last && this.teamReply(t, leader, updates, last, token)
-      if (t.auto && token && !t.summary) {
-        const verified = t.auto.verifying && this.teamReady(t) && !t.teamInbox?.some(m => !m.passive)
-        t.auto.verifying = false
-        if (!verified) {
-          t.phase = 'team'
-          return
-        }
-        t.summary = true
-      }
-      if (t.coordinating || (followUp && !t.summary)) {
-        t.coordinating = false
-        t.phase = 'team'
-      } else if (plan) {
-        t.steps = parsePlan(updates.filter(m => m.role === 'agent').map(m => m.text).join(''), this.state.agents)
-        if (t.workflow?.executor) for (const step of t.steps) step.agent = t.workflow.executor
-        t.messages = t.messages.filter((m, i) => i < from || m.role !== 'agent')
-        t.messages.push({ role: 'system', text: '已拆分为 ' + t.steps.length + ' 个任务。' })
-        t.phase = 'plan'
-        if (!t.manual) this.launch(t)
-      } else if (t.role === 'worker') {
-        const completed = await this.finishWorker(t)
+      if (t.role === 'worker') {
+        const completed = this.finishWorker(t)
         if (completed && question && last) {
           void this.memPalace.checkpoint(t, question, last.text, context?.memories).catch(() => {
             if (this.quitting) return
@@ -1380,8 +1109,7 @@ export class Engine {
             this.notify()
           })
         }
-        if (completed && t.parent && (report || t.agentPath))
-          this.reportToLead(this.task(t.parent), t, report || last?.text || '')
+        if (completed && t.parent && t.agentPath) this.reportToLead(this.task(t.parent), t, last?.text || '')
       } else {
         if (t.teamLog) t.summary = true
         t.phase = 'done'
@@ -1400,12 +1128,11 @@ export class Engine {
         // checkout. Stop its own descendants before notifying its parent.
         if (t.agentPath && t.teamLog) this.stop(t, 'descendants')
         const parent = t.parent && this.task(t.parent)
-        if (parent && parent.auto) this.reportToLead(parent, t, (t.agentPath ? '' : prompts.failed) + (t.error || prompts.noReport))
+        if (parent && t.agentPath) this.reportToLead(parent, t, t.error || prompts.noReport)
         this.cancelOutbox(t)
         // Failed dispatchers cannot consume follow-ups. Leaving them queued
         // blocks both the parent's completion and future worker reservations.
         this.cancelTeamMessages(t, !!t.agentPath || (!!t.teamLog && !t.summary))
-        delete t.coordinating
       }
       this.clear(t)
       this.jobs.delete(t.id)
@@ -1454,7 +1181,7 @@ export class Engine {
     while (t.phase === 'running' && this.livePrompts.get(t.id) === turn) {
       if (!t.outbox?.length) {
         const item = t.teamInbox?.[0]
-        if (item && (t.auto || (t.parent && this.task(t.parent).auto))) {
+        if (item && t.agentPath) {
           turn.steeringItem = item.id
           const sent = await link.steer(item.content ?? teamMessage(item.sender, item.text), []).catch(() => false)
           delete turn.steeringItem
@@ -1467,19 +1194,13 @@ export class Engine {
         // wait_agent may have consumed reports while an earlier steer was pending.
         const batch = turn.reports.splice(0).filter(report => report.status === 'queued')
         if (!batch.length) return
-        const context = this.sentContext.get(link)
         // A rejected or late injection leaves the reports pending for the next lead prompt.
-        const content = t.agentPath ? batch.map(agentCompletion).join('\n\n') : reportPrompt(batch)
+        const content = batch.map(agentCompletion).join('\n\n')
         turn.steeringReports = new Set(batch)
         const sent = await link.steer(content, []).catch(() => false)
         delete turn.steeringReports
         if (sent && !link.closed && active(t.phase)) {
-          for (const report of batch) {
-            if (report.status === 'queued') {
-              report.status = 'sent'
-              context?.reports.add(report)
-            }
-          }
+          for (const report of batch) report.status = 'sent'
           this.save()
         }
         continue
@@ -1567,15 +1288,12 @@ export class Engine {
   }
   private deliverUserMessage(t: Task, { draftText, remote, ...item }: QueuedMessage) {
     const first = t.phase === 'ready'
-    const resumeTeam = t.phase === 'failed' && t.teamLog && !t.summary
     delete t.teamStatus
     if (first && t.title === emptyTaskTitle(t.seq)) t.title = item.text.slice(0, 40)
     t.pendingImages = item.images
     const notes = this.takeTeamNotes(t)
     t.messages.push(item)
     this.startTurn(t, [...notes, withQuotes(item.text, item.quotes)].join('\n'))
-    if (resumeTeam && t.role === 'lead') t.coordinating = true
-    if (first) this.prepareTemplate(t)
   }
   private takeTeamMessage(t: Task, delivery: 'prompt' | 'sent') {
     const item = t.teamInbox!.shift()!
@@ -1609,15 +1327,8 @@ export class Engine {
         if (owner.phase === 'review') owner.phase = 'team'
       }
     }
-    if (t.auto) {
-      delete t.auto.verifying
-      delete t.auto.work
-      delete t.steps
-    }
     t.pending = text
     t.error = undefined
-    t.fixCount = 0
-    t.testRun = undefined
     t.phase = 'queued'
   }
   private teamReady(t: Task) {
@@ -1627,21 +1338,9 @@ export class Engine {
   }
   pump() {
     if (this.quitting) return
-    // Dependencies only point to earlier assignments. Propagate failure before summarizing.
-    for (const t of [...this.state.tasks].reverse()) {
-      if (t.archived || t.phase !== 'queued' || !t.after) continue
-      const previous = this.task(t.after)
-      if (!['failed', 'paused'].includes(previous.phase)) continue
-      t.phase = 'failed'
-      t.error = '前置任务 AG-' + previous.seq + ' 未完成，当前任务未启动。'
-      t.messages.push({ role: 'system', text: t.error })
-      this.cancelOutbox(t)
-      this.cancelTeamMessages(t)
-    }
     for (const t of this.state.tasks) {
       if (t.outbox?.length && ['review', 'done', 'team'].includes(t.phase) &&
           !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
-        if (t.role === 'lead' && t.phase === 'team') t.coordinating = !t.summary
         this.deliverUserMessage(t, t.outbox.shift()!)
         if (!t.outbox.length) delete t.outbox
       }
@@ -1654,36 +1353,14 @@ export class Engine {
     for (const t of this.state.tasks) {
       if (t.auto && t.phase === 'team' && !t.archived && !this.jobs.has(t.id) && !this.busy.has(t.id)) {
         if (t.teamInbox?.some(m => !m.passive)) this.deliverTeamMessage(t)
-        else if (t.agentPath && t.teamInbox?.length)
+        else if (t.teamInbox?.length)
           this.startTurn(t, this.takeTeamNotes(t).join('\n'))
-        else if ((t.agentPath ? !this.hasOutstanding(t) : this.teamReady(t)) || t.teamReports?.some(r => r.status === 'queued'))
+        else if (!this.hasOutstanding(t) || t.teamReports?.some(r => r.status === 'queued'))
           void this.run(t, true)
-        continue
       }
-      if (t.archived || t.role !== 'lead' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
-      if (t.phase === 'team' && t.teamInbox?.length) {
-        t.coordinating = !t.summary
-        this.deliverTeamMessage(t)
-        continue
-      }
-      if (t.phase !== 'team') continue
-      const group = this.state.tasks.filter((c) => c.parent === t.id)
-      if (!group.length || !this.teamReady(t)) continue
-      t.phase = 'queued'
-      const request = t.messages.findLast(m => m.role === 'user')
-      t.pending =
-        prompts.summary +
-        (request && request !== t.messages[0] ? prompts.request + request.text : t.teamTemplate ? prompts.original + t.messages[0].text : '') +
-        prompts.members + JSON.stringify(teamResults(this.state, t))
-      t.messages.push({ role: 'system', text: '各项任务均已返回，正在汇总。' })
     }
     for (const t of [...this.state.tasks].reverse()) {
       if (t.archived || t.phase !== 'queued' || this.jobs.has(t.id) || this.busy.has(t.id)) continue
-      if (
-        t.after &&
-        (!['done', 'review'].includes(this.task(t.after).phase) || this.busy.has(t.after))
-      )
-        continue
       void this.run(t)
     }
   }
@@ -1782,15 +1459,12 @@ export class Engine {
       if (d.action === 'test') return this.channels.test(d)
       if (d.action !== 'save' && d.action !== 'delete') throw Error('未知的渠道操作。')
       const affected = d.id ? this.state.tasks.filter(t =>
-        t.workflow?.channel === d.id || t.workflow?.workerChannel === d.id || t.steps?.some(s => s.channel === d.id)) : []
+        t.workflow?.channel === d.id || t.workflow?.workerChannel === d.id) : []
       if (affected.some(t => active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id) || activeSidechat(this, t.id)))
         throw Error('该渠道有任务正在执行，请结束后再修改。')
       if (d.action === 'delete' && d.id) {
-        const pending = affected.find(t => !t.archived && !t.folded &&
-          (t.phase === 'plan' || (t.phase === 'ready' && t.teamTemplate)))
-        if (pending) throw Error('AG-' + pending.seq + ' 的分工仍在使用该渠道，请先完成或归档任务。')
-        const schedule = this.state.schedules?.find(s => s.enabled && scheduleChannel(this.state, s) === d.id)
-        if (schedule) throw Error('定时任务「' + schedule.title + '」正在使用该渠道，请先暂停定时任务或更改项目默认渠道。')
+        const schedule = this.state.schedules?.find(s => s.enabled && s.channel === d.id)
+        if (schedule) throw Error('定时任务「' + schedule.title + '」正在使用该渠道，请先暂停该定时任务。')
       }
       const id = d.action === 'save' ? this.channels.save(d) : this.channels.remove(d.id)
       for (const t of affected) if (t.workflow?.channel === d.id) {
@@ -1907,7 +1581,6 @@ export class Engine {
         this.drafts.remove('side:' + d.id, d.draftVersion)
       return result
     }
-    if (op === 'issues') return issues(this.project(d.project))
     if (desktop && op === 'github') {
       const p = this.project(d.project)
       if (d.action === 'repo') await this.detectGit(p)
@@ -1935,16 +1608,11 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       if (!text) throw Error('请输入消息。')
-      const chat = this.create('chat', d.agent, '', text, 'worker', {
+      const chat = this.create('chat', d.agent, '', text, {
         codexMode: chatMode(d.mode),
         channel: d.agent === 'codex' ? this.channels.selection(d.channel) : undefined,
-        workerChannel: d.auto ? this.channels.selection(d.workerChannel) : undefined,
       })
       chat.claudeMode = d.claudeMode
-      if (d.auto) {
-        chat.auto = {}
-        chat.manual = !!d.manual
-      }
       chat.pendingImages = chat.messages[0].images = this.attachments.store(chat.id, images)
       this.save()
       if (desktop && typeof d.draftVersion === 'string') this.drafts.remove('new-chat', d.draftVersion)
@@ -2030,79 +1698,42 @@ export class Engine {
         this.probes.delete(link)
       }
     }
-    if (op === 'workflow') {
-      const p = this.project(d.project)
-      if (p.id === 'chat') throw Error('请选择项目。')
-      const workflow = this.workflow(d.workflow)
-      if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
-      if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
-      if (this.quitting || p.removed) throw Error('项目不可用。')
-      workflow.channel = this.channels.selection(workflow.channel)
-      workflow.workerChannel = this.channels.selection(workflow.workerChannel)
-      p.workflow = workflow
-      this.save()
-      return
-    }
     if (op === 'create') {
       if (d.project === 'chat') throw Error('请选择项目。')
       const p = this.project(d.project)
       if (d.text !== undefined && typeof d.text !== 'string') throw Error('任务描述无效。')
-      if (d.github && (!desktop || d.team || d.auto || d.template))
+      if (d.github && (!desktop || d.auto))
         throw Error('GitHub 导入请使用桌面端单 Agent 任务。')
-      if (d.template && (!d.team || d.auto)) throw Error('不支持的任务模式。')
-      const workflow = this.workflow(d.workflow, d.github ? {
-        rules: p.workflow?.rules, workerRules: p.workflow?.workerRules,
-        codexMode: 'read-only',
-      } : p.workflow)
+      const workflow = this.workflow(d.workflow)
       if (d.github) {
-        workflow.setupCommand = undefined
+        workflow.codexMode ??= 'read-only'
         workflow.baseBranch = undefined
       }
-      if (!p.base && workflow.setupCommand) throw Error('工作区初始化需要 Git 仓库。')
       if (workflow.baseBranch) await localHead(p, workflow.baseBranch)
       const imported = d.github ? await prepareGitHubTask(p, d.github) : undefined
       if (this.quitting || p.removed) throw Error('项目不可用。')
-      const template = d.template ? this.userSteps(d.template) : undefined
-      if (template) {
-        workflow.executor = undefined
-        workflow.model = undefined
-      }
-      const leadOnly = d.team && !d.auto
-      const agent = (d.team || d.auto ? workflow.planner : workflow.executor) || d.agent
-      if (d.claudeMode !== undefined && (!desktop || agent !== 'claude' || leadOnly || d.github || !isClaudeMode(d.claudeMode)))
+      const agent = (d.auto ? workflow.planner : workflow.executor) || d.agent
+      if (d.claudeMode !== undefined && (!desktop || agent !== 'claude' || d.github || !isClaudeMode(d.claudeMode)))
         throw Error('Claude 权限模式无效。')
       if (d.auto && agent === 'codex' && workflow.codexMode === 'read-only' && workflow.executor && workflow.executor !== 'codex') {
         workflow.executor = 'codex'
-        workflow.model = undefined
       }
       if (d.geminiWorker) {
-        if (!d.auto || d.manual || !cliPath('gemini') || (agent === 'codex' && workflow.codexMode === 'read-only'))
+        if (!d.auto || !cliPath('gemini') || (agent === 'codex' && workflow.codexMode === 'read-only'))
           throw Error('当前任务无法使用 Gemini CLI 执行子任务。')
         workflow.executor = 'gemini'
-        workflow.model = undefined
       }
       workflow.channel = agent === 'codex' ? this.channels.selection(workflow.channel) : undefined
-      const codexWorkers = template ? template.some(step => step.agent === 'codex')
-        : (d.team || d.auto) && (!workflow.executor || workflow.executor === 'codex')
+      const codexWorkers = d.auto && (!workflow.executor || workflow.executor === 'codex')
       workflow.workerChannel = codexWorkers ? this.channels.selection(workflow.workerChannel) : undefined
-      if (((d.team || d.auto) && !workflow.executor) || (!leadOnly && agent === 'codex') || workflow.executor === 'codex')
-        workflow.codexMode ??= defaultTaskMode
+      if (agent === 'codex' || codexWorkers) workflow.codexMode ??= defaultTaskMode
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
-      const t = this.create(p.id, agent, d.title || '', text, leadOnly ? 'lead' : 'worker', workflow)
+      const t = this.create(p.id, agent, d.title || '', text, workflow, d.auto ? '/root' : undefined)
       t.claudeMode = d.claudeMode
-      if (d.auto) {
-        t.auto = {}
-        t.model = workflow.plannerModel
-      }
       if (imported) {
         t.github = imported.source
         t.pr = imported.pull
-      }
-      t.manual = !!d.manual
-      if (template) {
-        t.teamTemplate = true
-        t.steps = template
       }
       if (text) {
         if (!desktop && d.mobileLimit) {
@@ -2110,19 +1741,18 @@ export class Engine {
           t.messages[0].mobileLimit = d.mobileLimit
         }
         t.pendingImages = t.messages[0].images = this.attachments.store(t.id, images)
-        this.prepareTemplate(t)
       } else {
-        // Open the selected checkout now, but wait for a request before running setup or an agent.
+        // Open the selected checkout now and wait for the first message.
         this.busy.add(t.id)
         try {
-          await workspace(t, p, this.dir, undefined, () => this.writeState(this.state))
+          await workspace(t, p, this.dir, () => this.writeState(this.state))
         } catch (error) {
           if (!t.checkoutPending) {
             this.state.tasks = this.state.tasks.filter(task => task !== t)
             this.save()
             throw error
           }
-          // Keep the blank task and its template. The first send retries this checkout.
+          // Keep the blank task. The first send retries this checkout.
           t.error = message(error)
         } finally {
           this.busy.delete(t.id)
@@ -2181,19 +1811,6 @@ export class Engine {
     if (desktop && op === 'replyPath') return files(op, t, d)
     if (['fileList', 'fileArtifacts', 'fileRead', 'fileSave', 'filePath'].includes(op))
       return files(op, t, d)
-    if (op === 'teamAdd') {
-      if (t.agentPath) throw Error('请向主助手发送补充要求来分派工作。')
-      if ((!t.auto && t.role !== 'lead') || t.summary || !(t.phase === 'team' || t.coordinating))
-        throw Error('仅可向协作中的团队添加成员。')
-      if (!this.slots(t)) throw Error('团队剩余名额不足。')
-      if (typeof d.text !== 'string' || !d.text.trim() || d.text.length > 24000) throw Error('请输入任务说明。')
-      const child = this.create(t.project, d.agent, '', d.text.trim(), 'worker', this.memberWorkflow(t, d))
-      this.attachMember(t, child)
-      t.messages.push({role: 'system', text: '已添加 AG-' + child.seq + ' · ' + child.title})
-      this.save()
-      this.pump()
-      return child.id
-    }
     if (op === 'path') return t.cwd
     if (op === 'answer') {
       const q = t.questions.find(q => q.id === d.key)
@@ -2228,22 +1845,7 @@ export class Engine {
           } else if (t.session) return true
           throw e
         }
-      } else if (desktop && op === 'setupSettings') {
-        if (t.role !== 'worker' || !t.cwd || !t.branch || t.github ||
-            !t.setupRun || !['failed', 'cancelled'].includes(t.setupRun.status) ||
-            !['paused', 'failed'].includes(t.phase) || typeof d.setupCommand !== 'string')
-          throw Error('只能修改尚未成功的初始化命令。')
-        t.workflow = this.workflow({ setupCommand: d.setupCommand }, t.workflow)
-        if (!t.workflow.setupCommand) {
-          t.setupRun = undefined
-          t.messages.push({ role: 'system', text: '已跳过工作区初始化。发送新指令即可开始。' })
-        }
-        return true
-      } else if (op === 'launch') {
-        if (t.phase !== 'plan') throw Error('计划已经启动。')
-        this.launch(t, d.steps ? this.userSteps(d.steps, t.auto ? this.maxWorkers : 6) : undefined)
       } else if (op === 'send') {
-        if (t.phase === 'plan') throw Error('请先确认分工。')
         const inactive = t.agentPath && this.inactiveOwner(t)
         if (inactive) throw Error('请先恢复并继续运行上级会话 ' + inactive.agentPath + '，再给此成员发送任务。')
         if (t.parent) {
@@ -2269,7 +1871,7 @@ export class Engine {
         if (t.archived || t.folded) throw Error('当前会话无法切换渠道。')
         if (!d.worker && activeSidechat(this, t.id)) throw Error('请先结束侧聊再切换渠道。')
         const channel = this.channels.selection(d.channel)
-        if (d.worker && (t.auto || t.role === 'lead')) {
+        if (d.worker && t.auto) {
           t.workflow = { ...t.workflow, workerChannel: channel ?? (t.parent ? '' : undefined) }
         } else if (!d.worker && t.agent === 'codex') {
           if (channel === t.workflow?.channel) return
@@ -2288,7 +1890,7 @@ export class Engine {
         } else throw Error('仅支持切换 Codex 渠道。')
       } else if (desktop && op === 'chatMode') {
         const valid = t.agent === 'claude' ? isClaudeMode(d.mode) || (!t.session && d.mode === undefined) : isCodexMode(d.mode)
-        if (!supportsModeSwitch(t) || t.phase === 'plan' || !valid)
+        if (!supportsModeSwitch(t) || !valid)
           throw Error('当前会话无法使用此权限模式。')
         if (t.auto && !this.teamReady(t)) throw Error('成员正在执行任务，请稍后再切换权限。')
         if (t.session) {
@@ -2344,7 +1946,6 @@ export class Engine {
         t.pr = await pull(t)
         if (t.folded || t.archived || t.prTracking || !this.state.agents.some(a => a.id === t.agent)) return
         if (t.pr.state === 'MERGED') t.phase = 'done'
-        else await routeFeedback(t, () => this.quitting)
       } else throw Error('未知操作')
     } finally {
       this.busy.delete(t.id)

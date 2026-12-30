@@ -2,7 +2,7 @@
 // abf owns the durable task tree. Never expose a session id, channel or cwd as a tool argument.
 import { readFileSync } from 'node:fs'
 import { prompts } from './prompts.js'
-import type { Task, TeamReport } from './shared.js'
+import type { State, Task, TeamReport } from './shared.js'
 
 type WaitOutcome = 'MailboxActivity' | 'Steered' | 'TimedOut'
 type Output = {
@@ -46,6 +46,11 @@ export function dispatchAgentTool(caller: Task, team: Task[], limit: number, nam
     return { path: t.agentPath, busy, status }
   })
   return invoke({ event: 'tool', caller: caller.agentPath, agents, limit, name, args, outcome, timeouts })
+}
+
+export function roster(state: State, task: Task) {
+  const root = task.teamRoot ?? task.parent ?? task.id
+  return state.tasks.filter(t => !t.archived && (t.id === root || (t.teamRoot ?? t.parent) === root))
 }
 
 export function agentCompletion(report: TeamReport) {

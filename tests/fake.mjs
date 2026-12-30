@@ -287,46 +287,37 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue
     }
     if (p.includes('verify-load') && !loaded) process.exit(2)
-    const auto = p.match(/ABF_AUTO_[a-f0-9-]+/)?.[0]
-    if (process.argv.includes('--windows-team') && p.includes('检查新版工作区') && p.includes('\nTeam results\n')) {
-      const reports = JSON.parse(p.split('\nTeam results\n').at(-1))
-      finish(id, `已汇总 ${reports.length} 份子任务报告`)
-      continue
-    }
-    if (process.argv.includes('--windows-team') && p.includes('检查导航和键盘操作')) {
-      if (auto && p.endsWith('检查导航和键盘操作')) {
-        finish(id, '我会分别检查界面和键盘操作，再核对两份结果。\n' + auto + ' ' + JSON.stringify({
-          tasks: [
-            { title: '调整导航栏布局', brief: '整理侧栏间距，保留常用入口。', agent: 'codex' },
-            { title: '检查键盘操作', brief: '验证焦点顺序和键盘快捷键。', agent: 'claude' },
-          ],
-        }))
-      } else if (auto) finish(id, '已核对两份报告。导航栏布局和键盘操作可分别在子任务中验收。')
-      else if (p.endsWith('整理侧栏间距，保留常用入口。')) {
+    if (process.argv.includes('--windows-team')) {
+      if (p.endsWith('检查导航和键盘操作') || p.endsWith('检查新版工作区')) {
+        const { mcp } = await import('./agentFixture.mjs')
+        const server = JSON.parse(process.env.CODEX_CONFIG).mcp_servers.abf_team
+        let close
+        const call = mcp({ after: fn => { close = fn } }, {
+          ...server, env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
+        })
+        const count = p.endsWith('检查新版工作区') ? 6 : 2
+        try {
+          for (let i = 0; i < count; i++) {
+            await call('spawn_agent', { task_name: 'review_' + i, fork_turns: 'none',
+              message: i === 0 ? '整理侧栏间距。' : '验证键盘快捷键。' })
+            await call('wait_agent')
+          }
+        } finally { close() }
+        finish(id, count === 2 ? '已核对两份报告。' : '已汇总 6 份子任务报告')
+        continue
+      }
+      if (p.endsWith('整理侧栏间距。')) {
         writeFileSync('导航 样式.css', '.sidebar { padding: 12px; }\n')
         finish(id, '已调整侧栏间距，常用入口保持可见。')
-      } else {
+        continue
+      }
+      if (p.endsWith('验证键盘快捷键。')) {
         writeFileSync('检查.md', 'Tab 焦点顺序正常。\n')
         finish(id, '已验证 Tab 和 Shift+Tab，可双向切换焦点。')
+        continue
       }
-      continue
     }
-    if (auto && p.endsWith('planning fixture'))
-      finish(id, 'I can delegate two independent changes.\n' + auto + ' ' + JSON.stringify({
-        tasks: ['a', 'b'].map(title => ({ title, brief: 'code-' + title, agent: 'codex' })),
-      }))
-    else if (p.includes('read-only project coordinator'))
-      finish(
-        id,
-        JSON.stringify({
-          tasks: [
-            { title: 'task-a', brief: 'code-a', agent: 'codex' },
-            { title: 'task-b', brief: 'code-b', agent: 'claude' },
-          ],
-        }),
-      )
-    else if (p.includes('Summarize the results, unresolved issues')) finish(id, '合计 2 项')
-    else if (p.includes('stream-ui-test')) {
+    if (p.includes('stream-ui-test')) {
       const update = (update) => send({ method: 'session/update', params: { sessionId: 'test', update } })
       update({ sessionUpdate: 'plan', entries: [
         { content: '查看项目', status: 'completed', priority: 'high' },

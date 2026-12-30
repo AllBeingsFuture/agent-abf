@@ -62,7 +62,7 @@ export function Fork({ task, index, agents, close, open }: {
           </select>
         </label>
         <p className={options.dirty && !chat ? 'hint dirty' : 'hint'}>{chat
-          ? '只传递对话文本，不复制原目录和项目规则。'
+          ? '只传递对话文本，不复制原目录。'
           : (options.dirty ? '检测到未提交改动或分支变化。' : '') +
             '代码从当前分支的已提交版本开始，交付时会包含继承的提交。未提交改动留在原工作区。选择较早回复只影响对话范围。'}</p>
         <div className="row">

@@ -185,7 +185,6 @@ export async function cleanupTree(t: Task, p: Project, tasks: Task[], dir: strin
     await git(p.path, 'worktree', 'remove', '--', cwd)
     t.cwd = ''
     t.session = undefined
-    t.setupRun = undefined
   } finally {
     writing.delete(cwd)
   }

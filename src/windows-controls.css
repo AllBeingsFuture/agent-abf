@@ -195,7 +195,7 @@
 }
 
 /* Selected, hovered and focused are independent states. */
-.desktopContent :is(.taskForm .modes, .roleNames) {
+.desktopContent .taskForm .modes {
   display: flex;
   gap: 4px;
   padding: 4px;
