@@ -240,7 +240,13 @@ em {
   font-size: 12px;
   color: inherit;
 }
-.sidetitle button:hover, .sidebar .chatLabel button:hover {
+.sidetitle { padding-left: 0; }
+.sidetitle .toggleProjects {
+  flex: 1;
+  justify-content: flex-start;
+  padding-left: 11px;
+}
+.sidetitle button:enabled:hover, .sidebar .chatLabel button:hover {
   color: var(--blue);
   background: var(--hover);
 }
@@ -266,29 +272,29 @@ em {
 }
 .projectName {
   flex: 1;
-  padding: 0;
-  gap: 5px;
+  padding: 0 7px;
+  gap: 7px;
 }
-.projectToggle, .projectMore {
+.projectName em { margin-left: auto; }
+.projectName .sessionPin { width: 13px; height: 13px; color: var(--blue); }
+.projectStart {
+  width: 100%;
+  height: 32px;
+  padding-left: 32px;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.projectStart > svg { width: 15px; height: 15px; }
+.projectArchive, .projectMore {
   flex: none;
   padding: 0;
   width: 32px;
   justify-content: center;
 }
-.projectToggle svg:last-child,
-.project:hover .projectToggle svg:first-child,
-.projectToggle:focus-visible svg:first-child {
-  display: none;
-}
-.project:hover .projectToggle svg:last-child,
-.projectToggle:focus-visible svg:last-child {
-  display: block;
-}
-.projectMore {
-  opacity: .55;
-}
-.project:hover .projectMore, .projectMore:focus-visible {
-  opacity: 1;
+.project:not(:hover, :has(:focus-visible, :popover-open)) > :is(.projectArchive, .projectMore) {
+  max-width: 0;
+  overflow: hidden;
 }
 .projectMenu {
   position: fixed;
@@ -377,8 +383,11 @@ em {
 }
 .foot {
   padding: 12px 0 16px;
-  border-top: 1px solid var(--line);
   margin-top: 16px;
+}
+nav.foot > button {
+  justify-self: start;
+  background: transparent;
 }
 @media (max-height: 800px) {
   .brand { margin-bottom: 12px; }

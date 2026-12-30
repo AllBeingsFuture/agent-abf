@@ -52,6 +52,13 @@ export async function addFolder(app, page, dir) {
   return page.evaluate(() => window.relay.call('add'))
 }
 
+export async function openProjectSession(page, project, title) {
+  const group = page.locator('.projectGroup').filter({ has: page.locator('.projectName').getByText(project, { exact: true }) })
+  const toggle = group.locator('.projectName')
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  await group.locator('.sidebarSession').getByText(title, { exact: true }).click()
+}
+
 export async function waitForPhase(page, phase = 'review') {
   const started = Date.now()
   while (true) {

@@ -1,4 +1,33 @@
-/* Keep platform adaptation separate so the macOS layout retains its native inset. */
+.sidebar[hidden] { display: none; }
+
+/* Keep the toggle beside the native window controls in both sidebar states. */
+:root[data-platform='darwin'] {
+  & .sidebarToggle {
+    position: fixed;
+    top: 10px;
+    left: 88px;
+    z-index: 2;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    color: var(--sub);
+    -webkit-app-region: no-drag;
+  }
+  & .sidebarToggle svg { stroke-width: 1.7; }
+  & .sidebarToggle:hover { color: var(--text); background: var(--hover); }
+  & .sidebar[hidden] + main {
+    border-radius: 0;
+    box-shadow: none;
+    & > .detailhead, & > .mediaViewer .mediaToolbar { padding-left: 128px; }
+    &:has(> .ghHub, > .schedules)::before {
+      content: '';
+      flex: none;
+      height: 50px;
+      -webkit-app-region: drag;
+    }
+  }
+}
+
 .desktopApp {
   display: flex;
   flex-direction: column;
@@ -50,16 +79,15 @@
 .desktopContent .sidebar > nav:first-of-type { gap: 4px; }
 .desktopContent .sidebar > nav:first-of-type > button { height: 36px; }
 .desktopContent .sidebar .sidetitle { margin: 12px 0 4px; font-weight: 600; letter-spacing: 0; }
-.desktopContent .foot { border-color: var(--thin); padding: 10px 0; margin-top: 10px; }
-.desktopContent .sidebar[hidden] { display: none; }
+.desktopContent .foot { padding: 10px 0; margin-top: 10px; }
 .desktopContent .sidebar[hidden] + main { margin-left: 8px; }
 .desktopContent .sidebar .chatLabel { margin: 12px 0 4px; }
 .desktopContent .projects { gap: 2px; }
 .desktopContent .projectName { color: var(--text); font-weight: 500; }
 .desktopContent .project.selected .projectName { color: inherit; }
 .desktopContent .project:is(:hover, :has(:popover-open)):not(.selected) { background: var(--hover); }
-.desktopContent .project:has(:popover-open) .projectMore { opacity: 1; color: var(--text); }
-.desktopContent .project :is(.projectMore,.projectToggle):hover { color: var(--blue); }
+.desktopContent .project:has(:popover-open) .projectMore { color: var(--text); }
+.desktopContent .project :is(.projectArchive, .projectMore):hover { color: var(--blue); }
 .desktopContent .recent button { font-weight: 400; }
 /* The guide sits outside both the title and menu hit areas. */
 .desktopContent .projectGroup .recent { margin-left: 16px; padding-left: 6px; border-left: 1px solid var(--line); }
@@ -82,14 +110,11 @@
 .desktopContent .sidebarSession:hover, .desktopContent .sidebarSession:has(:popover-open) { background: var(--hover); }
 .desktopContent .sidebarSession:has([aria-current], [data-selected-child]) { background: var(--active); }
 .desktopContent .sidebarSession > .sessionMore:hover { color: var(--text); background: var(--white); }
-.desktopContent .project :is(.projectName, .projectToggle):hover { background: transparent; }
-.desktopContent .projectToggle:not(:hover, :focus-visible) svg:first-child { display: block; }
-.desktopContent .projectToggle:not(:hover, :focus-visible) svg:last-child { display: none; }
+.desktopContent .project .projectName:hover { background: transparent; }
 .desktopContent .recent .renameProject { height: 32px; }
 .desktopContent .sidebarSession .runningDot { background: var(--blue); }
 .desktopContent .sidebarSession em { white-space: nowrap; padding: 0; background: transparent; font-size: var(--win-caption); }
-.desktopContent :is(.sessionPin, .projectName svg) { color: var(--blue); }
-.desktopContent .sessionPin, .desktopContent .projectName svg { width: 13px; height: 13px; }
+.desktopContent .sessionPin { color: var(--blue); width: 13px; height: 13px; }
 
 .desktopContent .page.newChat { padding: 36px clamp(24px, 4vw, 54px) 64px; }
 .desktopContent .newChat > .traffic { display: none; }
@@ -202,7 +227,7 @@
 .desktopContent .teamTemplates .row { flex-wrap: wrap; }
 .desktopContent .teamTemplates .row button { height: 30px; padding-inline: 6px; border-radius: var(--win-item-radius); }
 .desktopContent .teamTemplates .row button:enabled:hover { background: var(--hover); }
-.desktopContent .project :is(.projectCreate, .projectMore) { justify-content: center; flex: none; padding: 0; width: 26px; }
+.desktopContent .project :is(.projectCreate, .projectArchive, .projectMore) { justify-content: center; flex: none; padding: 0; width: 26px; }
 .desktopContent .project .projectCreate:hover { color: var(--blue); background: var(--white); }
 
 /* Keep the upstream disclosure, totals and order. The list scrolls inside a bounded area. */

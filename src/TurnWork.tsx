@@ -208,7 +208,7 @@ export function TurnWork({ timing, expanded, children, activity }: {
 
 const clock = new Intl.DateTimeFormat('zh-CN', { weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
-export function CompletionTime({ at }: { at: number }) {
+export function MessageTime({ at }: { at: number }) {
   const date = new Date(at)
   return <time dateTime={date.toISOString()} title={date.toLocaleString('zh-CN')}>{clock.format(date)}</time>
 }

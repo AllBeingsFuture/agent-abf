@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { windowSize } from '../build/windowSize.js'
-import { addFolder, launch, waitForPhase } from './desktop-fixture.mjs'
+import { addFolder, launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 
 if (process.platform !== 'win32') process.exit(0)
 const dir = mkdtempSync(join(tmpdir(), 'abf-win-记忆 '))
@@ -32,7 +32,7 @@ try {
   const text = '侧栏中的项目按最近打开时间排序'
   await page.evaluate(data => window.relay.call('create', data), { project, agent: 'codex', title: '界面设计规则', text })
   await waitForPhase(page)
-  await page.locator('.projectName').first().click()
+  await openProjectSession(page, 'sample', '界面设计规则')
   await page.locator('.replyActions').last().waitFor()
   for (const [type, receipt] of [['消息', '已保存至项目记忆'], ['消息', '项目记忆中已有这条内容'], ['回复', '已保存至项目记忆']]) {
     if (type === '消息') {
@@ -156,7 +156,7 @@ try {
   await page.locator('.taskForm').waitFor({ state: 'detached' })
   const title = '记忆范围'
   await page.evaluate(data => window.relay.call('create', data), { project, agent: 'codex', title, text: '记住：示例偏好' })
-  await page.locator('.projectName').first().click()
+  await openProjectSession(page, 'sample', title)
   const receipt = page.locator('.memoryReceipt', { hasText: '已保存至全局记忆' })
   await receipt.waitFor()
   await page.mouse.move(35, 50)

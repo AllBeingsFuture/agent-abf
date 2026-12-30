@@ -18,7 +18,7 @@
   & .replyTurn { margin-bottom: 20px; }
   & .replyTurn:has(+ .turnFiles) { margin-bottom: 3px; }
   & :is(.userActions, .replyActions) { margin-top: 3px; }
-  & .replyActions time { font-size: var(--win-caption); font-variant-numeric: tabular-nums; }
+  & :is(.replyActions, .userActions) time { font-size: var(--win-caption); font-variant-numeric: tabular-nums; }
   & .userActions { max-width: 100%; flex-wrap: wrap; justify-content: end; }
   & .userActions .memoryReceipt { overflow-wrap: anywhere; }
   & .userActions > button, & .replyActions button:not(.actionMenu *) { padding: 6px; }

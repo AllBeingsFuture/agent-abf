@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import electron from 'electron'
 import { compactStatus, prepareCompact } from '../build/liveCompact.js'
-import { launch, waitForPhase } from './desktop-fixture.mjs'
+import { launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 
 if (process.platform !== 'win32') process.exit(0)
 const dir = mkdtempSync(join(tmpdir(), 'abf-win-用量 '))
@@ -43,7 +43,7 @@ try {
   await call('liveCompact', settings)
   await call('create', { project, agent: 'codex', title: '导航栏验证', text: '整理导航栏的改动和验证结果。' })
   await waitForPhase(page)
-  await page.locator('.projectName').first().click()
+  await openProjectSession(page, '桌面客户端', '导航栏验证')
   await page.locator('.replyCode').waitFor()
   const bar = page.getByRole('group', { name: '会话用量' })
   const usage = await bar.innerText()

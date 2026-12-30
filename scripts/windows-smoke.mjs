@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { cliPath, discover, macPath } from '../build/discovery.js'
 import { windowSize } from '../build/windowSize.js'
-import { checkWindowSize, launch, waitForPhase } from './desktop-fixture.mjs'
+import { checkWindowSize, launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 import { workspaceView } from './workspace-view.mjs'
 
 if (process.platform !== 'win32') {
@@ -274,7 +274,7 @@ try {
   report.checks.push('GitHub and automation empty states, project availability in automation')
   const taskId = await call('create', { project, agent: 'codex', title: 'Windows UI verification', text: 'offline UI verification' })
   await waitForPhase(page)
-  await page.locator('.projectName').getByText('sample', { exact: true }).click()
+  await openProjectSession(page, 'sample', 'Windows UI verification')
   await page.locator('.detailhead').waitFor()
   await workspaceView(page, '文件')
   await page.locator('.fileRow', { hasText: 'example.txt' }).click()

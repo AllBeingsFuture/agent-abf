@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { addFolder, launch, waitForPhase } from './desktop-fixture.mjs'
+import { addFolder, launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 
 const server = createServer((req, res) => {
   if (req.url === '/redirect')
@@ -146,7 +146,7 @@ try {
   assert.deepEqual((await preview(second, 'deleteProfile', { name: 'Fixture' })).profiles, [])
   // Use the real renderer bounds, disappear behind a popover, and drive the hidden
   // WebContentsView from a desktop follow-up through the offline ACP fixture.
-  await page.locator('.projectName').click()
+  await openProjectSession(page, 'sample', 'Second preview')
   await workspaceView(page, '预览')
   await page.getByLabel('本地地址').fill(origin + '/start')
   await page.getByLabel('本地地址').press('Enter')
