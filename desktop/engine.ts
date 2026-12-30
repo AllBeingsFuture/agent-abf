@@ -37,7 +37,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdirSync, existsSync, lstatSync, readFileSync } from 'node:fs'
 import { Link, macPath, deadline, isSlashCommand, ToolInterruption } from './acp.js'
-import { compactSettings, compactStatus, compactTitle, freezeCompact } from './liveCompact.js'
+import { cleanupCompact, compactHome, compactSettings, compactStatus, compactTitle, freezeCompact } from './liveCompact.js'
 import { cliPath, CodexAgentLimits, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes, workerChannelFor } from './shared.js'
@@ -102,6 +102,7 @@ export class Engine {
   private timelines = new WeakMap<Link, Timeline>()
   private sentContext = new WeakMap<Link, SentContext>()
   jobs = new Set<string>()
+  private compactCleanup?: Promise<void>
   private readonly agentLimits = new CodexAgentLimits()
   private workerOverride?: number
   private get maxWorkers(): number { return this.workerOverride ?? this.agentLimits.current.maxWorkers ?? 3 }
@@ -130,6 +131,10 @@ export class Engine {
       'PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, data TEXT)',
     )
     this.db.exec('CREATE TABLE IF NOT EXISTS rewind_history(task TEXT, id TEXT, at INTEGER, body TEXT, PRIMARY KEY(task,id))')
+    this.db.exec('CREATE TABLE IF NOT EXISTS compact_cleanup(home TEXT, session TEXT, PRIMARY KEY(home,session))')
+    // Session deletion can roll back. Keep schema creation outside that transaction.
+    this.db.exec('CREATE TABLE IF NOT EXISTS sidechat (id INTEGER PRIMARY KEY, task TEXT, data TEXT);' +
+      'CREATE INDEX IF NOT EXISTS sidechat_task ON sidechat(task)')
     const row = this.db.prepare('SELECT data FROM state WHERE id=1').get()
     const agents = [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude Code' }]
     this.state = row ? JSON.parse(row.data as string) : { agents, projects: [], tasks: [], gh: false }
@@ -583,6 +588,8 @@ export class Engine {
     this.sentContext.set(link, { policy, memories: new Set(), reports: new WeakSet() })
     Object.assign(t, info)
     t.liveCompact = link.compact && compactStatus(link.compact, link.session)
+    if (link.compact?.home && link.session && !t.compactSessions?.includes(link.session))
+      (t.compactSessions ??= []).push(link.session)
     t.supportsResume = link.load
     const offered = (id?: string) => info.models.find(m => m.id === id)?.id
     let model = offered(wanted)
@@ -1677,10 +1684,17 @@ export class Engine {
       branches.set(project, names.add(t.branch))
     }
     const remaining = this.state.tasks.filter(t => !removing.has(t))
+    // Older records only have the current Codex session. A channel switch can
+    // leave several underlying sessions attached to a single conversation.
+    const sessions = (t: Task) => t.agent === 'codex'
+      ? [...(t.compactSessions ?? []), ...(t.session ? [t.session] : [])] : []
+    const retained = new Set(remaining.flatMap(sessions))
     const lastSeq = this.state.lastSeq ?? this.state.tasks[0].seq
     this.db.exec('BEGIN')
     try {
+      const enqueue = this.db.prepare('INSERT OR IGNORE INTO compact_cleanup VALUES (?,?)')
       for (const t of tasks) {
+        for (const id of sessions(t)) if (!retained.has(id)) enqueue.run(compactHome(), id)
         this.db.prepare('DELETE FROM attachments WHERE task=?').run(t.id)
         this.db.prepare('DELETE FROM rewind_history WHERE task=?').run(t.id)
         this.drafts.remove(t.id)
@@ -1703,8 +1717,28 @@ export class Engine {
     }
     this.emit(this.state)
   }
+  // Queue deletion in the same transaction as the chat. Do filesystem work
+  // after commit, outside Electron, and retry after a lock timeout or restart.
+  private async flushCompactCleanup() {
+    while (this.compactCleanup) await this.compactCleanup
+    if (this.quitting) return
+    const home = compactHome()
+    const pending = this.db.prepare('SELECT session FROM compact_cleanup WHERE home=? LIMIT 500').all(home)
+    if (!pending.length) return
+    const retained = new Set(this.state.tasks.flatMap(t => [t.session, ...(t.compactSessions ?? [])]))
+    const ids = pending.map(row => String(row.session)).filter(id => !retained.has(id))
+    if (!ids.length) return
+    this.compactCleanup = cleanupCompact(this.host, home, ids).then(done => {
+      if (this.quitting) return
+      const clear = this.db.prepare('DELETE FROM compact_cleanup WHERE home=? AND session=?')
+      for (const id of done) clear.run(home, id)
+      if (done.length < ids.length) console.warn('Some Live Compact files are pending cleanup.')
+    }).catch(() => console.warn('Live Compact cleanup deferred.')).finally(() => { this.compactCleanup = undefined })
+    await this.compactCleanup
+  }
   expireArchives(now = Date.now()) {
-    if (this.quitting || !this.state.archiveRetention) return
+    if (this.quitting) return
+    if (!this.state.archiveRetention) return this.flushCompactCleanup()
     const expired = this.state.tasks.filter(t => {
       const expiry = archiveExpiry(t, this.state.archiveRetention)
       return expiry !== undefined && now >= expiry && !t.pinned && !t.questions.length &&
@@ -1712,6 +1746,7 @@ export class Engine {
         !this.deleteBlocker(t)
     })
     if (expired.length) this.deleteSessions(expired)
+    return this.flushCompactCleanup()
   }
   async command(op: string, d: any = {}, desktop = false): Promise<any> {
     if (this.quitting) throw Error('程序正在退出')
@@ -2093,6 +2128,7 @@ export class Engine {
         if (blocker) throw Error(blocker)
         if (!t.archived || d.confirm !== t.id) throw Error('请先归档，再确认删除会话。')
         this.deleteSessions([t])
+        await this.flushCompactCleanup()
         return true
       } else throw Error('未知会话操作。')
       this.save()

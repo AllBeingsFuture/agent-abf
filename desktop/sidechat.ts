@@ -41,11 +41,7 @@ export function activeSidechat(e: Engine, id: string) {
 }
 
 function jobs(e: Engine) {
-  if (!active.has(e)) {
-    e.db.exec('CREATE TABLE IF NOT EXISTS sidechat (id INTEGER PRIMARY KEY, task TEXT, data TEXT);' +
-      'CREATE INDEX IF NOT EXISTS sidechat_task ON sidechat(task)')
-    active.set(e, new Map())
-  }
+  if (!active.has(e)) active.set(e, new Map())
   return active.get(e)!
 }
 

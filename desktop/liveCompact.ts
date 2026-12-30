@@ -9,7 +9,6 @@ import { readFile, session } from 'codex-live-compact/src/shadow.js'
 import type { LiveCompactSettings, LiveCompactStatus } from './shared.js'
 
 const hookFile = fileURLToPath(new URL('./liveCompactHook.js', import.meta.url))
-const serverFile = fileURLToPath(import.meta.resolve('codex-live-compact/src/mcp-server.js'))
 const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostModelRequest', 'PreCompact', 'PostCompact']
 const windows = process.platform === 'win32'
 
@@ -75,8 +74,21 @@ function configFile(home: string): Config {
   }
 }
 
+export function compactHome(env: NodeJS.ProcessEnv = process.env) {
+  return env.CODEX_HOME || join(homedir(), '.codex')
+}
+
+export async function cleanupCompact(host: string, home: string, ids: string[]): Promise<string[]> {
+  if (!isAbsolute(home)) throw Error('Live Compact 需要绝对路径的 CODEX_HOME。')
+  const worker = promisify(execFile)(host, [hookFile, home, 'cleanup'], {
+    env: { ELECTRON_RUN_AS_NODE: '1' }, timeout: 30000,
+  })
+  worker.child.stdin?.on('error', () => {}).end(JSON.stringify(ids))
+  return JSON.parse((await worker).stdout)
+}
+
 export function prepareCompact(host: string, env: NodeJS.ProcessEnv, settings: LiveCompactSettings, cwd?: string) {
-  const home = env.CODEX_HOME || join(homedir(), '.codex')
+  const home = compactHome(env)
   if (!isAbsolute(home)) return { unavailable: 'Live Compact 需要绝对路径的 CODEX_HOME。' } as const
   try {
     const overrides: Config = JSON.parse(env.CODEX_CONFIG || '{}')
@@ -91,7 +103,7 @@ export function prepareCompact(host: string, env: NodeJS.ProcessEnv, settings: L
     const { preset } = compactSettings(settings)
     const command = compactCommand(host, hookFile, home, 'hook', preset)
     const server = {
-      name: 'live_compact', command: host, args: [serverFile, home],
+      name: 'live_compact', command: host, args: [hookFile, home, 'mcp'],
       env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, { name: 'PENRO_PRESET', value: preset }],
     }
     return { home, server, config: JSON.stringify({ ...overrides, hooks: compactHooks(command) }) }
