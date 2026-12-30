@@ -9,7 +9,7 @@ await build({
   outfile: 'build/liveCompactRuntime.js',
   platform: 'node', format: 'esm', bundle: true,
   plugins: [{
-    name: 'compact-storage',
+    name: 'live-compact',
     setup(builder) {
       // Claude does not send Codex turn metadata. A bound server must never
       // accept a different archive id from the model or a client request.
@@ -19,14 +19,37 @@ await build({
         if (!source.includes(lookup)) throw Error('Review Live Compact MCP session binding.')
         return { contents: source.replace(lookup, 'const id = process.argv[4] || meta?.threadId ||') }
       })
-      // Validate the original bytes directly instead of allocating another
-      // full-size buffer to round-trip the decoded log back to UTF-8.
+      // Use the same preview estimate for the runner's literal cat check and
+      // final admission. Keep the measured savings and reread cost checks.
+      builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]session-policy\.js$/ }, async ({ path }) => {
+        const source = await readFile(path, 'utf8')
+        const policy = 'ingressPolicy(s, failed = false)'
+        const base = 'const base = computeBashIngressThreshold(...args,POLICY_PRIORS.DEFAULT_PREVIEW_TOKENS,q)'
+        if (!source.includes(policy) || !source.includes(base) || !source.includes('threshold:Math.max(base,'))
+          throw Error('Review Live Compact ingress thresholds.')
+        return { contents: source
+          .replace(policy, 'ingressPolicy(s, failed = false, mcp = false)')
+          .replace(base, "const concise = p.cfg.preset === 'latest' && !failed && !mcp\n" +
+            '  const base = computeBashIngressThreshold(...args,concise ? 256 : POLICY_PRIORS.DEFAULT_PREVIEW_TOKENS,q)')
+          .replace('threshold:Math.max(base,', 'concise, threshold:Math.max(base,') }
+      })
+      // Reuse upstream JSON summaries and diagnostic matching for both previews.
+      builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]preview\.js$/ }, async ({ path }) => {
+        const source = await readFile(path, 'utf8')
+        return { contents: source + '\nexport { structured }' }
+      })
       builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]ingress\.js$/ }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
         const check = "const text = bytes.toString()\n  if (text.includes('\\0') || !Buffer.from(text).equals(bytes)) return"
-        if (!source.includes(check)) throw Error('Review Live Compact UTF-8 validation.')
+        const pricing = 'ingressPolicy(s,failed || Boolean(code))'
+        const sample = 'preview(text,target,bytes.length,code,stderr)'
+        if (![check, pricing, sample].every(part => source.includes(part))) throw Error('Review Live Compact output handling.')
         return { contents: 'import { isUtf8 } from "node:buffer"\n' +
-          source.replace(check, 'if (bytes.includes(0) || !isUtf8(bytes)) return\n  const text = bytes.toString()') }
+          'import { diagnostic, structured } from "./preview.js"\n' +
+          'import { concisePreview } from "./liveCompactPreview.js"\n' +
+          source.replace(pricing, 'ingressPolicy(s,failed || Boolean(code),mcp)')
+            .replace(check, 'if (bytes.includes(0) || !isUtf8(bytes)) return\n  const text = bytes.toString()')
+            .replace(sample, 'pricing.concise ? concisePreview(text,target,bytes.length,code,stderr,diagnostic,structured) : ' + sample) }
       })
       builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]shadow\.js$/ }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
@@ -42,5 +65,5 @@ await build({
       })
     },
   }],
-  external: ['./shared.js'],
+  external: ['./shared.js', './liveCompactPreview.js'],
 })

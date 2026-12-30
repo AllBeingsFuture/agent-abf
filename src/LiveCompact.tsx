@@ -24,7 +24,7 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
         onChange={e => call('liveCompact', { enabled: e.target.checked, preset })} />
     </div>
     <div className="settingRow">
-      <div><h3>默认压缩策略</h3>{!isWindows && <p>决定何时归档较长的工具输出。建议从标准策略开始。</p>}</div>
+      <div><h3>默认压缩策略</h3>{!isWindows && <p>标准策略精简成功命令的输出，保留首尾和关键诊断。频繁回读时会提高归档门槛。</p>}</div>
       <select aria-label="默认压缩策略" disabled={!enabled} value={preset}
         onChange={e => call('liveCompact', { enabled, preset: e.target.value })}>
         <option value="latest">标准</option>
@@ -48,6 +48,7 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
 }
 
 const format = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+export const savingsHint = '仅按归档原文与预览的字节差估算，每 4 字节约 1 tok。未扣除回读，不代表上下文或账单的实际降幅。'
 
 export function compactSavings(status: Exclude<LiveCompactStatus, { unavailable: string }>) {
   const raw = status.rawBytes ?? 0, inline = status.inlineBytes ?? raw
@@ -61,7 +62,7 @@ export function LiveCompactUsage({ status, id, call }: { status: LiveCompactStat
   const tooltip = [
     '回读 ' + status.recalls + ' 次，检查点 ' + status.checkpoints + ' 个，原生压缩 ' + status.compactions + ' 次',
     ...(status.rawBytes ? ['已归档输出 ' + format.format(status.rawBytes) + ' B → 发送 ' + format.format(status.inlineBytes ?? status.rawBytes) + ' B，减少 ' + compactSavings(status)] : []),
-    '按原文与预览的字节差估算累计减少的输入量，实际上下文占用和费用以模型为准。',
+    savingsHint,
     'MCP 结果仅备份，不减少输入。检查点不缩减历史。',
     label,
   ].join('\n')
