@@ -3,7 +3,7 @@ import { ChevronRight, FileText, Files, MonitorCheck, CircleAlert, CircleDashed 
 import { editPath, toolAction, toolInfo } from './ToolGroup'
 import { isWindows } from './platform'
 import { browserReply } from '../desktop/browserCompletion'
-import type { Message, Task, TurnTiming } from '../desktop/shared'
+import type { Message, ModelActivity, Task, TurnTiming } from '../desktop/shared'
 
 const boundary = (m: Message) => m.role === 'user' || m.turn || m.rewound
 const notice = (m: Message) => m.role === 'system' && !m.compact
@@ -78,6 +78,42 @@ function Elapsed({ started, finished }: TurnTiming) {
     {(isWindows || finished != null) && !seconds ? '<1' : seconds % 60}秒</>
 }
 
+// Read only the visible prompt's timestamps. Background tasks and thought
+// fragments don't need to refresh the transcript or the persisted app state.
+export function ModelStatus({ id, last, inline = false }: { id: string; last?: Message['role']; inline?: boolean }) {
+  const [signal, setSignal] = useState<{ kind: ModelActivity['kind']; seconds: number }>()
+  useEffect(() => {
+    let disposed = false
+    let timer: number
+    async function poll() {
+      const activity = await window.relay.call<ModelActivity | undefined>('modelActivity', { id }).catch(() => undefined)
+      if (disposed) return
+      setSignal(activity && { kind: activity.kind, seconds: Math.max(0, Math.floor((Date.now() - activity.at) / 1000)) })
+      timer = window.setTimeout(poll, 1000)
+    }
+    setSignal(undefined)
+    void poll()
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [id, last])
+
+  const { kind, seconds = 0 } = signal ?? {}
+  const quiet = kind !== 'work' && seconds >= 30
+  // A streamed answer already has a live cursor. Only add a row if it
+  // stalls or the model has gone back to reasoning.
+  if (!inline && last === 'agent' && !quiet && kind !== 'reasoning') return null
+  const age = seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒'
+  const label = quiet || kind === 'waiting' ? '等待模型响应' : kind === 'reasoning' ? '正在推理' :
+    kind === 'reply' || last === 'agent' ? '正在回复' : kind === 'work' || last === 'tool' ? '正在处理' : '正在准备'
+  const detail = quiet ? '已 ' + age + '没有新输出' : kind === 'reasoning' || kind === 'work'
+    ? (seconds < 2 ? '刚刚更新' : age + '前更新') : ''
+  const content = <>
+    <span role="status">{label}</span>
+    {detail && <span className="activityAge" title={quiet ? '模型可能仍在处理，任务会继续等待。' : '最近一次收到活动更新的时间'}> · {detail}</span>}
+  </>
+  if (inline) return content
+  return <div className="thinking">{content}{!quiet && <><i /><i /><i /></>}</div>
+}
+
 type Edit = NonNullable<Message['toolEdits']>[number]
 type ChangedFile = { name: string; local?: string; stats?: Edit['stats'] }
 
@@ -103,10 +139,10 @@ export function turnActivity(task: Task, from: number, end: number, latest: bool
   }
   const steps = latest ? (task.progress?.length ? task.progress : task.plans?.findLast(p => p.entries?.length)?.entries) : undefined
   const done = steps?.filter(s => s.status === 'completed').length ?? 0
-  const current = live && (task.testRun?.status === 'running' ? '正在运行测试' :
-    steps?.find(s => s.status === 'in_progress')?.content || (currentTool ? toolAction(currentTool) :
-      task.messages[end - 1]?.role === 'agent' ? '正在回复' : '正在思考'))
-  return { tools, failed, files, steps, done, current, live, waiting: latest && task.questions.length > 0 }
+  const operation = live && (task.testRun?.status === 'running' ? '正在运行测试' :
+    steps?.find(s => s.status === 'in_progress')?.content || (currentTool && toolAction(currentTool)))
+  const model = live && !operation ? { id: task.id, last: task.messages[end - 1]?.role } : undefined
+  return { tools, failed, files, steps, done, current: operation, model, live, waiting: latest && task.questions.length > 0 }
 }
 
 type Activity = ReturnType<typeof turnActivity>
@@ -124,12 +160,18 @@ export function TurnFiles({ files, open }: { files: Activity['files']; open: (pa
   </details>
 }
 
-function WorkLabel({ activity, elapsed }: { activity: Activity; elapsed: ReactNode }) {
-  const { current, steps, done, live, tools, failed } = activity
+function WorkStatus({ activity }: { activity: Activity }) {
+  const { current, live, tools, model } = activity
   const label = current || (live ? '正在思考' : tools ? `${tools} 次操作` : '执行记录')
+  return model ? <span className="workLabel"><ModelStatus {...model} inline/></span>
+    : <span className="workLabel" role={live ? 'status' : undefined} title={label}>{label}</span>
+}
+
+function WorkLabel({ activity, elapsed }: { activity: Activity; elapsed: ReactNode }) {
+  const { steps, done, live, failed } = activity
   return <>
     <ChevronRight size={14} />
-    <span className="workLabel" role={live ? 'status' : undefined} title={label}>{label}</span>
+    <WorkStatus activity={activity}/>
     {live && !!steps?.length && <span className="workSteps">
       <progress max={steps.length} value={done} aria-label="已完成步骤" />{done}/{steps.length}
     </span>}
@@ -146,7 +188,7 @@ export function TurnWork({ timing, expanded, children, activity }: {
   if (activity) {
     const showTime = activity.live || (timing?.finished != null && timing.finished - timing.started >= 1000)
     if (!children.length) return activity.live ? <div className="turnTime thinking">
-      <CircleDashed size={15}/><span role="status">{activity.current || '正在思考'}</span>
+      <CircleDashed size={15}/><WorkStatus activity={activity}/>
       {elapsed && <span className="workDuration">{elapsed}</span>}
     </div> : null
     // Reset a manually expanded live log once when its final answer arrives.

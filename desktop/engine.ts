@@ -1755,6 +1755,7 @@ export class Engine {
       return this.scan
     }
     if (op === 'state') return this.state
+    if (desktop && op === 'modelActivity') return this.links.get(d.id)?.modelActivity
     if (desktop && op === 'codexChannels') {
       if (d.action === 'test') return this.channels.test(d)
       if (d.action !== 'save' && d.action !== 'delete') throw Error('未知的渠道操作。')

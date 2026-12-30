@@ -27,7 +27,7 @@ import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
 import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
-import { BrowserCompletions, CompletionTime, conversationTurns, turnActivity, turnPrefix, TurnFiles, TurnWork } from './TurnWork'
+import { BrowserCompletions, CompletionTime, conversationTurns, ModelStatus, turnActivity, turnPrefix, TurnFiles, TurnWork } from './TurnWork'
 import { ToolGroup } from './ToolGroup'
 import { UsageBar } from './UsageBar'
 import { browserReply } from '../desktop/browserCompletion'
@@ -805,12 +805,8 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
             earlier()
           }}>{isWindows ? `加载之前的消息 (${start})` : `显示更早的消息 · 还有 ${start} 条`}</button>}
           {rows}
-          {!isWindows && live && last?.role !== 'agent' && (
-            <div className="thinking" role="status">
-              {last?.role === 'tool' ? '正在处理' : '正在思考'}
-              <i /><i /><i />
-            </div>
-          )}
+          {live && (!isWindows || (last?.role === 'agent' && !turns.at(-1)?.activity?.live)) &&
+            <ModelStatus key={t.id} id={t.id} last={last?.role}/>}
           {children}
         </div>
       </div>
