@@ -16,7 +16,10 @@ const settings = { model: '6.3 Astra', effort: 'medium' }
 if (process.argv.includes('--modes')) settings.mode = 'write'
 const codexModes = process.argv.includes('--codex-modes')
 if (codexModes) settings.mode = process.env.INITIAL_AGENT_MODE || 'agent'
-const modes = codexModes ? ['agent', 'workspace-write', 'read-only'] : ['plan', 'write']
+const claudeModes = process.argv.includes('--claude-modes')
+if (claudeModes) settings.mode = 'auto'
+const modes = claudeModes ? ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']
+  : codexModes ? ['agent', 'workspace-write', 'read-only'] : ['plan', 'write']
 if (process.argv.includes('--record-channel')) {
   const baseUrl = JSON.parse(process.env.CODEX_CONFIG || '{}').model_providers?.abf_relay?.base_url
   appendFileSync(process.argv[3], JSON.stringify({ method: 'fixture/channel', baseUrl }) + '\n')

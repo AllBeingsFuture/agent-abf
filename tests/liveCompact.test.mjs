@@ -19,11 +19,11 @@ function execute(command, options) {
   return execFileSync(shell, args, { ...options, timeout: 12000 })
 }
 
-function fixture(ctx, settings = enabled) {
+function fixture(ctx, settings = enabled, claudeTaskId) {
   const home = mkdtempSync(resolve("build/compact 'sample-"))
   ctx.after(() => removeOffline(home))
-  const runtime = prepareCompact(process.execPath, { CODEX_HOME: home, CODEX_CONFIG: '{"model":"example"}' }, settings)
-  const config = JSON.parse(runtime.config)
+  const runtime = prepareCompact(process.execPath, { CODEX_HOME: home, CODEX_CONFIG: '{"model":"example"}' }, settings, undefined, claudeTaskId)
+  const config = runtime.claude?.settings ?? JSON.parse(runtime.config)
   const hook = (event, input = {}) => {
     const command = config.hooks[event][0].hooks[0].command
     const payload = { cwd: home, session_id: 'test', hook_event_name: event, ...input }
@@ -74,7 +74,7 @@ test('all writers share two GiB and evict the least recently used files only at 
   assert.equal(recall({ action: 'stats' }).retained, 3)
 })
 
-test('restoring preserves archives, confirmed deletion and expiry clean only unshared Codex sessions', async ctx => {
+test('restoring preserves archives, deletion and expiry clean only the owning conversation’s archives', async ctx => {
   const prev = process.env.CODEX_HOME
   let engine
   ctx.after(() => {
@@ -114,6 +114,15 @@ test('restoring preserves archives, confirmed deletion and expiry clean only uns
   assert.ok(existsSync(file('shared')))
   await engine.expireArchives(other.archivedAt + 86400000)
   assert.ok(!existsSync(folder('shared')) && !existsSync(file('shared')))
+  const claude = engine.create('chat', 'claude', 'example', '')
+  claude.session = 'provider-id'
+  const key = 'claude-' + claude.id
+  claude.compactSessions = [key]
+  for (const id of [key, claude.session]) recall({ action: 'checkpoint', summary: 'test' }, id)
+  await change(claude, 'archive')
+  await change(claude, 'delete')
+  assert.ok(!existsSync(folder(key)) && !existsSync(file(key)))
+  assert.ok(existsSync(file(claude.session)))
 })
 
 test('cleanup refuses traversal, linked directories and unrelated files', { skip: windows }, ctx => {
@@ -252,6 +261,34 @@ test('long output becomes a preview with session-scoped search and exact line re
   assert.ok(!existsSync(join(home, 'config.toml')))
 })
 
+test('Claude replaces only long Bash output and binds recall and pause to the chat across provider session IDs', async ctx => {
+  const { home, runtime, config, hook, recall } = fixture(ctx, enabled, 'conversation')
+  assert.equal(config.hooks.PreToolUse, undefined)
+  hook('UserPromptSubmit', { session_id: 'first', prompt: 'read the log' })
+  const stdout = 'example record\n'.repeat(600) + 'original line\n' + 'example record\n'.repeat(600)
+  const response = { stdout, stderr: 'preserved', interrupted: false }
+  const after = (extra = {}) => hook('PostToolUse', { tool_name: 'Bash', permission_mode: 'auto',
+    tool_input: { command: 'cat output.log' }, tool_response: { ...response, ...extra } })
+  for (const extra of [{ stdout: 'short' }, { isImage: true }, { interrupted: true }, { backgroundTaskId: 'job' },
+    { persistedOutputPath: 'native.log' }]) assert.deepEqual(after(extra), {})
+  const output = after().hookSpecificOutput
+  assert.equal(output.hookEventName, 'PostToolUse')
+  assert.equal(output.permissionDecision, undefined)
+  const preview = output.updatedToolOutput.stdout
+  assert.deepEqual(output.updatedToolOutput, { ...response, stdout: preview })
+  assert.ok(preview.length < stdout.length && !preview.includes('original line'))
+  const target = preview.match(/ingress:[a-f0-9]+/)[0]
+  assert.equal(compactStatus(runtime, 'second').archived, 1)
+  assert.equal(existsSync(join(home, 'live-compact/state/test.json')), false)
+  await freezeCompact(process.execPath, runtime, 'second', true)
+  assert.deepEqual(after(), {})
+  assert.deepEqual(recall({ action: 'read', target: target + '#L601-L601' }, 'another-session').lines,
+    [{ line: 601, text: 'original line' }])
+  assert.equal(compactStatus(runtime, 'first').recalls, 1)
+  await freezeCompact(process.execPath, runtime, 'second', false)
+  assert.equal(compactStatus(runtime, 'first').frozen, false)
+})
+
 test('MCP retention is reported without claiming any input savings', ctx => {
   const { runtime, hook, recall } = fixture(ctx)
   const response = { content: [{ type: 'text', text: 'retained MCP output\n'.repeat(8000) }] }
@@ -349,7 +386,7 @@ test('duplicate plugin or conflicting hooks leave the existing Codex configurati
   }
 })
 
-test('desktop settings persist, only enabled Codex links receive tools and instructions on new and resumed sessions', async ctx => {
+test('desktop settings persist and enable Codex and Claude tools on new and resumed sessions', async ctx => {
   let engine
   ctx.after(() => close())
   const { home } = fixture(ctx)
@@ -379,7 +416,12 @@ test('desktop settings persist, only enabled Codex links receive tools and instr
   close()
   engine = open()
   assert.deepEqual(engine.state.liveCompact, enabled)
-  assert.equal((await connect('claude')).liveCompact, undefined)
+  const claude = await connect('claude')
+  assert.deepEqual(claude.compactSessions, ['claude-' + claude.id])
+  await engine.command('freezeCompact', { id: claude.id, frozen: true }, true)
+  engine.release(claude.id)
+  await engine.connect(claude, true)
+  assert.equal(claude.liveCompact.frozen, true)
   const t = await connect('codex')
   await engine.command('freezeCompact', { id: t.id, frozen: true }, true)
   assert.equal(t.liveCompact.frozen, true)
@@ -388,9 +430,18 @@ test('desktop settings persist, only enabled Codex links receive tools and instr
   assert.equal(t.liveCompact.frozen, true)
   await engine.command('liveCompact', { ...enabled, enabled: false }, true)
   assert.equal((await connect('codex')).liveCompact, undefined)
+  assert.equal((await connect('claude')).liveCompact, undefined)
   const starts = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
     .filter(entry => ['session/new', 'session/load'].includes(entry.method))
-  assert.deepEqual(starts.map(r => r.params.mcpServers.map(s => s.name)), [[], [], ['live_compact'], ['live_compact'], []])
+  assert.deepEqual(starts.map(r => r.params.mcpServers.map(s => s.name)),
+    [[], ['live_compact'], ['live_compact'], ['live_compact'], ['live_compact'], [], []])
+  for (const { params } of starts.slice(1, 3)) {
+    const options = params._meta.claudeCode.options
+    assert.ok(options.settings.hooks.PostToolUse)
+    assert.deepEqual(options.allowedTools, ['mcp__live_compact__live_compact_context'])
+    assert.equal(params.mcpServers[0].args.at(-1), 'claude-' + claude.id)
+  }
+  assert.equal(starts.at(-1).params._meta, undefined)
   assert.deepEqual(starts.map(r => JSON.stringify(r.params.systemPrompt).includes('live_compact_context')),
-    [false, false, true, true, false])
+    [false, true, true, true, true, false, false])
 })

@@ -61,6 +61,11 @@ export class AgentActivity {
       return true
     }
     if (u.sessionUpdate === 'notice') {
+      // The Claude ACP adapter forwards this CLI migration banner on every turn.
+      // Keep operational warnings, including actual failures of the safety check.
+      if (t.agent === 'claude' && u.severity === 'warning' &&
+          u.description?.startsWith('Starting February 16, 2027, auto mode will require server-side safety checks') &&
+          u.description.includes('CLAUDE_CODE_AUTO_MODE_SERVER=0')) return true
       const notices = t.agentNotices ??= []
       notices.push({ title: u.title.slice(0, 400), description: u.description?.slice(0, 1600),
         severity: u.severity === 'error' || u.severity === 'warning' ? u.severity : 'info' })

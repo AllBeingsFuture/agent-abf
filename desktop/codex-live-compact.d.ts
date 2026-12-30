@@ -1,5 +1,8 @@
 // Only the interfaces used by abf from the pinned, JavaScript-only package.
 declare module 'codex-live-compact/src/mcp-server.js' {}
+declare module 'codex-live-compact/src/ingress.js' {
+  export function archive(home: string, id: string, bytes: Buffer): { sample: string; target: string } | undefined
+}
 declare module 'codex-live-compact/src/index.js' {
   export function handle(home: string, event: unknown): {
     hookSpecificOutput?: { updatedInput?: { command: string } }

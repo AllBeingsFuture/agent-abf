@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { context, handle, run, serve } from './liveCompactRuntime.js'
+import { archive, context, handle, run, serve } from './liveCompactRuntime.js'
 import { compactCommand } from './liveCompact.js'
 import { recoverCompactLocks } from './liveCompactLocks.js'
 import { removeCompactSessions } from './liveCompactStorage.js'
@@ -8,6 +8,22 @@ const [, file, home, operation, argument, value] = process.argv
 
 function hook() {
   const event = JSON.parse(readFileSync(0, 'utf8'))
+  if (operation === 'claude') {
+    // The CLI's transcript is not a Codex rollout. Use only the task key
+    // supplied by abf, even if the provider reports another session id.
+    event.session_id = value
+    delete event.transcript_path
+    if (event.hook_event_name === 'PostToolUse' && event.tool_name === 'Bash') {
+      const result = event.tool_response
+      if (typeof result?.stdout !== 'string' || !result.stdout || result.interrupted || result.isImage ||
+          result.backgroundTaskId || result.structuredContent || result.rawOutputPath || result.persistedOutputPath) return {}
+      const preview = archive(home, value, Buffer.from(result.stdout))
+      return preview ? { hookSpecificOutput: {
+        hookEventName: 'PostToolUse', updatedToolOutput: { ...result, stdout: preview.sample },
+      } } : {}
+    }
+    if (event.hook_event_name !== 'UserPromptSubmit' && event.hook_event_name !== 'PostToolUse') return {}
+  }
   // Never let a wrapper grant approval or change a command in a restricted session.
   if (event.hook_event_name === 'PreToolUse' && event.permission_mode !== 'bypassPermissions') return {}
   // Persist the choice through the upstream API, so the runner, hook and MCP

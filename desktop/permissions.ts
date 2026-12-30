@@ -21,10 +21,22 @@ export function chatMode(mode: unknown = defaultChatMode) {
   return mode
 }
 
-export function supportsCodexModeSwitch(t: Task) {
+export const claudeModes = {
+  default: { name: '手动确认', detail: 'Claude 要求确认时，abf 会拒绝该操作。' },
+  acceptEdits: { name: '接受编辑', detail: '自动接受文件编辑，其他操作遵循 Claude 的权限设置。' },
+  plan: { name: '计划模式', detail: '先分析并制定计划，暂不修改文件。' },
+  auto: { name: '自动审核', detail: '由 Claude 自动审核操作。' },
+  bypassPermissions: { name: '完全访问', detail: 'Claude 可直接读写本机文件、运行命令和联网，无需逐次审批。仅用于可信任务。' },
+}
+export type ClaudeMode = keyof typeof claudeModes
+export function isClaudeMode(value: unknown): value is ClaudeMode {
+  return typeof value === 'string' && Object.hasOwn(claudeModes, value)
+}
+
+export function supportsModeSwitch(t: Task) {
   // An incoming Issue must start with its read-only analysis.
   if (t.github?.kind === 'issue' && !t.cwd) return false
-  return t.agent === 'codex' && t.role === 'worker' && !t.parent && !t.scheduleId
+  return (t.agent === 'codex' || t.agent === 'claude') && t.role === 'worker' && !t.parent && !t.scheduleId
 }
 
 export function readOnlyTeam(root: Task) {

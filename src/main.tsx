@@ -8,7 +8,7 @@ import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
 import { ModelPicker } from './ModelPicker'
 import { Team } from './Team'
 import {
-  canWakeWorker, chatModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, isCodexMode, readOnlyTeam, supportsCodexModeSwitch, type CodexMode,
+  canWakeWorker, chatModes, claudeModes, codexModes, defaultChatMode, defaultTaskMode, initialCodexMode, readOnlyTeam, supportsModeSwitch, type ClaudeMode, type CodexMode,
 } from '../desktop/permissions'
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
@@ -329,12 +329,14 @@ function NewTask({
     [geminiWorker, chooseGemini] = useState(false),
     [busy, s] = useState(false)
   const repo = projects.find((v) => v.id === id)
+  const [claudeMode, setClaudeMode] = useState<ClaudeMode>()
   const auto = !draft && mode === 'auto'
   const multi = !draft && !!repo && mode !== 'single'
   const geminiDetected = inventory(s => s.items?.some(c => c.id === 'gemini'))
   const template = multi && mode === 'custom' ? steps : undefined
   function selectProject(value: string) {
     setSteps(undefined)
+    setClaudeMode(undefined)
     chooseGemini(false)
     p(value)
   }
@@ -350,6 +352,7 @@ function NewTask({
   const defaults = archivedBase ? { ...configured, baseBranch: '' } : configured
   const codexMode = defaults.codexMode ?? defaultTaskMode
   const agent = (multi ? defaults.planner : defaults.executor) || 'codex'
+  const claudeMain = agent === 'claude' && !draft && (!multi || auto)
   const codexOnly = auto && agent === 'codex' && codexMode === 'read-only'
   const workflow = codexOnly && defaults.executor && defaults.executor !== 'codex'
     ? { ...defaults, executor: 'codex', model: '' } : defaults
@@ -368,6 +371,7 @@ function NewTask({
     if (!canStart) return
     s(true)
     const task = await call('create', { project: id, agent, text, auto, team: multi && !auto, manual: multi && manual,
+      claudeMode: claudeMain ? claudeMode : undefined,
       geminiWorker: useGemini, workflow, images: media.images, template, github: draft?.source, title: draft?.title })
     if (task) open(task, id)
     s(false)
@@ -472,6 +476,10 @@ function NewTask({
         {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
           workers={multi && !useGemini && (template ? template.some(s => s.agent === 'codex') : !workflow.executor || workflow.executor === 'codex')}
           disabled={busy} update={update} />}
+        {repo && claudeMain && <label className="taskPermission">Claude 执行权限
+          <Permissions modes={claudeModes} value={claudeMode} disabled={busy} change={setClaudeMode} reset={() => setClaudeMode(undefined)} />
+          <span className="hint">{claudeMode ? claudeModes[claudeMode].detail : '沿用 Claude Code 的权限设置。'}</span>
+        </label>}
         {repo && usesCodex && <label className="taskPermission">Codex 执行权限
           <select aria-label="Codex 执行权限" value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
             {Object.entries(codexModes).map(([id, mode]) => <option key={id} value={id}>{mode.name}</option>)}
@@ -868,23 +876,26 @@ function ComposerTools({ append, pick }: { append: (value: string) => void; pick
   )
 }
 
-function CodexPermissions({ modes, value, options, disabled, change }: {
-  modes: typeof codexModes
+function Permissions<M extends Record<string, { name: string; detail: string }>>({ modes, value, options, disabled, change, reset, prefix = '' }: {
+  modes: M
   value?: string
   options?: { id: string }[]
   disabled: boolean
-  change: (mode: CodexMode) => void
+  change: (mode: keyof M & string) => void
+  reset?: () => void
+  prefix?: string
 }) {
-  const current = isCodexMode(value) ? value : undefined
-  const unsupported = options && !options.some(o => isCodexMode(o.id))
+  const provider = 'bypassPermissions' in modes ? 'Claude' : 'Codex'
+  const current = value && Object.hasOwn(modes, value) ? value : undefined
+  const unsupported = options && !options.some(o => Object.hasOwn(modes, o.id))
   const title = unsupported ? '当前会话不支持切换权限' : disabled ? '处理结束后可切换权限'
-    : current ? modes[current].detail : '选择 Codex 执行权限'
-  return <select className="chatMode" aria-label="Codex 权限" title={title} data-mode={current}
+    : current ? modes[current].detail : '选择 ' + provider + ' 执行权限'
+  return <select className="chatMode" aria-label={provider + ' 权限'} title={title} data-mode={current}
     value={current ?? ''} disabled={disabled || unsupported}
-    onChange={e => change(e.target.value as CodexMode)}>
-    {!current && <option value="" disabled>{value ? '自定义权限' : '权限'}</option>}
-    {Object.entries(modes).map(([id, option]) => <option key={id} value={id} title={option.detail}
-      disabled={options && !options.some(o => o.id === id)}>{option.name}</option>)}
+    onChange={e => e.target.value ? change(e.target.value) : reset?.()}>
+    {reset ? <option value="">跟随 Claude</option> : !current && <option value="" disabled>{value ? '自定义权限' : '权限'}</option>}
+    {Object.keys(modes).map(id => <option key={id} value={id} title={modes[id].detail}
+      disabled={options && !options.some(o => o.id === id)}>{prefix}{modes[id].name}</option>)}
   </select>
 }
 
@@ -1136,11 +1147,12 @@ function Detail({
                 />
                 <div className="row composerBar">
                   <ComposerTools append={append} pick={attachments.pick} />
-                  {supportsCodexModeSwitch(t) && <CodexPermissions
-                    modes={t.project === 'chat' ? chatModes : codexModes}
-                    value={t.session ? permission?.value : initialCodexMode(t)}
+                  {supportsModeSwitch(t) && <Permissions
+                    modes={t.agent === 'claude' ? claudeModes : t.project === 'chat' ? chatModes : codexModes}
+                    value={t.session ? permission?.value : t.agent === 'claude' ? t.claudeMode : initialCodexMode(t)}
                     options={t.session && t.controls && !permission ? [] : permission?.options}
                     disabled={controlsLocked || configuring || !!t.archived}
+                    reset={t.agent === 'claude' && !t.session ? () => void configure('chatMode', {}) : undefined}
                     change={mode => void configure('chatMode', { mode })} />}
                   {voice.button}
                   <div className="spacer" />
@@ -1173,8 +1185,10 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
   const { text: draft, set: setDraft, input, append, attachments, composerProps, beginSend } = useDraft('new-chat', initial, toast)
   const [auto, setAuto] = useState(false)
   const [mode, setMode] = useState<CodexMode>(defaultChatMode)
+  const [claudeMode, setClaudeMode] = useState<ClaudeMode>()
   const usesCodex = agent === 'codex' || auto
-  const permissionHint = usesCodex && mode === 'agent-full-access'
+  const permissionHint = agent === 'claude' && claudeMode === 'bypassPermissions' ? claudeModes[claudeMode].detail
+    : usesCodex && mode === 'agent-full-access'
     ? 'Codex 可直接读写本机文件、运行命令和联网，无需审批。'
     : usesCodex && mode === 'workspace-write' ? chatModes[mode].detail : undefined
   const [sending, setSending] = useState(false)
@@ -1186,6 +1200,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
     const id = await call('chat', {
       ...workflow,
       agent, auto, mode: usesCodex ? mode : undefined, text: draft,
+      claudeMode: agent === 'claude' ? claudeMode : undefined,
       images: attachments.images, draftVersion: beginSend(),
     })
     setSending(false)
@@ -1229,7 +1244,10 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
             <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} />自动编排
           </label>
           <div className="spacer" />
-          {usesCodex && <CodexPermissions modes={chatModes} value={mode} disabled={sending} change={setMode} />}
+          {agent === 'claude' && <Permissions modes={claudeModes} value={claudeMode} disabled={sending}
+            change={setClaudeMode} reset={() => setClaudeMode(undefined)} prefix={auto ? 'Claude ' : ''} />}
+          {usesCodex && <Permissions modes={chatModes} value={mode} disabled={sending} change={setMode}
+            prefix={agent === 'claude' ? 'Codex ' : ''} />}
           {voice.button}
           <button className="primary send" title="发送" onClick={send} disabled={!canSend}>
             <ArrowUp />

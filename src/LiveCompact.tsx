@@ -8,17 +8,19 @@ type Call = (op: string, data: unknown) => Promise<unknown>
 export function LiveCompactPreferences({ settings, call }: { settings?: LiveCompactSettings; call: Call }) {
   const { enabled, preset } = settings ?? { enabled: false, preset: 'latest' }
   const help = <>
-    <p>完全访问模式下，符合条件的长命令输出会替换为预览，Codex 可按需查找原文。其他权限模式保留命令原样。MCP 工具结果仅备份供回读，原文仍进入上下文，不计为节省。</p>
+    <p>Claude Code 在命令执行后压缩较长的 Bash 文本输出，支持各权限模式。Claude 已另存为文件的输出沿用原来的文件路径。</p>
+    <p>Codex 仅在完全访问模式下压缩长命令输出。两者均可按需回读归档原文。</p>
+    <p>MCP 工具结果仅备份供回读，原文仍进入上下文，不计为节省。</p>
     <p>归档用于减缓新输出的增长，不会缩减已有对话。检查点只保存摘要。</p>
     <p>{isWindows ? '可在会话菜单暂停工具输出压缩，已有内容仍可回读' : '会话下方显示归档次数和估算节省量。可单独暂停归档，仍可读取已有内容。'}</p>
   </>
   return <>
     <div className="settingRow">
       <div>
-        <h3>启用 Codex Live Compact</h3>
-        <p>开启后，信任并加载 abf 内置的 Codex 钩子和 MCP 回读工具。设置在新建或重新连接的 Codex 会话中生效。</p>
+        <h3>启用 Live Compact</h3>
+        <p>开启后，信任并加载 abf 内置的钩子和 MCP 回读工具。设置在新建或重新连接的 Codex 和 Claude Code 会话中生效。</p>
       </div>
-      <input type="checkbox" role="switch" aria-label="启用 Codex Live Compact" checked={enabled}
+      <input type="checkbox" role="switch" aria-label="启用 Live Compact" checked={enabled}
         onChange={e => call('liveCompact', { enabled: e.target.checked, preset })} />
     </div>
     <div className="settingRow">

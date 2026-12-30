@@ -166,6 +166,7 @@ export type Task = {
   // Removed from the inbox while the current prompt owns delivery.
   pendingTeamMessages?: TeamMessage[]
   session?: string
+  claudeMode?: import('./permissions.js').ClaudeMode
   compactSessions?: string[]
   sessionPolicyVersion?: number
   contextUsage?: { used: number; size: number }

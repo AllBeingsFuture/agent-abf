@@ -43,6 +43,19 @@ test('plan replacement and removal address the original plan; notices and sugges
   assert.deepEqual(task.messages, [])
 })
 
+test('only the Claude auto mode migration warning is suppressed', () => {
+  const task = { agent: 'claude', messages: [] }, events = new AgentActivity(task)
+  const notice = { sessionUpdate: 'notice', severity: 'warning', title: 'Claude reported a warning',
+    description: 'Starting February 16, 2027, auto mode will require server-side safety checks, and CLAUDE_CODE_AUTO_MODE_SERVER=0 will stop working.' }
+  assert.equal(events.update(notice), true)
+  assert.equal(task.agentNotices, undefined)
+  events.update({ ...notice, description: 'Auto mode safety check failed' })
+  events.update({ ...notice, severity: 'error' })
+  task.agent = 'codex'
+  events.update(notice)
+  assert.deepEqual(task.agentNotices.map(n => n.severity), ['warning', 'error', 'warning'])
+})
+
 test('interleaved compactions are updated in place with patch, clear and bound semantics', () => {
   const task = { messages: [] }, activity = new AgentActivity(task)
   const chunk = (compactionId, text) => activity.update({ sessionUpdate: 'compaction_summary_chunk', compactionId, content: { type: 'text', text } })
