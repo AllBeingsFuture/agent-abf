@@ -43,7 +43,7 @@ function Cleanup({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
   }
   return <div className="archiveCleanup">
     <div className="row">
-      <span className="spacer">归档工作区{metaGap}{candidates.length}</span>
+      <span className="spacer">已归档会话的工作区{metaGap}{candidates.length}</span>
       {candidates.length > 50 && <>
         <button disabled={!start || busy} onClick={() => { page(start - 50); report(undefined) }}>上一批</button>
         <span>{start + 1}–{start + batch.length}</span>
@@ -153,18 +153,49 @@ export function ArchiveSettings({ state, call, open }: Props) {
   </>
 }
 
+function ArchiveSession({ tasks, call }: { tasks: Task[]; call: Props['call'] }) {
+  const [id, select] = useState('')
+  const [busy, setBusy] = useState(false)
+  const active = tasks.filter(t => !t.archived && !t.folded).sort(recentFirst)
+  if (!active.length) return null
+  const selected = active.find(t => t.id === id)
+  const group = selected && active.some(t => t.parent === id || t.teamRoot === id)
+  async function archive() {
+    if (!selected || busy) return
+    setBusy(true)
+    try {
+      if (await call('session', { id: selected.id, action: 'archive' })) select('')
+    } finally { setBusy(false) }
+  }
+  return <>
+    <div className="row">
+      <select className="spacer" aria-label="选择要归档的会话" value={selected?.id ?? ''} disabled={busy}
+        onChange={e => select(e.target.value)}>
+        <option value="" disabled>选择要归档的会话</option>
+        {active.map(t => <option key={t.id} value={t.id}>AG-{t.seq}{metaGap}{t.title}</option>)}
+      </select>
+      <button className="secondary" disabled={!selected || busy} onClick={archive}>
+        <Archive />{group ? '归档整组会话' : '归档会话'}
+      </button>
+    </div>
+    {selected && <p>{group ? '将同时归档其子会话。' : ''}归档会停止会话中正在执行的任务。</p>}
+  </>
+}
+
 export function Sessions({ state, open, call, scope, close }: Props & { scope: string; close: () => void }) {
   const name = scope === 'chat' ? '独立聊天' : state.projects.find(p => p.id === scope)?.name
-  const visible = state.tasks.filter(t => t.project === scope && (t.archived || t.folded)).sort(recentFirst)
+  const tasks = state.tasks.filter(t => t.project === scope)
+  const visible = tasks.filter(t => t.archived || t.folded).sort(recentFirst)
   return <div className="page sessions">
     <div className="row">
-      <h2 className="spacer">已归档会话{metaGap}{name}</h2>
+      <h2 className="spacer" id="sessionArchiveTitle">{scope === 'chat' ? '已归档会话' : '会话归档'}{metaGap}{name}</h2>
       <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
+    {scope !== 'chat' && <ArchiveSession tasks={tasks} call={call} />}
     {(!isWindows || state.archiveRetention) && <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录、附件和关联的压缩文件，取消归档可停止计时。'
       : '当前永久保留，可在设置中开启自动删除。'}{!isWindows && '点击会话名称可取消归档并打开。'}</p>}
-    <Cleanup tasks={visible} call={call}/>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} open={task => { close(); open(task) }} call={call} />)}
     {!visible.length && <div className="blank">暂无归档</div>}
+    <Cleanup tasks={visible} call={call}/>
   </div>
 }

@@ -136,7 +136,9 @@
 .sessionArchive::backdrop { background: #10183055; }
 .sessionArchive .sessions { padding: 6px 22px 20px; height: auto; }
 .sessionArchive h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.sessionArchive select { min-width: 0; text-overflow: ellipsis; }
 .archiveCleanup {
+  margin-top: 16px;
   display: grid;
   gap: 11px;
   font-size: 12px;
