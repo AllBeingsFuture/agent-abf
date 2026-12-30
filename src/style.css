@@ -875,6 +875,10 @@ summary.turnTime:hover { color: var(--text); }
   margin: 10px 0;
   width: fit-content;
 }
+.activityAge {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
 .thinking i,
 .streaming > :last-child::after {
   content: '';
@@ -892,10 +896,10 @@ summary.turnTime:hover { color: var(--text); }
   height: 4px;
   margin: 0;
 }
-.thinking i:nth-child(2) {
+.thinking i:nth-of-type(2) {
   animation-delay: .15s;
 }
-.thinking i:nth-child(3) {
+.thinking i:nth-of-type(3) {
   animation-delay: .3s;
 }
 @keyframes breathe {

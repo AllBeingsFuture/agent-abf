@@ -28,7 +28,7 @@ const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
    'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications ' +
-   'liveCompact freezeCompact modelEnhancement enhancementUpdates memPalace').split(' '),
+   'liveCompact freezeCompact modelActivity modelEnhancement enhancementUpdates memPalace').split(' '),
 )
 let win: BrowserWindow | null = null
 let engine: Engine

@@ -6,6 +6,48 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import { Engine } from '../build/engine.js'
 import { sessionPolicyVersion } from '../build/prompts.js'
+import { finishHeld, until } from './agentFixture.mjs'
+
+test('a live chat reports prompt activity without publishing reasoning or carrying it into the next prompt', async ctx => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abf-activity-'))
+  const engine = new Engine(dir, offline(dir), process.execPath, () => {})
+  ctx.after(async () => {
+    engine.shutdown()
+    await until(() => !engine.jobs.size)
+    engine.db.close()
+    await removeOffline(dir)
+  })
+  const text = '长消息'.repeat(2000) + ' reasoning-hold-test'
+  const id = await engine.command('chat', { agent: 'codex', text })
+  const task = engine.task(id)
+  const activity = () => engine.command('modelActivity', { id }, true)
+  const current = () => engine.links.get(id)?.modelActivity
+  const update = (update, sessionId = 'test') => engine.links.get(id).child.stdin.write(JSON.stringify({
+    jsonrpc: '2.0', method: '_fixture/update', params: { sessionId, update },
+  }) + '\n')
+  await until(() => current()?.kind === 'reasoning')
+  const first = await activity()
+  assert.deepEqual(first, { kind: 'reasoning', at: first.at })
+  assert.ok(first.at >= task.messages[0].turn.started)
+  assert.deepEqual(task.messages.map(m => m.text), [text])
+  assert.doesNotMatch(JSON.stringify(engine.state), /private fixture thought/)
+  assert.equal(await engine.command('modelActivity', { id: 'other' }, true), undefined)
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'wrong chat' } }, 'other')
+  update({ sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'test', status: 'completed' })
+  await until(() => current()?.kind === 'work')
+  update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'another thought' } })
+  await until(() => current()?.kind === 'reasoning' && current().at > first.at)
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial ' } })
+  await until(() => current()?.kind === 'reply')
+  finishHeld(engine, task)
+  await until(() => !engine.jobs.size)
+  assert.equal(await activity(), undefined)
+  assert.deepEqual(task.messages.filter(m => m.role === 'agent').map(m => m.text), ['partial local result'])
+  await engine.command('send', { id, text: 'hold-test' })
+  await until(() => current()?.kind === 'waiting')
+  await engine.command('stop', { id }, true)
+  assert.equal(await activity(), undefined)
+})
 
 test('independent chats have no workspace and retain separate session management', async ctx => {
   const dir = mkdtempSync(resolve(tmpdir(), 'abf-chats-'))

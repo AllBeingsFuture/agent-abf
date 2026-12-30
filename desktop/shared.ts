@@ -76,6 +76,7 @@ export type UserMessage = { mobileLimit?: import('./mobile/access.js').Limit; qu
 export type TeamMessage = { sender: number; id: string; text: string; passive?: boolean; content?: string }
 export type TeamReport = { from: number; senderPath?: string; text: string; status: 'queued' | 'sent' | 'cancelled'; failure?: boolean }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
+export type ModelActivity = { kind: 'waiting' | 'reasoning' | 'reply' | 'work'; at: number }
 export type QueuedMessage = UserMessage & { draftText?: string; remote?: boolean }
 export type Message = {
   mobileLimit?: import('./mobile/access.js').Limit

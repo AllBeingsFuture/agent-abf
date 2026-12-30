@@ -120,6 +120,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     finish(heldPrompt, 'local result')
     heldPrompt = undefined
   }
+  else if (method === '_fixture/update' && heldPrompt != null) {
+    send({ method: 'session/update', params: { sessionId, ...params } })
+  }
   else if (method === 'session/prompt') {
     const p = params.prompt[0].text
     if (activePrompt) throw Error('Concurrent prompts')
@@ -358,7 +361,12 @@ for await (const line of createInterface({ input: process.stdin })) {
           options: [{ optionId: 'yes', kind: 'allow_once', name: 'Allow' }],
         },
       })
-    } else if (p.includes('hold-test')) heldPrompt = id
+    } else if (p.includes('hold-test')) {
+      heldPrompt = id
+      if (p.endsWith('reasoning-hold-test')) send({ method: 'session/update', params: { sessionId, update: {
+        sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'private fixture thought' },
+      } } })
+    }
     else {
       if (p.includes('code-')) writeFileSync('result.txt', p.slice(-6))
       setTimeout(() => finish(id, 'local result'), 80)

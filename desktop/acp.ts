@@ -16,7 +16,7 @@ import {
   type SessionConfigOption,
   type SessionModeState,
 } from '@agentclientprotocol/sdk/unstable'
-import type { Agent, SessionControl, Probe, LiveCompactSettings } from './shared.js'
+import type { Agent, SessionControl, Probe, LiveCompactSettings, ModelActivity } from './shared.js'
 import { prepareCompact, type CompactRuntime } from './liveCompact.js'
 import { TeamBridge, type TeamHandler } from './teamBridge.js'
 import { geminiWorkerSettings } from './gemini.js'
@@ -39,7 +39,28 @@ export interface Hooks {
   update: (u: SessionUpdate) => void
 }
 
-type PromptState = { failure?: 'tool' | 'permission'; declinedQuestion?: boolean; team?: AbortController }
+type PromptState = {
+  failure?: 'tool' | 'permission'
+  declinedQuestion?: boolean
+  team?: AbortController
+  activity: ModelActivity
+}
+
+function activityKind(u: SessionUpdate): ModelActivity['kind'] | undefined {
+  switch (u.sessionUpdate) {
+    case 'agent_thought_chunk':
+    case 'agent_message_chunk':
+      if (u.content.type !== 'text' || !u.content.text) return
+      return u.sessionUpdate === 'agent_thought_chunk' ? 'reasoning' : 'reply'
+    case 'tool_call':
+    case 'tool_call_update':
+    case 'plan':
+    case 'plan_update':
+    case 'compaction_update':
+    case 'compaction_summary_chunk':
+      return 'work'
+  }
+}
 
 export class ToolInterruption extends Error {
   constructor(readonly reason: 'tool' | 'permission') {
@@ -85,6 +106,7 @@ export class Link {
   private earlyCommands?: { id: string; update: SessionUpdate }
   private firstPromptPrefix = ''
   private currentPrompt?: PromptState
+  get modelActivity() { return this.closed ? undefined : this.currentPrompt?.activity }
   private team?: TeamBridge
   private readonly provider: string
   constructor(
@@ -179,8 +201,15 @@ export class Link {
         if (this.closed) return
         if (this.session && params.sessionId === this.session) {
           const u = params.update
-          if (this.currentPrompt && (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') &&
-              u.status === 'failed') this.currentPrompt.failure ??= 'tool'
+          if (this.currentPrompt) {
+            if ((u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') &&
+                u.status === 'failed') this.currentPrompt.failure ??= 'tool'
+            const kind = activityKind(u)
+            if (kind) this.currentPrompt.activity = { kind, at: Date.now() }
+          }
+          // Reasoning is a liveness signal only. Never forward its contents or
+          // trigger a full state save for every streamed thought fragment.
+          if (u.sessionUpdate === 'agent_thought_chunk') return
           hooks.update(u)
         }
         // Some adapters advertise commands before returning session/new.
@@ -387,7 +416,7 @@ export class Link {
   }
   async send(text: string, images: string[] = []) {
     const started = performance.now()
-    const state: PromptState = { team: this.team && new AbortController() }
+    const state: PromptState = { team: this.team && new AbortController(), activity: { kind: 'waiting', at: Date.now() } }
     this.currentPrompt = state
     let result: import('@agentclientprotocol/sdk/unstable').PromptResponse
     try {
