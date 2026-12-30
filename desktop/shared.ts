@@ -16,6 +16,7 @@ export type MemoryPage = {
   indexed: number; semantic: boolean
 }
 export type LiveCompactSettings = { enabled: boolean; preset: 'latest' | 'paper-v1' | 'experimental' }
+export const compactBudget = 2 * 1024 ** 3
 export type LiveCompactStatus = { unavailable: string } | {
   archived: number; recalls: number; estimatedTokens: number; checkpoints: number; compactions: number; frozen: boolean
   rawBytes?: number; inlineBytes?: number
@@ -165,6 +166,7 @@ export type Task = {
   // Removed from the inbox while the current prompt owns delivery.
   pendingTeamMessages?: TeamMessage[]
   session?: string
+  compactSessions?: string[]
   sessionPolicyVersion?: number
   contextUsage?: { used: number; size: number }
   liveCompact?: LiveCompactStatus

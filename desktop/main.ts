@@ -340,8 +340,8 @@ app.whenReady().then(() => {
       if (!on && blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined }
     })
   }
-  const expireArchives = () => {
-    try { engine.expireArchives() }
+  const expireArchives = async () => {
+    try { await engine.expireArchives() }
     catch (error) { console.warn('清理到期归档失败，将自动重试。', error) }
   }
   expireArchives()

@@ -1,7 +1,7 @@
 import { isWindows } from './platform'
 import { useState } from 'react'
 import { Archive, Pause, Play } from 'lucide-react'
-import type { LiveCompactSettings, LiveCompactStatus } from '../desktop/shared'
+import { compactBudget, type LiveCompactSettings, type LiveCompactStatus } from '../desktop/shared'
 
 type Call = (op: string, data: unknown) => Promise<unknown>
 
@@ -38,7 +38,8 @@ export function LiveCompactPreferences({ settings, call }: { settings?: LiveComp
     <div className="settingRow">
       <div>
         <h3>本地存储</h3>
-        <p>工具原文和压缩前的会话记录可能包含敏感信息。归档保存在 Codex 主目录的 live-compact 下，容量上限为 256 MiB。关闭模块不会删除已有归档。</p>
+        <p>所有会话共享 {compactBudget / 1024 ** 3} GiB 磁盘空间。写入超出上限时，优先清理最久未使用的文件。</p>
+        <p>工具原文、会话副本和检查点可能包含敏感信息，保存在 Codex 主目录的 live-compact 下。归档会话时保留，永久删除会话时一并清理。关闭模块不会删除已有文件。</p>
       </div>
     </div>
   </>

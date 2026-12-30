@@ -98,7 +98,7 @@ function ArchivedSession({ t, call, open, state, project }: Props & { t: Task; p
       <button title="删除" onClick={() => confirm(true)}><Trash2 size={16} /></button>
     </div>
     {deleting && <div className="row">
-      <span className="spacer">永久删除本地会话和附件？{t.cwd && '工作目录及文件会保留。'}</span>
+      <span className="spacer">永久删除本地会话、附件和关联的压缩文件？{t.cwd && '工作目录及文件会保留。'}</span>
       <button onClick={() => confirm(false)}>取消</button>
       <button className="deleteSession" onClick={() => run('delete')}>确认删除</button>
     </div>}
@@ -120,7 +120,7 @@ export function ArchiveSettings({ state, call, open }: Props) {
     if (policy && days && days < policy.days) {
       const shorter = { ...policy, days }
       const due = archived.filter(t => (archiveExpiry(t, shorter) ?? Infinity) <= Date.now()).length
-      if (due && !window.confirm('缩短时间后，' + due + ' 个已归档会话将立即到期，记录和附件将永久删除。确定继续？')) return
+      if (due && !window.confirm('缩短时间后，' + due + ' 个已归档会话将立即到期，记录、附件和关联的压缩文件将永久删除。确定继续？')) return
     }
     save(true)
     try { await call('archiveRetention', { days }) }
@@ -130,8 +130,8 @@ export function ArchiveSettings({ state, call, open }: Props) {
     <div className="settingRow">
       <div>
         <h3>自动删除</h3>
-        <p id="retentionHint">{policy ? '归档满 ' + policy.days + ' 天后，自动删除本地会话记录和附件。取消归档可停止计时。'
-          : '开启后，已有归档从开启时计时，到期将永久删除本地会话记录和附件。'}
+        <p id="retentionHint">{policy ? '归档满 ' + policy.days + ' 天后，自动删除本地会话记录、附件和关联的压缩文件。取消归档可停止计时。'
+          : '开启后，已有归档从开启时计时，到期将永久删除本地会话记录、附件和关联的压缩文件。'}
           工作区文件和 Git 分支会保留。</p>
       </div>
       <select aria-label="自动删除已归档的会话" aria-describedby="retentionHint" disabled={saving}
@@ -161,7 +161,7 @@ export function Sessions({ state, open, call, scope, close }: Props & { scope: s
       <h2 className="spacer">已归档会话{metaGap}{name}</h2>
       <button title="关闭" onClick={close}><X size={18} /></button>
     </div>
-    {(!isWindows || state.archiveRetention) && <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录和附件，取消归档可停止计时。'
+    {(!isWindows || state.archiveRetention) && <p className="hint">{state.archiveRetention ? '归档满 ' + state.archiveRetention.days + ' 天后自动删除记录、附件和关联的压缩文件，取消归档可停止计时。'
       : '当前永久保留，可在设置中开启自动删除。'}{!isWindows && '点击会话名称可取消归档并打开。'}</p>}
     <Cleanup tasks={visible} call={call}/>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} open={task => { close(); open(task) }} call={call} />)}

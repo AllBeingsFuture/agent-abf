@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { context } from 'codex-live-compact/src/context.js'
-import { handle } from 'codex-live-compact/src/index.js'
-import { run } from 'codex-live-compact/src/shell-runner.js'
+import { context, handle, run, serve } from './liveCompactRuntime.js'
 import { compactCommand } from './liveCompact.js'
+import { recoverCompactLocks } from './liveCompactLocks.js'
+import { removeCompactSessions } from './liveCompactStorage.js'
 
 const [, file, home, operation, argument, value] = process.argv
 
@@ -25,7 +25,13 @@ function hook() {
   return result
 }
 
-if (operation === 'freeze') {
+recoverCompactLocks(home)
+if (operation === 'cleanup') {
+  console.log(JSON.stringify(removeCompactSessions(home, JSON.parse(readFileSync(0, 'utf8')))))
+} else if (operation === 'mcp') {
+  // The upstream server reads the Codex home from argv[2].
+  await serve()
+} else if (operation === 'freeze') {
   context(home, argument, { action: 'freeze', freeze: value === 'true' })
 } else if (operation === 'run') {
   delete process.env.ELECTRON_RUN_AS_NODE

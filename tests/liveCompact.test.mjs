@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { Engine } from '../build/engine.js'
 import { compactStatus, compactTitle, freezeCompact, prepareCompact } from '../build/liveCompact.js'
+import { recoverCompactLocks } from '../build/liveCompactLocks.js'
+import { removeCompactSessions } from '../build/liveCompactStorage.js'
+import { compactBudget } from '../build/shared.js'
 import { offline, removeOffline } from './offline.mjs'
 
 const enabled = { enabled: true, preset: 'latest' }
@@ -39,6 +42,184 @@ function fixture(ctx, settings = enabled) {
   }
   return { home, runtime, config, hook, recall }
 }
+
+function staleLock(dir, contents = '') {
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, '.lock')
+  writeFileSync(lock, contents, { flag: 'wx' })
+  const old = new Date(Date.now() - 60_000)
+  utimesSync(lock, old, old)
+  return lock
+}
+
+test('all writers share two GiB and evict the least recently used files only at capacity', { skip: windows }, ctx => {
+  const { home, hook, recall } = fixture(ctx)
+  assert.equal(compactBudget, 2 * 1024 ** 3)
+  const dir = join(home, 'live-compact/shadow/older')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'ingress-' + 'a'.repeat(32))
+  // Sparse fixture exercises the full limit without reading gigabytes into memory.
+  writeFileSync(file + '.json', '{}')
+  utimesSync(file + '.json', 1, 1)
+  writeFileSync(file + '.txt', '')
+  truncateSync(file + '.txt', 300 * 1024 ** 2)
+  const output = { tool_name: 'mcp__example__read', tool_response: { text: 'sample log\n'.repeat(8000) } }
+  assert.match(hook('PostToolUse', output).hookSpecificOutput.additionalContext, /retained/)
+  assert.ok(existsSync(file + '.txt'))
+  assert.ok(recall({ action: 'checkpoint', summary: 'keep the older archive' }).checkpointSaved)
+  assert.ok(existsSync(file + '.txt'))
+  truncateSync(file + '.txt', compactBudget - 1)
+  assert.ok(recall({ action: 'checkpoint', summary: 'evict the oldest archive' }).checkpointSaved)
+  assert.ok(!existsSync(file + '.txt') && !existsSync(file + '.json'))
+  assert.equal(recall({ action: 'stats' }).retained, 3)
+})
+
+test('restoring preserves archives, confirmed deletion and expiry clean only unshared Codex sessions', async ctx => {
+  const prev = process.env.CODEX_HOME
+  let engine
+  ctx.after(() => {
+    engine.shutdown()
+    engine.db.close()
+    if (prev === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = prev
+  })
+  const { home, recall } = fixture(ctx)
+  process.env.CODEX_HOME = home
+  engine = new Engine(home, offline(home), process.execPath, () => {})
+  const chat = id => {
+    const t = engine.create('chat', 'codex', id, '')
+    t.session = id
+    t.phase = 'review'
+    return t
+  }
+  const change = (t, action) => engine.command('session', { action, id: t.id, confirm: t.id })
+  const first = chat('first'), other = chat('shared')
+  first.compactSessions = ['first', 'previous', 'shared']
+  const file = id => join(home, 'live-compact/state', id + '.json')
+  const folder = id => join(home, 'live-compact/shadow', id)
+  for (const id of first.compactSessions) recall({ action: 'checkpoint', summary: 'test' }, id)
+  await change(first, 'archive')
+  assert.ok(existsSync(file('first')))
+  await change(first, 'restore')
+  assert.equal(recall({ action: 'stats' }, 'first').retained, 1)
+  await change(first, 'archive')
+  await assert.rejects(engine.command('session', { id: first.id, action: 'delete' }), /确认/)
+  assert.ok(existsSync(folder('first')))
+  await change(first, 'delete')
+  for (const id of ['first', 'previous']) assert.ok(!existsSync(folder(id)) && !existsSync(file(id)))
+  assert.equal(recall({ action: 'stats' }, 'shared').retained, 1)
+  await engine.command('archiveRetention', { days: 1 }, true)
+  await change(other, 'archive')
+  await engine.expireArchives(other.archivedAt + 86400000 - 1)
+  assert.ok(existsSync(file('shared')))
+  await engine.expireArchives(other.archivedAt + 86400000)
+  assert.ok(!existsSync(folder('shared')) && !existsSync(file('shared')))
+})
+
+test('cleanup refuses traversal, linked directories and unrelated files', { skip: windows }, ctx => {
+  const { home, recall } = fixture(ctx)
+  const { target } = recall({ action: 'checkpoint', summary: 'test' })
+  const shadow = join(home, 'live-compact/shadow')
+  symlinkSync(join(shadow, 'test'), join(shadow, 'linked'))
+  const note = join(shadow, 'test', 'notes.txt')
+  writeFileSync(note, 'keep')
+  assert.deepEqual(removeCompactSessions(home, ['../test', 'linked']), [])
+  assert.ok(existsSync(join(shadow, 'test', target.replace(':', '-') + '.txt')))
+  assert.deepEqual(removeCompactSessions(home, ['test']), ['test'])
+  assert.equal(readFileSync(note, 'utf8'), 'keep')
+})
+
+test('failed chat deletion rolls back cleanup and interrupted file cleanup retries after restart', async ctx => {
+  const previous = process.env.CODEX_HOME
+  let engine
+  ctx.after(() => {
+    engine?.shutdown()
+    engine?.db.close()
+    if (previous == null) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previous
+  })
+  const { home, recall } = fixture(ctx)
+  process.env.CODEX_HOME = home
+  const open = () => new Engine(home, offline(home), process.execPath, () => {})
+  engine = open()
+  const task = engine.create('chat', 'codex', 'example', '')
+  task.session = 'test'
+  task.phase = 'review'
+  recall({ action: 'checkpoint', summary: 'keep until deletion commits' })
+  const folder = join(home, 'live-compact/shadow/test')
+  const pending = () => engine.db.prepare('SELECT session FROM compact_cleanup').all().map(r => r.session)
+  await engine.command('session', { action: 'archive', id: task.id })
+  const remove = () => engine.command('session', { action: 'delete', id: task.id, confirm: task.id })
+  engine.db.exec("CREATE TRIGGER fail_save BEFORE INSERT ON state BEGIN SELECT RAISE(ABORT, 'save failure'); END")
+  await assert.rejects(remove(), /save failure/)
+  assert.deepEqual(pending(), [])
+  assert.ok(existsSync(folder))
+  engine.db.exec('DROP TRIGGER fail_save')
+  engine.host = join(home, 'missing-host')
+  await remove()
+  assert.deepEqual(pending(), ['test'])
+  assert.ok(existsSync(folder))
+  engine.shutdown()
+  engine.db.close()
+  engine = open()
+  assert.equal(engine.state.archiveRetention, undefined)
+  await engine.expireArchives()
+  assert.deepEqual(pending(), [])
+  assert.ok(!existsSync(folder))
+})
+
+test('hooks and MCP recover interrupted empty lock writes and preserve session data', ctx => {
+  const { home, runtime, hook, recall } = fixture(ctx)
+  const state = join(home, 'live-compact', 'state')
+  const shadow = join(home, 'live-compact', 'shadow')
+  const lock = staleLock(state)
+  assert.deepEqual(hook('UserPromptSubmit'), {})
+  assert.equal(compactStatus(runtime, 'test').frozen, false)
+  assert.ok(!existsSync(lock) && !existsSync(lock + '.reap'))
+
+  assert.equal(recall({ action: 'freeze', freeze: true }).frozen, true)
+  staleLock(state)
+  const vaultLock = staleLock(shadow)
+  assert.equal(recall({ action: 'stats' }).frozen, true)
+  assert.ok(!existsSync(vaultLock) && !existsSync(vaultLock + '.reap'))
+})
+
+test('concurrent sessions can all write after recovering the same abandoned lock', async ctx => {
+  const { home, runtime } = fixture(ctx)
+  const lock = staleLock(join(home, 'live-compact', 'state'))
+  const ids = Array.from({ length: 8 }, (_, i) => 'worker-' + i)
+  await Promise.all(ids.map(id => freezeCompact(process.execPath, runtime, id, true)))
+  for (const id of ids) assert.equal(compactStatus(runtime, id).frozen, true)
+  assert.ok(!existsSync(lock) && !existsSync(lock + '.reap'))
+})
+
+test('recovery leaves fresh, owned and already claimed locks alone', ctx => {
+  const { home } = fixture(ctx)
+  const state = join(home, 'live-compact', 'state')
+  const shadow = join(home, 'live-compact', 'shadow')
+  const empty = staleLock(state)
+  utimesSync(empty, new Date(), new Date())
+  const owner = process.pid + ':12345678-1234-1234-1234-123456789abc'
+  const owned = staleLock(shadow, owner)
+  recoverCompactLocks(home)
+  assert.equal(readFileSync(empty, 'utf8'), '')
+  assert.equal(readFileSync(owned, 'utf8'), owner)
+  utimesSync(empty, 1, 1)
+  writeFileSync(empty + '.reap', 'another process')
+  recoverCompactLocks(home)
+  assert.ok(existsSync(empty))
+  assert.equal(readFileSync(empty + '.reap', 'utf8'), 'another process')
+})
+
+test('lock recovery does not traverse linked storage directories', { skip: windows }, ctx => {
+  const { home } = fixture(ctx)
+  const other = join(home, 'other')
+  const lock = staleLock(other)
+  mkdirSync(join(home, 'live-compact'))
+  symlinkSync(other, join(home, 'live-compact', 'state'))
+  recoverCompactLocks(home)
+  assert.ok(existsSync(lock))
+})
 
 test('long output becomes a preview with session-scoped search and exact line recall', async ctx => {
   const { home, runtime, config, hook, recall } = fixture(ctx)
