@@ -22,6 +22,15 @@ test('agents identify abf independently of legacy workspace names', () => {
   assert.match(prompts.sidechat, /host application as abf/)
 })
 
+test('chats, project agents and side chats default to concise replies', () => {
+  const policies = [{ role: 'worker', project: 'chat' }, { role: 'worker' }, { role: 'lead' }]
+    .map(task => Engine.prototype.sessionInstructions(task))
+  for (const policy of [...policies, prompts.sidechat]) {
+    assert.ok(policy.includes('Keep replies concise by default.'))
+    assert.doesNotMatch(policy, /lead with the answer|avoid repetition|expand only when/i)
+  }
+})
+
 test('standalone chats and project workers require explicit README requests and keep verification focused', () => {
   for (const scope of [{ project: 'chat' }, { project: 'folder' }, { project: 'repo', branch: 'abf/task', base: 'main' }]) {
     const policy = Engine.prototype.sessionInstructions({ role: 'worker', ...scope })
@@ -48,6 +57,17 @@ test('full access follows runtime permissions without blanket directory or publi
       assert.doesNotMatch(policy, /Work only in the current directory|No other publishing|Do not merge, push, open pull requests or publish/)
     }
   }
+})
+
+test('tool-specific restrictions allow permitted alternatives without retrying a denied operation', () => {
+  const fallback = /try a permitted CLI or API for the underlying task before reporting it blocked/
+  for (const project of ['chat', 'folder', 'repo']) {
+    const policy = Engine.prototype.sessionInstructions({ role: 'worker', project })
+    assert.match(policy, /Do not infer a system-wide block from one tool’s failure/)
+    assert.match(policy, fallback)
+  }
+  assert.match(prompts.continueAfterFailure, fallback)
+  assert.match(prompts.continueAfterFailure, /Do not repeat completed actions, retry a denied operation or bypass restrictions/)
 })
 
 test('full access preserves explicit project rules and read-only scheduled reports', () => {
