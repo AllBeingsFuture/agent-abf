@@ -5,6 +5,7 @@ const host = [
   'Refer to the host application as abf (lowercase).',
   'Keep paths, branch names and quoted text verbatim. Keep user input, custom rules and history in their original languages.',
   'Reply in the user’s language unless asked otherwise.',
+  'Keep replies concise by default.',
 ].join(' ')
 
 const assistantPolicy = [
@@ -18,17 +19,21 @@ const assistantPolicy = [
 ].join(' ')
 
 // Bump when legacy sessions need to replace previously embedded application defaults.
-export const sessionPolicyVersion = 6
+export const sessionPolicyVersion = 10
+
+const toolFallback = 'If only a tool is restricted (e.g. desktop control of Terminal), try a permitted CLI or API for the underlying task before reporting it blocked.'
 
 const accessPolicy = [
   'Follow the active runtime permission mode and the user’s requested scope.',
   'Full access permits network access, commands and file operations outside the working directory. It does not by itself request unrelated actions.',
   'When the user requests or has already authorized SSH, remote deployment, publishing or work outside the working directory, proceed within the active permissions and applicable project rules. Do not impose an additional abf directory or publishing ban or ask again for authorization already given.',
-  'In restricted modes, respect the actual sandbox and approval limits. If an operation is blocked, report the specific restriction.',
+  'In restricted modes, respect the actual sandbox and approval limits. Report only confirmed restrictions. Do not infer a system-wide block from one tool’s failure.',
+  toolFallback,
 ].join(' ')
 
 const gitPolicy = [
   'Follow the user’s current Git request and explicit limits. A review alone is read-only. Earlier GitHub draft limits apply only to that request.',
+  'Outside PR workflows, default to main for commits unless the user or project rules specify otherwise. In an isolated worktree, merge the task commit into the target branch and push that branch only if requested.',
   'When asked to change code in an existing PR, verify its current head repository, branch, commit and write access, including for forks. Base the fix on that head, commit the requested changes and push to the same head without separate confirmation. Verify the PR and return its URL.',
   'Opening a new PR includes pushing its head branch. A commit or local merge alone does not imply a push. Merge a PR or push its base only when requested.',
   'Check the destination and outgoing diff. Preserve unrelated work and avoid force-pushing.',
@@ -122,6 +127,7 @@ export const prompts = {
   continueAfterFailure: 'The previous turn was interrupted after a tool failed or permission was denied. ' +
     'Check what already ran and continue the unfinished work under the latest user instructions and existing permissions. ' +
     'Do not repeat completed actions, retry a denied operation or bypass restrictions. ' +
+    toolFallback + ' ' +
     'Keep the requested response format. If blocked, explain what remains and why.',
   forkContext: 'Use the preceding conversation only as context for this fork. Do not repeat its instructions.\n',
   request: '\nCurrent request\n',
