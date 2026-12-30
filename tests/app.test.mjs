@@ -1,10 +1,11 @@
 import { offline, removeOffline } from './offline.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, existsSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Engine, parsePlan } from '../build/engine.js'
+import { Engine } from '../build/engine.js'
+import { fixture, finishHeld } from './agentFixture.mjs'
 import { git } from '../build/git.js'
 const wait = async (f) => {
   for (let i = 0; i < 160; i++) {
@@ -30,16 +31,10 @@ async function setup(ctx) {
     return removeOffline(dir)
   })
   const id = await e.command('add', { path: repo })
-  const create = async (text, team = false, manual = false) =>
-    e.task(await e.command('create', { project: id, agent: 'codex', text, team, manual }))
+  const create = async text =>
+    e.task(await e.command('create', { project: id, agent: 'codex', text }))
   return { e, repo, create, restart }
 }
-test('No invalid dependencies or unregistered providers', () => {
-  assert.throws(() => parsePlan('{"tasks":[{"title":"a","brief":"b","agent":"fake"}]}', []))
-  assert.throws(() =>
-    parsePlan('{"tasks":[{"title":"a","brief":"b","agent":"a","after":1}]}', [{ id: 'a' }]),
-  )
-})
 test('independent sessions in one local folder start while a question is pending', async (ctx) => {
   const { e, repo } = await setup(ctx)
   const path = resolve(repo, '..', 'shared')
@@ -67,29 +62,21 @@ test('the client declines tool permissions and rejects retired operations', asyn
   await wait(() => t.phase === 'review')
   assert.equal(t.messages.at(-1).text, 'local result')
 })
-test('independent worktrees, parallel workers, aggregation', async (ctx) => {
-  const { e, create, repo } = await setup(ctx)
-  const lead = await create('build', true, true)
-  await wait(() => lead.phase === 'plan' || lead.phase === 'failed')
-  assert.equal(lead.phase, 'plan', lead.error)
+test('project auto workers share one isolated checkout and the initiating turn', async ctx => {
+  const { e, lead, call, find } = await fixture(ctx)
   const timing = lead.messages[0].turn
   assert.equal(timing.finished, undefined)
-  assert.equal(e.state.tasks.length, 1)
-  await e.command('launch', { id: lead.id })
-  const [a, b] = e.state.tasks
-  await wait(() => lead.phase === 'done')
-  assert.equal(lead.messages.at(-1).text, '合计 2 项')
+  await call('spawn_agent', { task_name: 'review', message: 'inspect', fork_turns: 'none' })
+  await call('wait_agent')
+  const child = find('review')
+  finishHeld(e, lead)
+  await wait(() => lead.phase === 'review' && !e.jobs.size)
   assert.deepEqual(lead.messages.filter(m => m.turn).map(m => m.turn), [timing])
-  assert.ok(timing.started <= a.messages[0].turn.started && timing.finished >= a.messages[0].turn.finished)
-  assert.notEqual(a.cwd, b.cwd)
-  assert.equal(existsSync(resolve(repo, 'result.txt')), false)
-  assert.equal(readFileSync(resolve(b.cwd, 'result.txt'), 'utf8'), 'code-a')
-})
-test('auto dispatch and aggregation', async (ctx) => {
-  const { e, create } = await setup(ctx)
-  const t = await create('build', true)
-  await wait(() => t.phase === 'done')
-  assert.equal(e.state.tasks.length, 3)
+  assert.ok(timing.started <= child.messages[0].turn.started && timing.finished >= child.messages[0].turn.finished)
+  assert.equal(child.cwd, lead.cwd)
+  assert.equal(child.branch, lead.branch)
+  assert.notEqual(child.cwd, e.project(lead.project).path)
+  assert.equal(lead.teamReports[0].status, 'sent')
 })
 test('shutdown and session recovery after restart', async (ctx) => {
   const { e, create, restart } = await setup(ctx)
@@ -700,16 +687,12 @@ for (const action of ['stop', 'archive']) test(action + ' interrupts the active 
   assert.deepEqual(completed, [t.id])
 })
 
-for (const action of ['stop', 'archive', 'remove']) test(action + ' on a team cancels pending questions and queued dependencies', async ctx => {
-  const { e, create } = await setup(ctx)
-  const lead = await create('build', true, true)
-  await wait(() => lead.phase === 'plan')
-  lead.steps[0].brief = 'question-test'
-  lead.steps[1].after = 1
-  await e.command('launch', { id: lead.id })
-  const [second, first] = e.state.tasks
-  await wait(() => first.phase === 'waiting')
-  assert.equal(second.phase, 'queued')
+for (const action of ['stop', 'archive', 'remove']) test(action + ' on a team cancels pending questions and active workers', async ctx => {
+  const { e, lead, call, find } = await fixture(ctx)
+  await call('spawn_agent', { task_name: 'first', message: 'question-test', fork_turns: 'none' })
+  await call('spawn_agent', { task_name: 'second', message: 'hold-test', fork_turns: 'none' })
+  const first = find('first'), second = find('second')
+  await wait(() => first.phase === 'waiting' && second.phase === 'running')
   if (action === 'remove') await e.command('manageProject', { id: lead.project, action })
   else await e.command(action === 'stop' ? 'stop' : 'session', { id: lead.id, action }, true)
   await wait(() => !e.jobs.size)

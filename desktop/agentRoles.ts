@@ -136,7 +136,7 @@ export function resolveWorker(t: Task, state: State, action: Spawn, available: s
   const role = name ? catalog?.roles.get(name) : undefined
   if (role instanceof Error) throw role
   if (name && !role && !Object.hasOwn(builtinRoles, name)) throw Error('Unknown agent_type: ' + name)
-  const model = role?.model ?? field(action.model, 'model') ?? (t.workflow?.model ? undefined : catalog?.model)
+  const model = role?.model ?? field(action.model, 'model') ?? catalog?.model
   const effort = role?.effort ?? field(action.reasoning_effort, 'reasoning_effort') ?? catalog?.effort
   return {
     provider,

@@ -136,7 +136,6 @@
 .desktopContent .newChat textarea { min-height: 80px; padding: 0 3px 12px; font-size: 14px; line-height: 1.65; }
 .desktopContent .newChat .aselect { height: 30px; border: 0; box-shadow: none; background: transparent; padding: 0 5px; }
 .desktopContent .newChat .composer > .row { gap: 7px; flex-wrap: wrap; }
-.desktopContent .newChat .inline { color: var(--grey); font-size: 12px; }
 .desktopContent .newChat .send { width: 32px; height: 32px; }
 .desktopContent .detailhead { height: 48px; border-bottom: 1px solid var(--thin); }
 .desktopContent .thread > .composer:not(:has(+ .usageBar)) { margin-bottom: 18px; }
@@ -172,7 +171,6 @@
   overflow: auto; padding: 4px 24px 12px; scroll-padding-block: 6px;
 }
 .desktopContent .taskBody > * { flex-shrink: 0; }
-.desktopContent .taskBody:has(.teamTemplates) { gap: 8px; }
 .desktopContent .taskForm h2 { overflow-wrap: anywhere; }
 .desktopContent .taskForm label:not(.inline) { gap: 6px; }
 .desktopContent .taskForm .hint { line-height: 1.55; }
@@ -198,32 +196,14 @@
   position: static; margin: 0 24px; padding: 12px 0;
   border-top: 1px solid var(--thin); background: var(--white);
 }
-.desktopContent .taskForm .taskDefaults { padding-top: 0; }
-.desktopContent .taskDefaults > summary { padding-top: 9px; font-size: var(--win-body); }
-.desktopContent .taskDefaults > summary:hover { color: var(--blue); }
 .desktopContent .taskForm .taskProject .row { min-width: 0; }
 .desktopContent .taskForm .taskProject button { flex: none; }
-.desktopContent .taskPlan { gap: 16px; padding: 18px; background: var(--win-panel); border: 0; box-shadow: none; }
-.desktopContent .taskPlan > .primary { align-self: flex-end; width: fit-content; padding-inline: 17px; }
-.desktopContent .taskPlan .row strong { font-weight: 500; font-size: var(--win-reading); }
 .desktopContent .sideInput { border-radius: 14px; padding: 11px; }
 .desktopContent .sideInput span { font-size: var(--win-caption); color: var(--sub); }
 .desktopContent .sideInput textarea { font-size: var(--win-reading); }
-.desktopContent .taskPlan .row { flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
-.desktopContent .taskPlan .row strong { min-width: 0; overflow-wrap: anywhere; }
-.desktopContent .taskPlan textarea { field-sizing: content; min-height: 54px; max-height: 150px; padding: 9px 12px; }
-.desktopContent .taskBody:has(.teamTemplates) textarea.prompt { min-height: 72px; height: 72px; }
 .desktopContent .taskForm .roleGrid label { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; font-size: var(--win-body); }
 .desktopContent .taskForm .roleGrid :is(.aselect, label > select) { height: var(--win-control); font-size: var(--win-reading); }
 .desktopContent .taskForm .roleGrid .aselect select { height: 100%; background-color: transparent; color: var(--text); }
-.desktopContent .teamTemplates > label.inline { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 10px; }
-.desktopContent .teamTemplates .templateStep { grid-template-columns: 96px minmax(0,1fr) 128px 24px; }
-.desktopContent .teamTemplates .templateStep button { height: 26px; border-radius: var(--win-item-radius); }
-.desktopContent .teamTemplates .templateStep button:enabled:hover { background: var(--minus); color: var(--red); }
-.desktopContent .teamTemplates .templateStep textarea { min-height: 34px; }
-.desktopContent .teamTemplates .row { flex-wrap: wrap; }
-.desktopContent .teamTemplates .row button { height: 30px; padding-inline: 6px; border-radius: var(--win-item-radius); }
-.desktopContent .teamTemplates .row button:enabled:hover { background: var(--hover); }
 
 /* Keep the upstream disclosure, totals and order. The list scrolls inside a bounded area. */
 .desktopContent .teamPanel {
@@ -239,12 +219,8 @@
   & .channelName { justify-self: end; max-width: 100%; color: var(--sub); }
   & .teamMember small { color: var(--sub); font-variant-numeric: tabular-nums; }
   & [data-phase=failed] { color: var(--win-error); }
-  & [data-phase=waiting], & [data-phase=plan] { color: light-dark(#99500c, #ffbc76); }
+  & [data-phase=waiting] { color: light-dark(#99500c, #ffbc76); }
   & [data-phase=running] { color: var(--blue); }
-  & .teamAdd { gap: 6px; }
-  & .teamForm { flex-wrap: wrap; gap: 8px; }
-  & .teamForm select { max-width: 45%; }
-  & .teamForm input { min-width: 120px; border: 1px solid var(--line); }
   & .teamEntry { user-select: text; }
   @container (max-width: 560px) {
     & .teamMember { grid-template-columns: auto minmax(0,1fr) auto; gap: 2px 8px; }

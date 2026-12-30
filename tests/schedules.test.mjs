@@ -162,9 +162,6 @@ test('manual report preserves pause, continues only the originally scheduled age
   assert.equal(await run(friday), '1')
   const task = state.tasks[0]
   assert.equal(task.workflow.codexMode, 'read-only')
-  assert.equal(task.workflow.autoCI, false)
-  assert.equal(task.workflow.testCommand, '')
-  assert.equal(task.workflow.setupCommand, '')
   assert.equal(task.scheduleId, id)
   assert.equal(item.next, 0)
   await assert.rejects(run(friday + 1), /尚未结束/)
@@ -209,7 +206,7 @@ test('a removed project cannot start or continue a schedule, and late dispatch c
 
 test('schedules fall back to new sessions after losing a non-resumable link or changing permissions', async () => {
   const { runSchedule } = await import('../build/schedules.js')
-  for (const reason of ['disconnected', 'broader mode', 'test enabled', 'archived', 'setup command']) {
+  for (const reason of ['disconnected', 'broader mode', 'archived']) {
     const { state, engine, id } = setup()
     state.agents.push({ id: 'codex' })
     editSchedule(state, { ...settings, id, agent: 'codex', continueLast: true, readOnly: true }, friday)
@@ -221,8 +218,6 @@ test('schedules fall back to new sessions after losing a non-resumable link or c
       archived: reason === 'archived',
     })
     engine.hasLiveSession = () => false
-    if (reason === 'test enabled') first.workflow.testCommand = 'npm test'
-    if (reason === 'setup command') first.workflow.setupCommand = 'npm ci'
     assert.equal(await runSchedule(engine, id, friday + 1), '2', reason)
     assert.equal(state.tasks[1].workflow.codexMode, 'read-only')
   }
@@ -249,7 +244,6 @@ test('scheduled reports prefer declared planning mode and never reuse a broadene
   })
   const project = await e.command('add', { path: dir })
   const agent = e.state.agents.at(-1).id
-  await e.command('workflow', { project, workflow: { executor: agent, model: 'missing-model', testCommand: 'bad' } })
   const id = await e.command('schedule', { ...settings, project, agent, readOnly: true, continueLast: true })
   const run = async () => {
     await e.command('schedule', { id, action: 'run' })
@@ -257,12 +251,10 @@ test('scheduled reports prefer declared planning mode and never reuse a broadene
     const task = e.state.tasks[0]
     assert.equal(task.phase, 'review', task.error)
     assert.equal(task.scheduleMode, 'plan')
-    assert.equal(task.testRun, undefined)
     return task
   }
   const first = await run()
   assert.equal(first.model, '6.3 Astra')
-  assert.ok(first.messages.some(m => m.role === 'system' && m.text.includes('missing-model')))
   const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(calls.map(c => c.method), ['session/new', 'session/set_config_option', 'session/prompt'])
   assert.match(calls[0].params.systemPrompt.content[0].text, /scheduled report is read-only/)

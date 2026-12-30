@@ -78,16 +78,6 @@
   margin-bottom: 12px;
 }
 .newChat .composer > .row { flex-wrap: wrap; }
-.newChat .inline {
-  gap: 6px;
-  padding: 4px;
-  cursor: pointer;
-  color: var(--grey);
-}
-.newChat input[role="switch"] {
-  width: 30px;
-  height: 18px;
-}
 .newChat .aselect {
   min-width: 0;
   max-width: 160px;

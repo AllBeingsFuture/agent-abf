@@ -268,7 +268,7 @@ test('waking an idle parent during a nested follow-up waits for a shared worker 
   assert.equal(leaf.phase, 'running')
 })
 
-test('automatic chats use the host tools without the legacy consent plan or JSON marker', async ctx => {
+test('new chats ignore stale orchestration options and never enable team tools', async ctx => {
   const dir = mkdtempSync(join(tmpdir(), 'abf-v2-chat-'))
   const log = join(dir, 'requests')
   const e = new Engine(dir, offline(dir, ['--record', log, 'modern']), process.execPath, () => {})
@@ -278,15 +278,17 @@ test('automatic chats use the host tools without the legacy consent plan or JSON
     e.db.close()
     await removeOffline(dir)
   })
-  const id = await e.command('chat', { agent: 'codex', auto: true, text: 'question' })
+  const id = await e.command('chat', { agent: 'codex', auto: true, manual: true, workerChannel: 'stale', text: 'question' })
   await until(() => !e.jobs.size)
-  const lead = e.task(id)
-  assert.equal(lead.agentPath, '/root')
-  assert.equal(lead.phase, 'review', lead.error)
-  const logText = readFileSync(log, 'utf8')
-  assert.match(logText, /Proactive multi-agent delegation is active/)
-  assert.doesNotMatch(logText, /ABF_AUTO_/)
-  assert.equal(lead.messages.at(-1).text, 'local result')
+  const chat = e.task(id)
+  assert.equal(chat.phase, 'review', chat.error)
+  assert.equal(chat.auto, undefined)
+  assert.equal(chat.manual, undefined)
+  assert.equal(chat.agentPath, undefined)
+  assert.equal(chat.workflow.workerChannel, undefined)
+  assert.equal(e.links.get(id)?.team, undefined)
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /Proactive multi-agent delegation is active|ABF_AUTO_/)
+  assert.equal(chat.messages.at(-1).text, 'local result')
 })
 
 test('manual worker stop wakes a parent already waiting for the next result', { timeout: 10000 }, async ctx => {

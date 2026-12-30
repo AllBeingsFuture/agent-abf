@@ -40,38 +40,31 @@ test('full Codex forks inherit the source session once and resume their own thre
   assert.doesNotMatch(requests(log).at(-1).params.prompt[0].text, /hold-test/)
 })
 
-for (const manual of [false, true]) {
-  test(`failed image copy rolls back the entire ${manual ? 'plan' : 'native fork'} and permits a retry`, { timeout: 15000 }, async ctx => {
-    const image = { preview: 'data:image/jpeg;base64,/9j/AA==', data: '/9j/AA==' }
-    const { e, lead, call } = await fixture(ctx, manual ? { manual, text: 'plan' } : {}, adapter)
-    // The offline adapter immediately finishes image prompts. Add the originals once the lead is ready.
-    lead.pendingImages = lead.messages[0].images = e.attachments.store(lead.id, [image, image])
-    if (manual) {
-      lead.phase = 'plan'
-      lead.steps = ['first', 'second'].map(title => ({ title, brief: 'inspect', agent: 'codex' }))
-    }
-    const launch = () => manual ? e.command('launch', { id: lead.id }, true)
-      : call('spawn_agent', { task_name: 'first', message: 'inspect' })
-    const count = () => e.db.prepare('SELECT COUNT(*) AS n FROM attachments').get().n
-    const last = e.state.lastSeq
-    assert.equal(count(), 2)
-    e.db.exec(`CREATE TEMP TRIGGER fail_image BEFORE INSERT ON attachments
-      WHEN (SELECT COUNT(*) FROM attachments) = ${manual ? 5 : 3}
-      BEGIN SELECT RAISE(ABORT, 'image copy failed'); END`)
-    await assert.rejects(launch(), /image copy failed/)
-    e.pump()
-    assert.equal(count(), 2)
-    assert.equal(e.state.lastSeq, last)
-    assert.deepEqual(e.state.tasks.map(t => t.id), [lead.id])
-    assert.equal(e.pendingForks.size, 0)
-    assert.equal(lead.teamLog, undefined)
-    e.db.exec('DROP TRIGGER fail_image')
-    await launch()
-    assert.equal(count(), manual ? 6 : 4)
-    assert.equal(e.state.tasks.length, manual ? 3 : 2)
-    assert.equal(e.state.tasks.at(-2).seq, last + 1)
-  })
-}
+test('failed image copy rolls back a native fork and permits a retry', { timeout: 15000 }, async ctx => {
+  const image = { preview: 'data:image/jpeg;base64,/9j/AA==', data: '/9j/AA==' }
+  const { e, lead, call } = await fixture(ctx, {}, adapter)
+  // The offline adapter immediately finishes image prompts. Add the originals once the lead is ready.
+  lead.pendingImages = lead.messages[0].images = e.attachments.store(lead.id, [image, image])
+  const launch = () => call('spawn_agent', { task_name: 'first', message: 'inspect' })
+  const count = () => e.db.prepare('SELECT COUNT(*) AS n FROM attachments').get().n
+  const last = e.state.lastSeq
+  assert.equal(count(), 2)
+  e.db.exec(`CREATE TEMP TRIGGER fail_image BEFORE INSERT ON attachments
+    WHEN (SELECT COUNT(*) FROM attachments) = 3
+    BEGIN SELECT RAISE(ABORT, 'image copy failed'); END`)
+  await assert.rejects(launch(), /image copy failed/)
+  e.pump()
+  assert.equal(count(), 2)
+  assert.equal(e.state.lastSeq, last)
+  assert.deepEqual(e.state.tasks.map(t => t.id), [lead.id])
+  assert.equal(e.pendingForks.size, 0)
+  assert.equal(lead.teamLog, undefined)
+  e.db.exec('DROP TRIGGER fail_image')
+  await launch()
+  assert.equal(count(), 4)
+  assert.equal(e.state.tasks.length, 2)
+  assert.equal(e.state.tasks.at(-2).seq, last + 1)
+})
 
 test('a different channel receives visible context without opening the source session', { timeout: 12000 }, async ctx => {
   const { e, call, find, log } = await fixture(ctx, {}, async init => {

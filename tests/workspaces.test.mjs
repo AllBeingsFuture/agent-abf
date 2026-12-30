@@ -25,7 +25,7 @@ async function setup(ctx, prefix = 'abf-start-') {
   await run('config', 'commit.gpgSign', 'false')
   await run('commit', '-m', 'init', '--allow-empty')
   await run('switch', '-c', 'feature/一')
-  writeFileSync(join(path, 'setup.cjs'), "require('node:fs').appendFileSync('marker', 'ready')")
+  writeFileSync(join(path, 'feature.txt'), 'feature')
   await run('add', '.')
   await run('commit', '-m', 'feature')
   const head = await run('rev-parse', 'HEAD')
@@ -40,9 +40,7 @@ async function setup(ctx, prefix = 'abf-start-') {
   const project = await e.command('add', { path })
   const turns = []
   e.connect = async t => ({ async send(text) {
-    const marker = join(t.cwd, 'marker')
-    turns.push({ id: t.id, role: t.role, text, model: t.model, instructions: e.sessionInstructions(t),
-      ready: existsSync(marker) && readFileSync(marker, 'utf8') })
+    turns.push({ id: t.id, text })
     t.messages.push({ role: 'agent', text: 'ok' })
   } })
   const call = (op, d) => e.command(op, { project, ...d }, true)
@@ -85,66 +83,15 @@ test('a failed checkout retries the owned branch and ignores inherited repositor
   }
 })
 
-test('offline npm setup and test work in a checkout with spaces and Unicode', async ctx => {
-  const { path, create, settle, turns } = await setup(ctx, 'abf-中文 项目-')
-  const manifest = { name: 'local-fixture', version: '1.0.0' }
-  writeFileSync(join(path, 'package.json'), JSON.stringify({ ...manifest, scripts: { test: 'node --version' } }))
-  writeFileSync(join(path, 'package-lock.json'), JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { '': manifest } }))
-  await git(path, 'add', '.')
-  await git(path, 'commit', '-qm', 'offline npm project')
-  for (const npm of process.platform === 'win32' ? ['npm', 'npm.cmd'] : ['npm']) {
-    const task = await create({ setupCommand: npm + ' ci --offline --no-audit', testCommand: npm + ' test --offline' })
-    await settle()
-    assert.match(task.cwd, /中文 项目/)
-    assert.equal(task.setupRun.status, 'passed', task.setupRun.output)
-    assert.equal(task.testRun.status, 'passed', task.testRun.output)
-    assert.equal(turns.filter(turn => turn.id === task.id).length, 1)
-  }
-  const failed = await create({ testCommand: 'npm run missing-script --offline' })
-  await settle()
-  assert.equal(failed.testRun.status, 'failed')
-  assert.match(failed.testRun.output, /missing-script/)
-})
-
-test('failed process starts leave setup editable and local tests settled', async ctx => {
-  const { create, settle, call, turns } = await setup(ctx)
-  const bad = process.platform === 'win32' ? 'unsupported.cmd' : 'missing-abf-executable'
-  const task = await create({ setupCommand: bad, testCommand: 'missing-abf-executable' })
-  await settle()
-  assert.equal(task.setupRun.status, 'failed')
-  assert.match(task.setupRun.output, /EINVAL|ENOENT/)
-  assert.equal(turns.length, 0)
-  await call('setupSettings', { id: task.id, setupCommand: 'node --version' })
-  await call('send', { id: task.id, text: 'retry' })
-  await settle()
-  assert.equal(task.setupRun.status, 'passed')
-  assert.equal(task.testRun.status, 'failed')
-  assert.match(task.testRun.output, /ENOENT/)
-  assert.equal(task.phase, 'review')
-})
-
-test('stopping setup keeps the queued desktop follow-up and cancels the command', async ctx => {
-  const { create, settle, call, turns } = await setup(ctx)
-  const task = await create({ setupCommand: 'node -e "setInterval(() => {}, 1000)"' })
-  await until(() => task.setupRun?.status === 'running')
-  await call('send', { id: task.id, text: '补充要求', quotes: ['引用'] })
-  await call('stop', { id: task.id })
-  await settle()
-  assert.equal(task.setupRun.status, 'cancelled')
-  assert.equal(turns.length, 0)
-  assert.deepEqual(task.messages.find(m => m.draftText === '补充要求').quotes, ['引用'])
-})
-
-test('a blank task opens its checkout and waits for the first message before setup and execution', async ctx => {
+test('a blank task opens its checkout and waits for the first message before execution', async ctx => {
   const { call, create, settle, turns, head } = await setup(ctx)
-  const task = await create({ baseBranch: 'feature/一', setupCommand: 'node setup.cjs' }, { text: ' \n ' })
+  const task = await create({ baseBranch: 'feature/一' }, { text: ' \n ' })
   const { id, cwd } = task
   assert.equal(task.phase, 'ready')
   assert.ok(task.title)
   assert.equal(task.start, head)
   assert.equal(await git(cwd, 'branch', '--show-current'), task.branch)
   assert.deepEqual(task.messages, [])
-  assert.equal(task.setupRun, undefined)
   assert.equal(turns.length, 0)
   await assert.rejects(call('send', { id, text: ' ' }), /请输入消息/)
   await call('send', { id, text: '  检查布局  ' })
@@ -152,13 +99,12 @@ test('a blank task opens its checkout and waits for the first message before set
   assert.equal(task.cwd, cwd)
   assert.equal(task.title, '检查布局')
   assert.equal(task.phase, 'review')
-  assert.deepEqual(turns.map(t => [t.text, t.ready]), [['检查布局', 'ready']])
+  assert.deepEqual(turns.map(t => t.text), ['检查布局'])
 })
 
-test('a blank team keeps its template and custom title through restart until the first request', async ctx => {
+test('a blank task keeps its custom title through restart', async ctx => {
   const { e, call, create } = await setup(ctx)
-  const template = [{ title: 'A', agent: 'codex', brief: 'Review' }]
-  const { id } = await create({}, { team: true, text: '', template, manual: true })
+  const { id } = await create({}, { text: '' })
   await call('session', { id, action: 'rename', title: '自定义名称' })
   e.shutdown()
   const next = new Engine(e.dir, e.root, e.host, () => {})
@@ -166,11 +112,8 @@ test('a blank team keeps its template and custom title through restart until the
     const task = next.task(id)
     assert.equal(task.phase, 'ready')
     assert.equal(next.state.tasks.length, 1)
-    await next.command('send', { id, text: 'Check layout' })
-    assert.equal(task.phase, 'plan')
     assert.equal(task.title, '自定义名称')
-    assert.match(task.steps[0].brief, /^Review\nOriginal request\nCheck layout$/)
-    assert.equal(next.state.tasks.length, 1)
+    assert.equal(next.jobs.size, 0)
   } finally {
     next.shutdown()
     next.db.close()
@@ -200,28 +143,26 @@ test('a blank task can release its archived checkout and reopen it on the first 
   await settle()
   assert.equal(await git(cwd, 'branch', '--show-current'), branch)
   assert.equal(turns.length, 1)
-  assert.match(turns[0].text, /ABF_AUTO_.*First request$/s)
+  assert.ok(turns[0].text.endsWith('First request'))
 })
 
-test('local branch selection is literal, persists as a default and can be reset per task', async ctx => {
+test('local branch selection is literal and scoped to one task', async ctx => {
   const { e, call, head, project, create, settle, path } = await setup(ctx)
   const branches = await call('localBranches')
   assert.equal(branches.find(b => b.name === 'feature/一').head, head)
   assert.equal(branches.find(b => b.current).name, 'main')
   for (const bad of ['unknown', 'main~1', '--help', 'main^{commit}', 42]) {
     await assert.rejects(create({ baseBranch: bad }))
-    await assert.rejects(call('workflow', { workflow: { baseBranch: bad } }))
   }
   assert.equal(e.state.tasks.length, 0)
-  await call('workflow', { workflow: { baseBranch: 'feature/一' } })
-  const a = await create({})
+  const a = await create({ baseBranch: 'feature/一' })
   const b = await create({ baseBranch: '' })
   await settle()
   assert.equal(a.start, head)
   assert.equal(a.base, 'feature/一')
   assert.equal(b.base, 'main')
   assert.equal(await git(path, 'branch', '--show-current'), 'main')
-  assert.equal(e.project(project).workflow.baseBranch, 'feature/一')
+  assert.equal(e.project(project).workflow, undefined)
 })
 
 test('starting branches follow session archive and restore within each project', async ctx => {
@@ -242,69 +183,6 @@ test('starting branches follow session archive and restore within each project',
     await call('session', { action: 'restore', id: task.id })
     assert.deepEqual(await names(), before)
   }
-})
-
-test('initialize each team workspace once and isolate role instructions and models', async ctx => {
-  const { e, call, create, settle, turns, head } = await setup(ctx)
-  const workflow = {
-    baseBranch: 'feature/一', setupCommand: 'node setup.cjs', rules: 'Common',
-    plannerRules: 'Lead only', workerRules: 'Worker only',
-    plannerModel: 'Planner', maxFixes: 0,
-  }
-  await call('workflow', { workflow })
-  const lead = await create({}, { team: true, template: [
-    { title: 'a', agent: 'codex', brief: 'work' }, { title: 'b', agent: 'claude', brief: 'work' },
-  ] })
-  await settle()
-  assert.equal(lead.phase, 'done')
-  assert.deepEqual(turns.filter(v => v.role === 'worker').map(v => v.ready), ['ready', 'ready'])
-  for (const turn of turns) {
-    assert.match(turn.instructions, /Common/)
-    const expected = { worker: 'Worker', lead: 'Lead' }[turn.role]
-    assert.deepEqual(turn.instructions.match(/(?:Worker|Lead) only/g), [expected + ' only'])
-    if (turn.role !== 'worker') {
-      assert.equal(turn.ready, false)
-      assert.equal(turn.model, 'Planner')
-    }
-  }
-  const children = e.state.tasks.filter(t => t.parent === lead.id)
-  assert.equal(lead.steps, undefined)
-  assert.equal(children.length, 2)
-  for (const child of children) {
-    assert.equal(child.start, head)
-    assert.deepEqual(child.setupRun, { status: 'passed' })
-  }
-  const [a] = children
-  await call('send', { id: a.id, text: 'next' })
-  await settle()
-  assert.equal(turns.at(-1).id, a.id)
-  assert.equal(turns.at(-1).ready, 'ready')
-  assert.equal(e.state.tasks.length, 3)
-})
-
-test('invalid setup rejected, errors block ACP, editing or skipping allows a new instruction', async ctx => {
-  const { call, create, settle, turns } = await setup(ctx)
-  for (const bad of [{ setupCommand: 'touch X; false' }, { workerRules: 5 }, { plannerModel: true }])
-    await assert.rejects(create(bad))
-  const task = await create({ setupCommand: 'node -e "console.error(123);process.exit(3)"' })
-  await settle()
-  assert.equal(task.phase, 'failed')
-  assert.equal(turns.length, 0)
-  assert.match(task.setupRun.output, /退出码 3.*123/s)
-  await call('setupSettings', { id: task.id, setupCommand: 'node --version' })
-  await call('send', { id: task.id, text: 'new instruction' })
-  await settle()
-  assert.equal(task.setupRun.status, 'passed')
-  assert.equal(turns.length, 1)
-  await assert.rejects(call('setupSettings', { id: task.id, setupCommand: '' }))
-  const other = await create({ setupCommand: 'node -e "process.exit(3)"' })
-  await settle()
-  assert.equal(other.setupRun.status, 'failed')
-  await call('setupSettings', { id: other.id, setupCommand: '' })
-  await call('send', { id: other.id, text: 'new instruction' })
-  await settle()
-  assert.equal(other.phase, 'review')
-  assert.equal(turns.length, 2)
 })
 
 test('archived workspace scan preserves locked, dirty, dependent and unmerged worktrees and rechecks the selection', async ctx => {
@@ -348,7 +226,7 @@ test('archived workspace scan preserves locked, dirty, dependent and unmerged wo
 
 test('archived cleanup refreshes stale PRs without launching work and rechecks reopened PRs', async ctx => {
   const { e, call, create, settle, turns } = await setup(ctx)
-  const task = await create({ autoCI: true, autoFeedback: true })
+  const task = await create({})
   await settle()
   const { id, cwd } = task
   const pr = { url: 'https://github.com/team/app/pull/9', number: 9, state: 'OPEN',
@@ -394,9 +272,9 @@ test('cleanup excludes ignored and index-hidden files and a running side chat', 
   writeFileSync(join(task.cwd, 'local.log'), 'keep')
   assert.match(await reason(), /忽略/)
   rmSync(join(task.cwd, 'local.log'))
-  await git(task.cwd, 'update-index', '--assume-unchanged', 'setup.cjs')
+  await git(task.cwd, 'update-index', '--assume-unchanged', 'feature.txt')
   assert.match(await reason(), /跳过检查/)
-  await git(task.cwd, 'update-index', '--no-assume-unchanged', 'setup.cjs')
+  await git(task.cwd, 'update-index', '--no-assume-unchanged', 'feature.txt')
   await assert.rejects(call('sidechat', { id, action: 'send', text: 'hold-test' }), /不可用/)
   await call('session', { action: 'restore', id })
   await call('sidechat', { id, agent: e.state.agents.at(-1).id, action: 'send', text: 'hold-test' })

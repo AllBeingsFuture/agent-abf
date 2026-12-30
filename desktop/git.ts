@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import type { Project, Task, Pull } from './shared.js'
 import { macPath } from './acp.js'
-import { actionJob } from './githubTypes.js'
 import { workspaceEnv } from './workspaceEnv.js'
 
 const exec = promisify(execFile)
@@ -78,7 +77,7 @@ async function addTree(path: string, ...args: string[]) {
 export function taskBranch(t: Task, prefix: 'abf' | 'relay' = 'abf') {
   return prefix + '/' + t.seq + '-' + t.id.slice(0, 6)
 }
-export async function workspace(t: Task, p: Project, dir: string, previous?: Task, onBranch?: () => void) {
+export async function workspace(t: Task, p: Project, dir: string, onBranch?: () => void) {
   if (t.cwd) {
     if (!existsSync(t.cwd)) throw Error('工作目录不存在，请恢复目录后重试。')
     if (t.branch && (await git(t.cwd, 'branch', '--show-current')) !== t.branch)
@@ -101,9 +100,7 @@ export async function workspace(t: Task, p: Project, dir: string, previous?: Tas
   const branch = taskBranch(t)
   mkdirSync(join(dir, 'trees', p.id), { recursive: true })
   if (!t.checkoutPending) {
-    if (previous?.cwd && (await git(previous.cwd, 'status', '--porcelain')))
-      throw Error('前置任务仍有未提交改动。提交后请重试。')
-    t.base = previous?.branch || t.workflow?.baseBranch || p.base
+    t.base = t.workflow?.baseBranch || p.base
     t.start = t.github?.sha || t.forkOf?.head || t.teamBase || await localHead(p, t.base)
     // Record ownership only after exclusive creation. A failed checkout must
     // neither strand this branch nor cause us to adopt a pre-existing branch.
@@ -149,28 +146,13 @@ export async function pull(t: Task): Promise<Pull> {
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(data.url)
   if (!match || t.pr?.url !== data.url)
     throw Error('不支持的 PR 地址')
-  let threads = []
-  if (data.state === 'OPEN' && !t.archived && !t.folded && t.workflow?.autoFeedback) {
-    const query = `query ($owner:String!, $repo:String!, $number:Int!) {
-      repository(owner:$owner, name:$repo) { pullRequest(number:$number) {
-        headRefOid reviewThreads(last:50) { nodes {
-          isResolved isOutdated path line comments(first:1) { nodes { body } }
-        } }
-      } }
-    }`
-    const result = await cmd(t.cwd, 'gh', 'api', 'graphql', '--hostname', 'github.com', '-f', 'query=' + query,
-      '-f', 'owner=' + match[1], '-f', 'repo=' + match[2], '-F', 'number=' + match[3])
-      .then(raw => JSON.parse(raw)?.data?.repository?.pullRequest).catch(() => null)
-    if (result?.headRefOid === data.headRefOid) threads = result?.reviewThreads?.nodes || []
-  }
-  return pullStatus(data, threads)
+  return pullStatus(data)
 }
 
 export function pullStatus(data: any, threads: any[] = []): Pull {
-  const repo = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/\d+$/.exec(data.url)?.[1]
   const checks = (data.statusCheckRollup || []).map((c: any) => {
     const state = c.conclusion || c.state || c.status
-    return { state, text: (c.name || c.context) + ' · ' + state, job: repo && actionJob(repo, c.detailsUrl) }
+    return { state, text: (c.name || c.context) + ' · ' + state }
   })
   const failed = checks.filter((c: any) =>
     ['ERROR', 'FAILURE', 'FAILED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(c.state))
@@ -191,7 +173,6 @@ export function pullStatus(data: any, threads: any[] = []): Pull {
     checks: checks.map((c: any) => c.text).join('\n').slice(0, 12000) || '暂无检查',
     ci: !checks.length ? 'none' : failed.length ? 'failed' : passed ? 'passed' : 'pending',
     failures: failed.map((c: any) => c.text).join('\n').slice(0, 2000),
-    failedJob: failed.find((c: any) => c.job)?.job,
     feedback: feedback.join('\n').slice(0, 5000),
     mergeable: data.mergeable,
     mergeStateStatus: data.mergeStateStatus,
