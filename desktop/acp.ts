@@ -96,6 +96,7 @@ export class Link {
     codexMode: import('./permissions.js').CodexMode = 'workspace-write',
     compact?: LiveCompactSettings,
     channel?: ChannelConnection,
+    taskId?: string,
   ) {
     this.provider = agent.id
     const gemini = agent.id === 'gemini' && !!hooks.team
@@ -150,6 +151,8 @@ export class Link {
         this.compact = prepareCompact(host, env, compact, cwd)
         if (this.compact.config) env.CODEX_CONFIG = this.compact.config
       }
+    } else if (agent.id === 'claude' && compact?.enabled && taskId) {
+      this.compact = prepareCompact(host, env, compact, cwd, taskId)
     }
     const cleanup = gemini && geminiWorkerSettings(env)
     const script = gemini && file?.endsWith('.js')
@@ -256,11 +259,13 @@ export class Link {
       await this.team.start()
       if (this.provider !== 'codex') mcpServers.push(this.team.spec())
     }
+    const compact = this.compact?.claude
     const p = {
       cwd, mcpServers,
-      ...(this.team && this.provider === 'claude' && { _meta: { claudeCode: { options: {
-        disallowedTools: ['Agent', 'Task', 'TeamCreate', 'TeamDelete', 'SendMessage'],
-        allowedTools: ['mcp__abf_team__*'],
+      ...((this.team || compact) && this.provider === 'claude' && { _meta: { claudeCode: { options: {
+        ...(this.team && { disallowedTools: ['Agent', 'Task', 'TeamCreate', 'TeamDelete', 'SendMessage'] }),
+        ...(compact && { settings: compact.settings }),
+        allowedTools: [...(this.team ? ['mcp__abf_team__*'] : []), ...(compact ? ['mcp__live_compact__live_compact_context'] : [])],
       } } } }),
       ...(instructions && this.supportsSystemPrompt ? {
         systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: instructions }] },

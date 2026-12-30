@@ -21,7 +21,7 @@ const sections = {
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '归档管理 聊天 自动删除 保留时间 恢复' },
   extensions: { group: '集成', name: '技能与 MCP', icon: Blocks, keywords: '全局配置 项目配置 项目技能 全局技能 Skills' },
   memory: { group: '集成', name: 'MemPalace 记忆', icon: Brain, keywords: '记忆宫殿 长期记忆 记忆库 检索 本地 语义搜索 项目 知识图谱 日记 批量挖掘 分布式协作 快照 时间线' },
-  compact: { group: '集成', name: '上下文压缩', icon: Minimize2, keywords: 'Codex Live Compact codex-live-compact 归档 回读 Token' },
+  compact: { group: '集成', name: '上下文压缩', icon: Minimize2, keywords: 'Codex Claude Code Live Compact codex-live-compact 归档 回读 Token' },
 }
 
 type Props = {

@@ -13,7 +13,7 @@ import { AgentActivity, updateToolEdits } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
-import { canWakeWorker, chatMode, defaultTaskMode, initialCodexMode, isCodexMode, readMode, readOnlyTeam, supportsCodexModeSwitch, withinCodexMode, type CodexMode } from './permissions.js'
+import { canWakeWorker, chatMode, defaultTaskMode, initialCodexMode, isClaudeMode, isCodexMode, readMode, readOnlyTeam, supportsModeSwitch, withinCodexMode, type CodexMode } from './permissions.js'
 import { roster, teamPrompt, outgoing, parsePlan, validateSteps, assignment, boundedReport, teamResults } from './team.js'
 import { Attachments } from './attachments.js'
 import { Drafts } from './drafts.js'
@@ -384,7 +384,15 @@ export class Engine {
       throw error
     }
   }
-  async connect(t: Task, configuring = false) {
+  private async setPermission(t: Task, link: Link, value: string) {
+    const mode = t.controls?.find(c => c.kind === 'mode')
+    const expected = mode && value === 'read-only' ? readMode(mode) ?? value : value
+    if (!mode?.options.some(o => o.id === expected)) throw Error('此权限模式已不可用。')
+    if (mode.value !== expected) Object.assign(t, await link.setControl(mode, expected))
+    if (!t.controls?.some(c => c.kind === 'mode' && c.value === expected))
+      throw Error((t.agent === 'claude' ? 'Claude' : 'Codex') + ' 未确认权限切换，请检查当前权限。')
+  }
+  async connect(t: Task, configuring: boolean | 'switchMode' = false) {
     if ((t.agentPath || t.auto) && (configuring || !t.parent)) {
       await this.agentLimits.refresh()
       if (this.quitting || t.archived || (!configuring && !active(t.phase))) throw Error('已取消')
@@ -508,7 +516,7 @@ export class Engine {
             const old = t.messages.findLast(m => m.role === 'tool' && m.key === key)
             const message: Task['messages'][number] = old ?? { key, role: 'tool', text: '' }
             const split = message.text.lastIndexOf(' · ')
-            const title = u.title && link.compact?.home
+            const title = u.title && t.agent === 'codex' && link.compact?.home
               ? compactTitle(this.host, link.compact.home, link.session, u.title)
               : u.title || message.text.slice(0, split) || '工具'
             const status = u.status
@@ -558,6 +566,7 @@ export class Engine {
       requestedMode,
       this.state.liveCompact,
       t.agent === 'codex' ? this.codexChannel(t) : undefined,
+      t.id,
     )
     this.links.set(t.id, link)
     if (timeline) {
@@ -577,6 +586,12 @@ export class Engine {
     }
     const requested = t.spawnSettings
     const wanted = requested?.model ?? t.model
+    // Claude can leave full access during a turn (for example, when entering
+    // plan mode). Never reinstate a stale full-access choice on reconnect.
+    if (t.session && t.claudeMode === 'bypassPermissions') {
+      const last = t.controls?.find(c => c.kind === 'mode')?.value
+      t.claudeMode = isClaudeMode(last) ? last : undefined
+    }
     const newChat = !t.session && !t.controls && independentTask(t)
     const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
       : t.controls?.filter(c => c.kind === 'reasoning')
@@ -588,8 +603,9 @@ export class Engine {
     this.sentContext.set(link, { policy, memories: new Set(), reports: new WeakSet() })
     Object.assign(t, info)
     t.liveCompact = link.compact && compactStatus(link.compact, link.session)
-    if (link.compact?.home && link.session && !t.compactSessions?.includes(link.session))
-      (t.compactSessions ??= []).push(link.session)
+    const archiveId = link.compact?.claude?.id ?? link.session
+    if (link.compact?.home && archiveId && !t.compactSessions?.includes(archiveId))
+      (t.compactSessions ??= []).push(archiveId)
     t.supportsResume = link.load
     const offered = (id?: string) => info.models.find(m => m.id === id)?.id
     let model = offered(wanted)
@@ -625,6 +641,10 @@ export class Engine {
       }
     }
     await this.confirmCodexMode(t, link, requestedMode, !!mode || info.controls.some(c => c.kind === 'mode'))
+    if (configuring !== 'switchMode' && t.agent === 'claude' && supportsModeSwitch(t) && t.claudeMode) {
+      try { await this.setPermission(t, link, t.claudeMode) }
+      catch (error) { this.release(t.id); throw error }
+    }
     if (t.scheduleId) t.scheduleMode ??= t.controls?.find(c => c.kind === 'mode')?.value ?? ''
     if (link.forked) {
       // Discard fallback data only after confirming the fork's model and permissions.
@@ -1686,8 +1706,7 @@ export class Engine {
     const remaining = this.state.tasks.filter(t => !removing.has(t))
     // Older records only have the current Codex session. A channel switch can
     // leave several underlying sessions attached to a single conversation.
-    const sessions = (t: Task) => t.agent === 'codex'
-      ? [...(t.compactSessions ?? []), ...(t.session ? [t.session] : [])] : []
+    const sessions = (t: Task) => [...(t.compactSessions ?? []), ...(t.agent === 'codex' && t.session ? [t.session] : [])]
     const retained = new Set(remaining.flatMap(sessions))
     const lastSeq = this.state.lastSeq ?? this.state.tasks[0].seq
     this.db.exec('BEGIN')
@@ -1908,6 +1927,8 @@ export class Engine {
       return id
     }
     if (op === 'chat') {
+      if (d.claudeMode !== undefined && (!desktop || d.agent !== 'claude' || !isClaudeMode(d.claudeMode)))
+        throw Error('Claude 权限模式无效。')
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       if (!text) throw Error('请输入消息。')
@@ -1916,6 +1937,7 @@ export class Engine {
         channel: d.agent === 'codex' ? this.channels.selection(d.channel) : undefined,
         workerChannel: d.auto ? this.channels.selection(d.workerChannel) : undefined,
       })
+      chat.claudeMode = d.claudeMode
       if (d.auto) {
         chat.auto = {}
         chat.manual = !!d.manual
@@ -2044,6 +2066,8 @@ export class Engine {
       }
       const leadOnly = d.team && !d.auto
       const agent = (d.team || d.auto ? workflow.planner : workflow.executor) || d.agent
+      if (d.claudeMode !== undefined && (!desktop || agent !== 'claude' || leadOnly || d.github || !isClaudeMode(d.claudeMode)))
+        throw Error('Claude 权限模式无效。')
       if (d.auto && agent === 'codex' && workflow.codexMode === 'read-only' && workflow.executor && workflow.executor !== 'codex') {
         workflow.executor = 'codex'
         workflow.model = undefined
@@ -2063,6 +2087,7 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       const t = this.create(p.id, agent, d.title || '', text, leadOnly ? 'lead' : 'worker', workflow)
+      t.claudeMode = d.claudeMode
       if (d.auto) {
         t.auto = {}
         t.model = workflow.plannerModel
@@ -2259,17 +2284,14 @@ export class Engine {
           t.contextUsage = t.turnUsage = undefined
         } else throw Error('仅支持切换 Codex 渠道。')
       } else if (desktop && op === 'chatMode') {
-        if (!supportsCodexModeSwitch(t) || t.phase === 'plan' || !isCodexMode(d.mode))
+        const valid = t.agent === 'claude' ? isClaudeMode(d.mode) || (!t.session && d.mode === undefined) : isCodexMode(d.mode)
+        if (!supportsModeSwitch(t) || t.phase === 'plan' || !valid)
           throw Error('当前会话无法使用此权限模式。')
         if (t.auto && !this.teamReady(t)) throw Error('成员正在执行任务，请稍后再切换权限。')
         if (t.session) {
           try {
-            const link = await this.connect(t, true)
-            const mode = t.controls?.find(c => c.kind === 'mode')
-            const expected = mode && d.mode === 'read-only' ? readMode(mode) ?? d.mode : d.mode
-            Object.assign(t, await link.setControl(mode, expected))
-            if (!t.controls?.some(c => c.kind === 'mode' && c.value === expected))
-              throw Error('Codex 未确认权限切换，请检查当前权限。')
+            const link = await this.connect(t, 'switchMode')
+            await this.setPermission(t, link, d.mode)
           } catch (error) {
             // Do not reuse a connection whose effective permissions are uncertain.
             this.release(t.id)
@@ -2279,7 +2301,8 @@ export class Engine {
           // An interrupted first connection or a detached session starts fresh on send.
           t.controls = t.controls?.filter(c => c.kind !== 'mode')
         }
-        t.workflow = { ...t.workflow, codexMode: d.mode }
+        if (t.agent === 'claude') t.claudeMode = d.mode
+        else t.workflow = { ...t.workflow, codexMode: d.mode }
       } else if (op === 'model' || op === 'config' || op === 'loadControls') {
         if (op === 'loadControls' && (t.controls != null || !t.session || t.agent !== 'codex')) return
         if (op === 'model' && !t.models?.some((m) => m.id === d.model))

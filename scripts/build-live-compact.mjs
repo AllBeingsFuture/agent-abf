@@ -11,6 +11,14 @@ await build({
   plugins: [{
     name: 'compact-storage',
     setup(builder) {
+      // Claude does not send Codex turn metadata. A bound server must never
+      // accept a different archive id from the model or a client request.
+      builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]mcp-server\.js$/ }, async ({ path }) => {
+        const source = await readFile(path, 'utf8')
+        const lookup = 'const id = meta?.threadId ||'
+        if (!source.includes(lookup)) throw Error('Review Live Compact MCP session binding.')
+        return { contents: source.replace(lookup, 'const id = process.argv[4] || meta?.threadId ||') }
+      })
       // Validate the original bytes directly instead of allocating another
       // full-size buffer to round-trip the decoded log back to UTF-8.
       builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]ingress\.js$/ }, async ({ path }) => {

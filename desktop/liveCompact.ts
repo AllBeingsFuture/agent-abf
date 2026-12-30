@@ -12,9 +12,9 @@ const hookFile = fileURLToPath(new URL('./liveCompactHook.js', import.meta.url))
 const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostModelRequest', 'PreCompact', 'PostCompact']
 const windows = process.platform === 'win32'
 
-export function compactCommand(host: string, file: string, home: string, operation: 'hook' | 'run', id: string, command?: string) {
+export function compactCommand(host: string, file: string, home: string, operation: 'hook' | 'run' | 'claude', id: string, command?: string) {
   const args = [host, file, home, operation, id]
-  if (command !== undefined) args.push(windows ? Buffer.from(command).toString('base64') : command)
+  if (command !== undefined) args.push(windows && operation === 'run' ? Buffer.from(command).toString('base64') : command)
   if (!windows) return ['/usr/bin/env', 'ELECTRON_RUN_AS_NODE=1', ...args]
     .map(value => "'" + value.replaceAll("'", "'\\''") + "'").join(' ')
   // Use PowerShell literals only for fixed arguments. Pass arbitrary command
@@ -87,9 +87,25 @@ export async function cleanupCompact(host: string, home: string, ids: string[]):
   return JSON.parse((await worker).stdout)
 }
 
-export function prepareCompact(host: string, env: NodeJS.ProcessEnv, settings: LiveCompactSettings, cwd?: string) {
+export function prepareCompact(host: string, env: NodeJS.ProcessEnv, settings: LiveCompactSettings, cwd?: string, claudeTaskId?: string) {
   const home = compactHome(env)
   if (!isAbsolute(home)) return { unavailable: 'Live Compact 需要绝对路径的 CODEX_HOME。' } as const
+  const { preset } = compactSettings(settings)
+  const server = {
+    name: 'live_compact', command: host, args: [hookFile, home, 'mcp'],
+    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, { name: 'PENRO_PRESET', value: preset }],
+  }
+  if (claudeTaskId) {
+    // Claude's MCP calls have no Codex threadId. Bind both processes to this
+    // conversation before session/new, and use the same key on session/load.
+    const id = session('claude-' + claudeTaskId)
+    server.args.push(id)
+    const command = compactCommand(host, hookFile, home, 'claude', preset, id)
+    const hooks = [{ type: 'command', command, timeout: 30 }]
+    return { home, server, claude: { id, settings: { hooks: {
+      UserPromptSubmit: [{ hooks }], PostToolUse: [{ matcher: '^Bash$|^mcp__', hooks }],
+    } } } }
+  }
   try {
     const overrides: Config = JSON.parse(env.CODEX_CONFIG || '{}')
     const configs = [configFile(home), overrides]
@@ -100,12 +116,7 @@ export function prepareCompact(host: string, env: NodeJS.ProcessEnv, settings: L
         configs.some(c => events.some(name => c.hooks?.[name])))
       return { unavailable: '已保留现有 Codex Hook 配置，未加载内置 Live Compact。' } as const
 
-    const { preset } = compactSettings(settings)
     const command = compactCommand(host, hookFile, home, 'hook', preset)
-    const server = {
-      name: 'live_compact', command: host, args: [hookFile, home, 'mcp'],
-      env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, { name: 'PENRO_PRESET', value: preset }],
-    }
     return { home, server, config: JSON.stringify({ ...overrides, hooks: compactHooks(command) }) }
   } catch {
     return { unavailable: '无法读取 Codex 配置，未加载内置 Live Compact。' } as const
@@ -119,7 +130,7 @@ export type CompactRuntime = ReturnType<typeof prepareCompact>
 export function compactStatus(runtime: CompactRuntime, id: string): LiveCompactStatus {
   if (runtime.unavailable !== undefined) return { unavailable: runtime.unavailable }
   try {
-    const file = join(runtime.home, 'live-compact', 'state', session(id) + '.json')
+    const file = join(runtime.home, 'live-compact', 'state', session(runtime.claude?.id ?? id) + '.json')
     const data = JSON.parse(readFile(file, 1024 ** 2).toString())
     const count = (n: number) => Number.isSafeInteger(n) && n > 0 ? n : 0
     const rawBytes = count(data.raw), inlineBytes = count(data.inline)
@@ -137,7 +148,7 @@ export function compactStatus(runtime: CompactRuntime, id: string): LiveCompactS
 export async function freezeCompact(host: string, runtime: CompactRuntime, id: string, frozen: boolean) {
   if (!runtime.home || typeof frozen !== 'boolean') throw Error('无法更改 Live Compact 状态。')
   // Session writes may wait on the upstream vault lock. Keep them off the main thread.
-  await promisify(execFile)(host, [hookFile, runtime.home, 'freeze', session(id), String(frozen)], {
+  await promisify(execFile)(host, [hookFile, runtime.home, 'freeze', session(runtime.claude?.id ?? id), String(frozen)], {
     env: { ELECTRON_RUN_AS_NODE: '1' }, timeout: 8000,
   }).catch(() => { throw Error('无法更改 Live Compact 状态，请稍后重试。') })
 }

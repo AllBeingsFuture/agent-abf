@@ -1129,7 +1129,7 @@ pre,
   color: var(--grey);
   font: inherit;
 }
-.composer .chatMode[data-mode='agent-full-access'] { color: var(--red); }
+.composer .chatMode:is([data-mode='agent-full-access'], [data-mode='bypassPermissions']) { color: var(--red); }
 .composer .chatMode:enabled:hover { background: var(--hover); }
 .composer .chatMode:disabled { cursor: default; opacity: .65; }
 .usageBar {
