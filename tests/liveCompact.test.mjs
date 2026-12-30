@@ -6,6 +6,7 @@ import test from 'node:test'
 import { Engine } from '../build/engine.js'
 import { compactStatus, compactTitle, freezeCompact, prepareCompact } from '../build/liveCompact.js'
 import { recoverCompactLocks } from '../build/liveCompactLocks.js'
+import { archive } from '../build/liveCompactRuntime.js'
 import { removeCompactSessions } from '../build/liveCompactStorage.js'
 import { compactBudget } from '../build/shared.js'
 import { offline, removeOffline } from './offline.mjs'
@@ -259,6 +260,67 @@ test('long output becomes a preview with session-scoped search and exact line re
   assert.ok(before().hookSpecificOutput.updatedInput)
   assert.equal(compactStatus(runtime, 'test').recalls, 2)
   assert.ok(!existsSync(join(home, 'config.toml')))
+})
+
+test('standard previews medium commands, preserves diagnostics and adapts after a reread', ctx => {
+  const { home, runtime, hook, recall } = fixture(ctx)
+  hook('PostModelRequest', { token_usage: { input_tokens: 97700 }, model_context_window: 380000 })
+  const rows = Array.from({ length: 105 }, (_, i) => 'ok ' + (i + 1) + ' - output case ' + i + ' passed in 200 ms')
+  rows[45] = rows[46] = 'Error: retrying step 4'
+  rows[61] = '检查失败，正在重试'
+  const text = rows.join('\n') + '\n'
+  assert.ok(Buffer.byteLength(text) < 5200)
+  writeFileSync(join(home, 'output.log'), text)
+  const command = windows ? "[Console]::Write([IO.File]::ReadAllText('output.log'))" : 'cat output.log'
+  const run = () => {
+    const change = hook('PreToolUse', { tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command } })
+    return execute(change.hookSpecificOutput?.updatedInput?.command ?? command, { cwd: home, encoding: 'utf8' })
+  }
+  const preview = run()
+  assert.ok(Buffer.byteLength(preview) < Buffer.byteLength(text) / 3)
+  assert.ok(preview.startsWith(rows[0]) && preview.includes(rows.at(-1)))
+  assert.match(preview, /\[L46\] Error: retrying step 4/)
+  assert.equal(preview.match(/retrying step 4/g).length, 1)
+  assert.match(preview, /\[L62\] 检查失败，正在重试/)
+  assert.match(preview, /\[exit code 0\]/)
+  assert.equal(preview.match(/ingress:/g).length, 1)
+  const target = preview.match(/\[shadow:(ingress:[a-f0-9]+)\]/)[1]
+  assert.deepEqual(recall({ action: 'read', target: target + '#L52' }).lines, [{ line: 52, text: rows[51] }])
+  assert.equal(run(), text)
+  assert.equal(compactStatus(runtime, 'test').archived, 1)
+})
+
+test('compact previews bound UTF-8 edges, retain JSON structure and collapse duplicate output', ctx => {
+  const { home, recall } = fixture(ctx)
+  const json = JSON.stringify({ start: '开始', data: '🔍文件'.repeat(1200), end: '结束' })
+  const result = archive(home, 'test', Buffer.from(json), { code: 0, stderr: 'build warning' })
+  assert.match(result.sample, /JSON keys start, data, end/)
+  assert.match(result.sample, /开始[\s\S]*结束/)
+  assert.doesNotMatch(result.sample, /\uFFFD/)
+  assert.ok(result.sample.isWellFormed())
+  assert.match(result.sample, /\[stderr\]\nbuild warning/)
+  assert.ok(Buffer.byteLength(result.sample) < 1800)
+  assert.equal(recall({ action: 'read', target: result.target }).lines[0].text, json)
+  const log = 'scanning project files...\n'.repeat(300)
+  const preview = archive(home, 'test', Buffer.from(log)).sample
+  assert.match(preview, /\[×24\] scanning project files/)
+  assert.match(preview, /L25-L276/)
+  assert.ok(Buffer.byteLength(preview) < 300)
+})
+
+test('the lower estimate excludes failed commands, MCP backups, binary data and other presets', ctx => {
+  const { home, runtime, hook } = fixture(ctx)
+  const medium = Buffer.from('sample record\n'.repeat(300))
+  assert.equal(archive(home, 'test', medium, { code: 1 }), undefined)
+  assert.equal(archive(home, 'test', medium, { failed: true }), undefined)
+  for (const byte of [0, 255]) assert.equal(archive(home, 'test', Buffer.concat([medium, Buffer.from([byte])])), undefined)
+  assert.deepEqual(hook('PostToolUse', { tool_name: 'mcp__example__read', tool_response: { text: medium.toString() } }), {})
+  assert.equal(compactStatus(runtime, 'test').archived, 0)
+  for (const preset of ['paper-v1', 'experimental']) {
+    const config = fixture(ctx, { ...enabled, preset })
+    config.hook('UserPromptSubmit')
+    assert.equal(archive(config.home, 'test', medium), undefined)
+  }
 })
 
 test('Claude replaces only long Bash output and binds recall and pause to the chat across provider session IDs', async ctx => {

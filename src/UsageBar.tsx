@@ -1,7 +1,7 @@
 import { Activity, Database } from 'lucide-react'
 import type { Task } from '../desktop/shared'
 import { isWindows } from './platform'
-import { LiveCompactUsage, compactSavings } from './LiveCompact'
+import { LiveCompactUsage, compactSavings, savingsHint } from './LiveCompact'
 
 const tokenCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
@@ -58,7 +58,7 @@ export function UsageBar({ t, call }: { t: Task; call: (op: string, data: unknow
       </dl>
       {compact && <><strong>工具输出压缩</strong><dl>
         {compact.frozen && <><dt>状态</dt><dd>已暂停</dd></>}
-        {saved && <><dt title="按原文与预览的字节差估算累计减少的输入量，实际上下文占用和费用以模型为准">累计预计节省</dt><dd>{saved}</dd></>}
+        {saved && <><dt title={savingsHint}>累计预计节省</dt><dd>{saved}</dd></>}
         <dt>已归档</dt><dd>{compact.archived} 次</dd>
         {compactSavings(compact) && <><dt>归档输出缩减</dt><dd>{compactSavings(compact)}</dd></>}
         <dt>回读</dt><dd>{compact.recalls} 次</dd>
