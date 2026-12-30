@@ -1504,20 +1504,18 @@ function App() {
   const [page, setPage] = useState('chat')
   const [selected, select] = useState(localStorage.project || '')
   const [task, setTask] = useState('')
+  const [projectListCollapsed, setProjectListCollapsed] = useState(() => localStorage.projectListCollapsed === 'true')
+  useEffect(() => { localStorage.projectListCollapsed = String(projectListCollapsed) }, [projectListCollapsed])
   const [expandedProjects, setExpandedProjects] = useState(() => new Set(Object.keys(localStorage)
     .filter(key => key.startsWith(projectExpansionKey) && localStorage.getItem(key) === 'true')
     .map(key => key.slice(projectExpansionKey.length))))
-  function expandProjects(ids: string[], expanded: boolean) {
-    for (const id of ids) {
-      if (expanded) localStorage.setItem(projectExpansionKey + id, 'true')
-      else localStorage.removeItem(projectExpansionKey + id)
-    }
+  function expandProject(id: string, expanded: boolean) {
+    if (expanded) localStorage.setItem(projectExpansionKey + id, 'true')
+    else localStorage.removeItem(projectExpansionKey + id)
     setExpandedProjects(previous => {
       const next = new Set(previous)
-      for (const id of ids) {
-        if (expanded) next.add(id)
-        else next.delete(id)
-      }
+      if (expanded) next.add(id)
+      else next.delete(id)
       return next
     })
   }
@@ -1593,7 +1591,10 @@ function App() {
   // Reveal the destination on navigation, not on updates to the current task.
   const currentProject = selectedTask?.project
   useEffect(() => {
-    if (currentProject && currentProject !== 'chat') expandProjects([currentProject], true)
+    if (currentProject && currentProject !== 'chat') {
+      setProjectListCollapsed(false)
+      expandProject(currentProject, true)
+    }
   }, [currentProject, selectedTask?.id])
   // A plain restore should leave the user where they are. Only restore-and-open reselects the task.
   useEffect(() => { if (closed) setTask('') }, [closed])
@@ -1613,7 +1614,10 @@ function App() {
   }
   async function add() {
     const id = await call('add')
-    if (id && !modal) choose(id)
+    if (id && !modal) {
+      setProjectListCollapsed(false)
+      choose(id)
+    }
     return id
   }
   const side = [
@@ -1642,7 +1646,6 @@ function App() {
   </DesktopFrame>
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
-  const anyExpanded = visibleProjects.some(p => expandedProjects.has(p.id))
   const hiddenProjects = projects.filter(p => p.hidden)
   return (
     <DesktopFrame modal={!!modal} collapsed={collapsed} toggle={toggleSidebar}><div className="shell">
@@ -1665,20 +1668,20 @@ function App() {
           ))}
         </nav>
         <div className="sidetitle">
-          <button className="toggleProjects" aria-expanded={anyExpanded} disabled={!visibleProjects.length}
-            title={anyExpanded ? '收起全部项目' : '展开全部项目'}
-            onClick={() => expandProjects(visibleProjects.map(p => p.id), !anyExpanded)}>项目</button>
+          <button className="toggleProjects" aria-expanded={!projectListCollapsed} disabled={!projects.length}
+            title={projectListCollapsed ? '展开项目列表' : '收起项目列表'}
+            onClick={() => setProjectListCollapsed(!projectListCollapsed)}>项目</button>
           <button title="打开项目" aria-label="打开项目" onClick={add}>
             {isWindows || projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
           </button>
         </div>
         <nav className="projects">
-          {visibleProjects.map(p => (
+          {!projectListCollapsed && visibleProjects.map(p => (
             <SidebarProject
               key={p.id}
               project={p}
               expanded={expandedProjects.has(p.id)}
-              expand={value => expandProjects([p.id], value)}
+              expand={value => expandProject(p.id, value)}
               active={selectedTask ? selectedTask.project === p.id : page === 'github' && p === project}
               tasks={byProject.get(p.id) ?? []}
               archiveCount={counts.get(p.id) ?? 0}
@@ -1689,7 +1692,7 @@ function App() {
               open={open}
             />
           ))}
-          {hiddenProjects.length > 0 && (
+          {!projectListCollapsed && hiddenProjects.length > 0 && (
             <details className="hiddenProjects">
               <summary>已隐藏的项目{metaGap}{hiddenProjects.length}</summary>
               {hiddenProjects.map(p => (
@@ -1703,8 +1706,7 @@ function App() {
           {chats.some(t => !t.folded) && (
             <div>
               <div className="row chatLabel"><span className="spacer">独立聊天</span>
-                {counts.has('chat') && <button title="独立聊天的已归档会话" aria-label={`独立聊天的已归档会话，共 ${counts.get('chat')} 条`}
-                  onClick={() => showArchive('chat')}><Archive />{counts.get('chat')}</button>}
+                <button title="新聊天" aria-label="新建独立聊天" onClick={() => nav('chat')}><SquarePen /></button>
               </div>
               <SidebarSessions tasks={chats} current={selectedTask?.id} open={open} chat />
             </div>

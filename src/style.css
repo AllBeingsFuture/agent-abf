@@ -240,7 +240,13 @@ em {
   font-size: 12px;
   color: inherit;
 }
-.sidetitle { padding-left: 0; }
+.sidetitle {
+  padding: 0;
+  gap: 0;
+  border-radius: 7px;
+  transition: background 0.14s;
+}
+.sidetitle button { padding: 0 10px; }
 .sidetitle .toggleProjects {
   flex: 1;
   justify-content: flex-start;
@@ -248,11 +254,9 @@ em {
 }
 .sidetitle button:enabled:hover, .sidebar .chatLabel button:hover {
   color: var(--blue);
-  background: var(--hover);
 }
-.sidebar .chatLabel svg {
-  width: 15px;
-  height: 15px;
+.sidetitle:hover, .sidebar .chatLabel button:hover {
+  background: var(--hover);
 }
 .projects {
   display: flex;
@@ -386,7 +390,6 @@ em {
   margin-top: 16px;
 }
 nav.foot > button {
-  justify-self: start;
   background: transparent;
 }
 @media (max-height: 800px) {
