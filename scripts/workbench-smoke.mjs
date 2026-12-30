@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launch, waitForPhase } from './desktop-fixture.mjs'
+import { launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'abf-workbench-'))
 const app = await launch(dir)
@@ -41,8 +41,22 @@ try {
   const t = (await call('state')).tasks.find(t => t.id === task)
   assert.equal(t.phase, 'review')
   assert.equal((await call('state')).tasks.find(t => t.id === second).phase, 'review')
-  await page.locator('.projectName').getByText('数据服务').click()
+  await openProjectSession(page, '数据服务', t.title)
   await page.locator('.messages').waitFor()
+  const folder = page.locator('.projectName', { hasText: '数据服务' })
+  await folder.locator('svg').first().click()
+  assert.equal(await folder.getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('.sidebarSession').getByText(t.title).count(), 0)
+  await folder.getByText('数据服务').click()
+  assert.equal(await folder.getAttribute('aria-expanded'), 'true')
+  await page.locator('.sidebarSession').getByText(t.title).waitFor()
+  const allProjects = page.locator('.sidetitle').getByRole('button', { name: '项目', exact: true })
+  await allProjects.click()
+  assert.equal(await page.locator('.projectGroup .sidebarSession').count(), 0)
+  assert.ok(await page.locator('.sessionTitle', { hasText: t.title }).isVisible())
+  await allProjects.click()
+  assert.equal(await page.locator('.projectGroup .sidebarSession').count(), 2)
+  await page.locator('.projectName').getByText('移动端').hover()
   await page.getByLabel('管理项目 移动端').click()
   await page.locator('.projectMenu:popover-open').getByText('新建任务').click()
   assert.equal(await page.locator('.taskForm select').first().inputValue(), other)
@@ -93,7 +107,7 @@ try {
   assert.equal((await call('state')).tasks.find(v => v.id === task).messages.length, t.messages.length)
   const savedDraft = await draft.inputValue()
   await page.reload()
-  await page.locator('.projectName').getByText('数据服务').click()
+  await openProjectSession(page, '数据服务', t.title)
   await draft.waitFor()
   assert.equal(await draft.inputValue(), savedDraft)
   mkdirSync(join(t.cwd, '.agents/skills/inspect'), { recursive: true })
@@ -164,7 +178,7 @@ try {
     assert.equal(await page.locator('.agentPlan .in_progress').count(), 0)
   } else await page.locator('.agentPlan summary').getByText('运行检查').waitFor()
   await page.locator('.detailhead').waitFor()
-  await page.locator('.projectName').getByText('移动端').click()
+  await openProjectSession(page, '移动端', '核对登录流程')
   await page.locator('.sessionTitle', { hasText: '核对登录流程' }).waitFor()
   await page.getByRole('button', { name: '设置', exact: true }).click()
   assert.deepEqual(errors, [])

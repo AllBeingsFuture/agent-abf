@@ -1,4 +1,4 @@
-import { addFolder, launch, waitForPhase } from './desktop-fixture.mjs'
+import { addFolder, launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -62,7 +62,7 @@ try {
   const project = await addFolder(app, page, dir)
   const task = await call('create', { project, agent: 'codex', text: 'question-test' })
   const activeTask = async () => (await call('state')).tasks.find(t => t.id === task)
-  await page.locator('.projectName').click()
+  await openProjectSession(page, 'sample', 'question-test')
   const input = page.locator('.composer textarea')
   await page.getByLabel('Agent 提问', { exact: true }).waitFor()
   assert.equal(await page.locator('.thinking').count(), 0)

@@ -42,7 +42,9 @@
   border-radius: 7px;
 }
 :is(.replyActions, .userActions) > button:is(:hover, :focus-visible) { color: var(--text); background: var(--hover); }
-.replyActions time { margin-left: 6px; font-size: 12px; color: var(--sub); }
+:is(.replyActions, .userActions) time { font-size: 12px; color: var(--sub); white-space: nowrap; }
+.replyActions time { margin-left: 6px; }
+.userActions time { margin-right: 6px; }
 :is(.replyActions, .userActions) .actionMenu {
   position-try-fallbacks: flip-block;
   position-visibility: anchors-visible;

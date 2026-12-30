@@ -1,7 +1,6 @@
 import { drafts } from './prompts'
 import { TeamTemplates } from './TeamTemplates'
 import { ChannelFields, ChannelSelect } from './Channels'
-import { GroupDialog } from './ProjectGroups'
 import { SideChat } from './SideChat'
 import { AutomationSettings } from './Automation'
 import { BranchPicker, RoleDefaults, SetupStatus } from './Workflow'
@@ -27,7 +26,7 @@ import { AgentHints, AgentProgress, useCommandMenu } from './AgentUpdates'
 import { useReferenceMenu } from './References'
 import { Sessions, recentFirst } from './Sessions'
 import { Fork } from './Fork'
-import { BrowserCompletions, CompletionTime, conversationTurns, ModelStatus, turnActivity, turnPrefix, TurnFiles, TurnWork } from './TurnWork'
+import { BrowserCompletions, conversationTurns, MessageTime, ModelStatus, turnActivity, turnPrefix, TurnFiles, TurnWork } from './TurnWork'
 import { ToolGroup } from './ToolGroup'
 import { UsageBar } from './UsageBar'
 import { browserReply } from '../desktop/browserCompletion'
@@ -44,7 +43,6 @@ import {
   ArrowUp,
   Bot,
   Brain,
-  Boxes,
   Check,
   Copy,
   Quote,
@@ -70,7 +68,7 @@ import {
   Paperclip,
   Lightbulb,
   FileText,
-  Settings2,
+  Settings as SettingsIcon,
   SquarePen,
   Monitor,
   Package,
@@ -97,7 +95,7 @@ import { QuoteDraft, SelectionMenu, SentQuotes, type QuoteAction } from './Quote
 import './style.css'
 import './windows-conversation.css'
 import { DesktopFrame } from './DesktopFrame'
-import { composing, fileManager, isWindows, metaGap } from './platform'
+import { composing, fileManager, isMac, isWindows, metaGap } from './platform'
 declare global {
   interface Window {
     relay: Bridge
@@ -744,7 +742,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
               {memory && <button onClick={() => remember(reply)}><Brain />{saveLabel}</button>}
               {fork && <button onClick={() => fork(index)}><GitFork />从这条回复分支</button>}
             </ActionMenu>
-            {finished != null && <CompletionTime at={finished} />}
+            {finished != null && <MessageTime at={finished} />}
           </div>}
         </div>)
       } else {
@@ -757,14 +755,16 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
           continue
         }
         const point = rewind && t.rewindPoints?.find(p => p.index === i)
+        const sentAt = m.sentAt ?? m.turn?.started
         rows.push(
           <div key={i} className="userTurn">
             <SentQuotes quotes={m.quotes} />
             {bubble}
-            {(m.text || point) && <div className="userActions">
+            {(m.text || point || sentAt != null) && <div className="userActions">
               {m.memorySaved && <span className="memoryReceipt" role="status">
                 <Check size={13} />{memoryReceipt(m.memorySaved.scope, m.memorySaved.duplicate)}
               </span>}
+              {sentAt != null && <MessageTime at={sentAt} />}
               {m.text && <CopyMessage text={m.text} label="消息" />}
               {memory && m.text && <button title={saveLabel} onClick={() => remember(m.text)}><Brain size={13} /></button>}
               {rewind && point && <ActionMenu label="更多消息操作" trigger={<Ellipsis size={16} />}>
@@ -1316,11 +1316,12 @@ function SessionGroup({ task, members, current, row }: {
   </>
 }
 
-function SidebarSessions({ tasks, current, open, chat }: {
+function SidebarSessions({ tasks, current, open, chat, create }: {
   tasks: Task[]
   current?: string
   open: (task: Task) => void
   chat?: boolean
+  create?: () => void
 }) {
   const [renaming, rename] = useState('')
   const selectedRow = useRef<HTMLButtonElement>(null)
@@ -1366,9 +1367,10 @@ function SidebarSessions({ tasks, current, open, chat }: {
       </div>
     )
   }
-  return groups.length ? <div className="recent">{groups.map(({ task, members }) =>
+  if (!groups.length) return create ? <button className="projectStart" onClick={create}><Plus />新建任务</button> : null
+  return <div className="recent">{groups.map(({ task, members }) =>
     members.length ? <SessionGroup key={task.id} task={task} members={members} current={current} row={row} />
-      : row(task))}</div> : null
+      : row(task))}</div>
 }
 
 function SessionMenu({ task, memberCount, rename }: { task: Task; memberCount?: number; rename: () => void }) {
@@ -1403,8 +1405,10 @@ function SessionMenu({ task, memberCount, rename }: { task: Task; memberCount?: 
   </>
 }
 
+const projectExpansionKey = 'projectExpanded.'
+
 function SidebarProject({
-  project, active, tasks, selectedTask, choose, open, create, archiveCount, showArchive,
+  project, active, tasks, selectedTask, expanded, expand, choose, open, create, archiveCount, showArchive,
 }: {
   archiveCount: number
   showArchive: () => void
@@ -1412,28 +1416,21 @@ function SidebarProject({
   active: boolean
   tasks: Task[]
   selectedTask?: Task
+  expanded: boolean
+  expand: (value: boolean) => void
   choose: (id: string) => void
   open: (task: Task) => void
   create: () => void
 }) {
-  const key = 'projectExpanded.' + project.id
-  const [expanded, setExpanded] = useState(() => localStorage.getItem(key) === 'true')
   const [editing, edit] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const current = selectedTask?.project === project.id ? selectedTask.id : undefined
-  function expand(value: boolean) {
-    localStorage.setItem(key, String(value))
-    setExpanded(value)
-  }
-  useEffect(() => {
-    if (current) expand(true)
-  }, [current])
   async function manage(action: string, name?: string) {
     menu.current?.hidePopover()
     if (!await call('manageProject', { id: project.id, action, name })) return
     edit(false)
     if (action === 'remove') {
-      localStorage.removeItem(key)
+      expand(false)
       if (active) choose('')
       toast('项目已移除，会话已归档，本地文件已保留。')
     }
@@ -1441,13 +1438,6 @@ function SidebarProject({
   return (
     <div className="projectGroup">
       <div className={active && (!current || !expanded) ? 'project selected' : 'project'}>
-        <button className="projectToggle"
-          aria-expanded={expanded}
-          aria-label={(expanded ? '收起' : '展开') + project.name + '的会话'}
-          onClick={() => expand(!expanded)}>
-          {expanded ? <FolderOpen /> : <Folder />}
-          {expanded ? <ChevronDown /> : <ChevronRight />}
-        </button>
         {editing ? (
           <form className="renameProject" onSubmit={e => {
             e.preventDefault()
@@ -1461,16 +1451,19 @@ function SidebarProject({
             <button type="button" title="取消重命名" onClick={() => edit(false)}><X /></button>
           </form>
         ) : <>
-          <button className="projectName" onClick={() => choose(project.id)}
+          <button className="projectName" aria-expanded={expanded} onClick={() => expand(!expanded)}
             title={project.name + '\n' + project.path}>
+            {expanded ? <FolderOpen /> : <Folder />}
             <span>{project.name}</span>
-            {project.pinned && <SessionPin size={12} />}
+            {project.pinned && <SessionPin className="sessionPin" />}
+            {!expanded && tasks.some(t => t.phase === 'waiting')
+              ? <em title="等待回答">{tasks.filter(t => t.phase === 'waiting').length}</em>
+              : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
           </button>
-          {!expanded && tasks.some(t => t.phase === 'waiting')
-            ? <em title="等待回答">{tasks.filter(t => t.phase === 'waiting').length}</em>
-            : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
-          {isWindows && <button className="projectCreate" title={'新建任务 ' + project.name}
-            aria-label={'新建任务 ' + project.name} onClick={create}><Plus size={15}/></button>}
+          <button className="projectArchive" aria-label={project.name + '的已归档会话'}
+            title={`已归档会话（${archiveCount}）`} onClick={showArchive}>
+            <Archive />
+          </button>
           <button className="projectMore" aria-label={'管理项目 ' + project.name}
             title="管理项目" popoverTarget={'project-' + project.id}
             onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
@@ -1486,25 +1479,24 @@ function SidebarProject({
             <button onClick={() => { menu.current?.hidePopover(); edit(true) }}>
               <Pencil />重命名
             </button>
-            {archiveCount > 0 && <button onClick={() => { menu.current?.hidePopover(); showArchive() }}>
-              <Archive />已归档会话<em>{archiveCount}</em>
-            </button>}
             <button onClick={() => manage('hide')}><EyeOff />从侧栏隐藏</button>
             <button title="停止任务并归档所有会话，保留本地文件" onClick={() => manage('remove')}>
               <FolderMinus />移除项目
             </button>
           </div>
+          {isWindows && <button className="projectCreate" title={'新建任务 ' + project.name}
+            aria-label={'新建任务 ' + project.name} onClick={create}><Plus size={15}/></button>}
         </>}
       </div>
       {expanded && (
-        <SidebarSessions tasks={tasks} current={current} open={open} />
+        <SidebarSessions tasks={tasks} current={current} open={open} create={create} />
       )}
     </div>
   )
 }
 
 function App() {
-  const [collapsed, collapse] = useState(() => isWindows && localStorage.sidebarCollapsed === 'true')
+  const [collapsed, collapse] = useState(() => (isMac || isWindows) && localStorage.sidebarCollapsed === 'true')
   function toggleSidebar() {
     localStorage.sidebarCollapsed = String(!collapsed)
     collapse(!collapsed)
@@ -1512,8 +1504,23 @@ function App() {
   const [page, setPage] = useState('chat')
   const [selected, select] = useState(localStorage.project || '')
   const [task, setTask] = useState('')
-  const [groupId, selectGroup] = useState('')
-  const [groupDialog, editGroup] = useState<'new' | 'edit'>()
+  const [expandedProjects, setExpandedProjects] = useState(() => new Set(Object.keys(localStorage)
+    .filter(key => key.startsWith(projectExpansionKey) && localStorage.getItem(key) === 'true')
+    .map(key => key.slice(projectExpansionKey.length))))
+  function expandProjects(ids: string[], expanded: boolean) {
+    for (const id of ids) {
+      if (expanded) localStorage.setItem(projectExpansionKey + id, 'true')
+      else localStorage.removeItem(projectExpansionKey + id)
+    }
+    setExpandedProjects(previous => {
+      const next = new Set(previous)
+      for (const id of ids) {
+        if (expanded) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
   useEffect(() => { localStorage.project = selected }, [selected])
   const [settings, showSettings] = useState(false)
   const { state, toast: notice } = store()
@@ -1567,7 +1574,6 @@ function App() {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
   const projects = state.projects.filter(p => !p.removed)
-  const group = state.projectGroups?.find(g => g.id === groupId)
   const project = projects.find(p => p.id === selected) || projects.find(p => !p.hidden) || projects[0]
   const counts = new Map<string, number>()
   const byProject = new Map<string, Task[]>()
@@ -1584,20 +1590,19 @@ function App() {
   const current = state.tasks.find(t => t.id === task)
   const closed = current?.archived || current?.folded
   const selectedTask = closed ? undefined : current
+  // Reveal the destination on navigation, not on updates to the current task.
+  const currentProject = selectedTask?.project
+  useEffect(() => {
+    if (currentProject && currentProject !== 'chat') expandProjects([currentProject], true)
+  }, [currentProject, selectedTask?.id])
   // A plain restore should leave the user where they are. Only restore-and-open reselects the task.
   useEffect(() => { if (closed) setTask('') }, [closed])
-  function filterProjects(id: string) {
-    selectGroup(id)
-    const ids = store.getState().state.projectGroups?.find(g => g.id === id)?.projects
-    if (ids && !ids.includes(selected)) select(ids.find(key => projects.some(p => p.id === key)) ?? '')
-  }
   function nav(page: string) {
     setPage(page)
     setTask('')
   }
   function choose(id: string, session?: string) {
     select(id)
-    if (group && !group.projects.includes(id)) selectGroup('')
     const next = session || sessionGroups(store.getState().state.tasks.filter(t => t.project === id))[0]?.task.id
     if (id && !next) {
       show({ project: id })
@@ -1637,9 +1642,10 @@ function App() {
   </DesktopFrame>
   const visibleProjects: State['projects'] = projects
     .filter(p => !p.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
+  const anyExpanded = visibleProjects.some(p => expandedProjects.has(p.id))
   const hiddenProjects = projects.filter(p => p.hidden)
   return (
-    <DesktopFrame modal={!!modal || !!groupDialog} collapsed={collapsed} toggle={toggleSidebar}><div className="shell">
+    <DesktopFrame modal={!!modal} collapsed={collapsed} toggle={toggleSidebar}><div className="shell">
       <div className="sidebar" hidden={collapsed} inert={!!modal || collapsed}>
         <div className="traffic drag" />
         {!isWindows && <div className="brand">
@@ -1659,23 +1665,20 @@ function App() {
           ))}
         </nav>
         <div className="sidetitle">
-          {state.projectGroups?.length ? <select aria-label="项目组" value={group?.id || ''} onChange={e => filterProjects(e.target.value)}>
-            <option value="">全部项目</option>
-            {state.projectGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select> : '项目'}
-          <span className="spacer" />
-          {group && <button title="编辑项目组" onClick={() => editGroup('edit')}><Pencil size={14} /></button>}
-          {projects.filter(p => p.base).length >= 2 &&
-            <button title="新建项目组" onClick={() => editGroup('new')}><Boxes size={15} /></button>}
+          <button className="toggleProjects" aria-expanded={anyExpanded} disabled={!visibleProjects.length}
+            title={anyExpanded ? '收起全部项目' : '展开全部项目'}
+            onClick={() => expandProjects(visibleProjects.map(p => p.id), !anyExpanded)}>项目</button>
           <button title="打开项目" aria-label="打开项目" onClick={add}>
             {isWindows || projects.length ? <Plus size={16} /> : <><FolderPlus size={15} />打开项目</>}
           </button>
         </div>
         <nav className="projects">
-          {visibleProjects.filter(p => !group || group.projects.includes(p.id)).map((p) => (
+          {visibleProjects.map(p => (
             <SidebarProject
               key={p.id}
               project={p}
+              expanded={expandedProjects.has(p.id)}
+              expand={value => expandProjects([p.id], value)}
               active={selectedTask ? selectedTask.project === p.id : page === 'github' && p === project}
               tasks={byProject.get(p.id) ?? []}
               archiveCount={counts.get(p.id) ?? 0}
@@ -1713,9 +1716,8 @@ function App() {
             close={() => archiveDialog.current?.close()} />}
         </dialog>
         <nav className="foot">
-          <button onClick={() => showSettings(true)}>
-            <Settings2 />
-            设置
+          <button aria-label="设置" title="设置" onClick={() => showSettings(true)}>
+            <SettingsIcon />
           </button>
         </nav>
       </div>
@@ -1737,8 +1739,6 @@ function App() {
           <Schedules state={state} call={call} open={open} />
         )}
       </main>
-      {groupDialog && <GroupDialog projects={projects} group={groupDialog === 'edit' ? group : undefined}
-        scope={project?.id} select={filterProjects} close={() => editGroup(undefined)} />}
       {modal && (
         <NewTask
           current={modal.project}

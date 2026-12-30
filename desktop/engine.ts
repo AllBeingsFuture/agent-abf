@@ -7,7 +7,6 @@ import { PromptBudget } from './promptContext.js'
 import { MemPalace } from './memPalace.js'
 import { ResourceUpdater } from './resourceUpdates.js'
 import { enhancementSource } from './enhancementResources.js'
-import { projectGroup } from './projectGroups.js'
 import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
 import { AgentActivity, updateToolEdits } from './activity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
@@ -280,10 +279,11 @@ export class Engine {
     const owner = this.project(project)
     if (!(agentPath && agent === 'gemini')) this.agent(agent)
     const seq = (batch?.at(-1)?.seq ?? this.state.lastSeq ?? this.state.tasks[0]?.seq ?? 0) + 1
+    const now = Date.now()
     const t: Task = {
       id: randomUUID(),
       archived: owner.removed || undefined,
-      archivedAt: owner.removed ? Date.now() : undefined,
+      archivedAt: owner.removed ? now : undefined,
       seq,
       agentPath,
       project,
@@ -295,8 +295,8 @@ export class Engine {
         : !workflow?.executor || workflow.executor === agent ? workflow?.model : undefined,
       phase: text ? (owner.removed ? 'paused' : 'queued') : 'ready',
       pending: text,
-      updated: Date.now(),
-      messages: text ? [{ role: 'user', text }] : [],
+      updated: now,
+      messages: text ? [{ role: 'user', text, sentAt: now }] : [],
       questions: [],
       cwd: '',
       branch: '',
@@ -1541,7 +1541,10 @@ export class Engine {
     if (images.length && this.links.get(t.id)?.supportsImages === false && t.session)
       throw Error('当前 Agent 不支持图片。')
     validateQuotes(d.quotes)
-    const item: UserMessage = { ...(d.quotes?.length && { quotes: d.quotes }), role: 'user', text, images: this.attachments.store(t.id, images) }
+    const item: UserMessage = {
+      role: 'user', text, sentAt: Date.now(), images: this.attachments.store(t.id, images),
+      ...(d.quotes?.length && { quotes: d.quotes }),
+    }
     if (!desktop && d.mobileLimit) item.mobileLimit = d.mobileLimit
     if (t.phase === 'running') {
       const queued = desktop ? { ...item, draftText: d.text ?? '' } : { ...item, remote: true }
@@ -1798,7 +1801,6 @@ export class Engine {
       this.save()
       return id ?? true
     }
-    if (desktop && op === 'projectGroup') return projectGroup(this, d)
     if (desktop && op === 'enhancementUpdates') {
       if (d.action === 'check') await this.enhancementUpdates.check()
       else if (d.action === 'automatic') this.enhancementUpdates.setAutomatic(d.enabled)

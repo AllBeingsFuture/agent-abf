@@ -1,6 +1,6 @@
 import { useEffect, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Menu, PanelLeft } from 'lucide-react'
-import { isWindows } from './platform'
+import { isMac, isWindows } from './platform'
 import './windows-controls.css'
 import './desktop.css'
 
@@ -57,14 +57,17 @@ function menuKey(event: ReactKeyboardEvent) {
 export function DesktopFrame({ children, modal, toggle, collapsed }: {
   children: ReactNode; modal?: boolean; toggle?: () => void; collapsed?: boolean
 }) {
+  const label = collapsed ? '展开侧栏' : '收起侧栏'
+  const sidebarToggle = !modal && toggle && <button className="sidebarToggle" title={label} aria-label={label}
+    aria-expanded={!collapsed} onClick={toggle}><PanelLeft size={isMac ? 17 : 16} /></button>
+  if (isMac) return <>{children}{sidebarToggle}</>
   if (!isWindows) return children
   return <div className="desktopApp">
     <div className="desktopTitlebar drag" role="banner" aria-label="应用标题栏">
       <div className="desktopBrand">
         <img src="./abf.png" width="24" height="24" alt="" draggable={false} />abf
         {!modal && <WindowsMenu />}
-        {!modal && toggle && <button title={collapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!collapsed}
-          onClick={toggle}><PanelLeft size={16} /></button>}
+        {sidebarToggle}
       </div>
     </div>
     <div className="desktopContent" onKeyDown={menuKey}>{children}</div>

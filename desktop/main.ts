@@ -27,7 +27,7 @@ const windows = process.platform === 'win32'
 const ops = new Set(
   ('state forkOptions fork draft messageImage discover probe codexLogin claudeLogin create answer send stop launch model ' +
    'loadControls workflow config codexChannels switchChannel teamAdd chat chatMode session manageProject fileList fileArtifacts fileRead fileSave ' +
-   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake projectGroup archiveRetention notifications ' +
+   'schedule issues extensions sidechat devserver localBranches setupSettings analyzeIssue github githubIntake archiveRetention notifications ' +
    'liveCompact freezeCompact modelActivity modelEnhancement enhancementUpdates memPalace').split(' '),
 )
 let win: BrowserWindow | null = null

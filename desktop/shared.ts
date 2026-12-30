@@ -21,7 +21,6 @@ export type LiveCompactStatus = { unavailable: string } | {
   archived: number; recalls: number; estimatedTokens: number; checkpoints: number; compactions: number; frozen: boolean
   rawBytes?: number; inlineBytes?: number
 }
-export type ProjectGroup = { id: string; name: string; projects: string[]; revision: number }
 export type Workflow = {
   channel?: string
   // A nested member inherits an unset route. An empty string explicitly selects local Codex.
@@ -72,7 +71,7 @@ export type Phase =
 export type DraftImage = { preview: string; data: string }
 export type ReferenceList = { paths: string[]; truncated: boolean }
 export type StoredImage = { id: string; preview: string }
-export type UserMessage = { mobileLimit?: import('./mobile/access.js').Limit; quotes?: string[]; role: 'user'; text: string; images?: StoredImage[] }
+export type UserMessage = { mobileLimit?: import('./mobile/access.js').Limit; quotes?: string[]; role: 'user'; text: string; images?: StoredImage[]; sentAt?: number }
 export type TeamMessage = { sender: number; id: string; text: string; passive?: boolean; content?: string }
 export type TeamReport = { from: number; senderPath?: string; text: string; status: 'queued' | 'sent' | 'cancelled'; failure?: boolean }
 export type TurnTiming = { started: number; finished?: number; interrupted?: boolean }
@@ -83,6 +82,7 @@ export type Message = {
   memorySaved?: { scope: MemoryScope; duplicate: boolean }
   draftText?: string // Cancelled desktop follow-up, never an instruction to replay.
   quotes?: string[]
+  sentAt?: number
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
   toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
@@ -218,7 +218,7 @@ export type State = {
   memPalace?: MemPalaceSettings
   archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
   schedules?: import('./schedules.js').Schedule[]
-  lastSeq?: number; agents: Agent[]; projects: Project[]; projectGroups?: ProjectGroup[]; tasks: Task[]; gh: boolean
+  lastSeq?: number; agents: Agent[]; projects: Project[]; tasks: Task[]; gh: boolean
 }
 
 export function archiveExpiry(t: Task, policy: State['archiveRetention']) {

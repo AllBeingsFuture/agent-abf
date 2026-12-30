@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launch, waitForPhase } from './desktop-fixture.mjs'
+import { launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
 
 if (process.platform !== 'win32') process.exit(0)
 const dir = mkdtempSync(join(tmpdir(), 'abf-win-workspace-'))
@@ -40,7 +40,7 @@ try {
   await call('session', { id: archived, action: 'archive' })
   await call('manageProject', { id: privateId, action: 'hide' })
   await call('session', { id: task, action: 'pin' })
-  await page.locator('.projectName', { hasText: '桌面客户端' }).click()
+  await openProjectSession(page, '桌面客户端', '统一导航样式')
   const files = page.locator('.turnFiles')
   await files.getByText('已修改 4 个文件', { exact: false }).waitFor()
   assert.equal(await files.locator('button:visible').count(), 0)
@@ -79,7 +79,7 @@ try {
   await page.getByTitle('收起侧栏').click()
   assert.equal(await page.locator('.sidebar').isVisible(), false)
   await page.getByTitle('展开侧栏').click()
-  await page.locator('.projectName', { hasText: '文档中心' }).click()
+  await openProjectSession(page, '文档中心', '检查 API 文档')
   await page.locator('.sessionTitle', { hasText: '检查 API 文档' }).waitFor()
   assert.equal(await page.locator('.sidebarSession', { hasText: '旧版 API' }).count(), 0)
   assert.equal(await page.locator('.projectName', { hasText: '本地草稿' }).count(), 0)
@@ -89,14 +89,19 @@ try {
   await page.keyboard.press('End')
   await page.keyboard.press('ArrowDown')
   assert.ok(await button('新建任务').evaluate(el => el === document.activeElement))
-  await page.locator('.projectMenu:popover-open button', { hasText: '已归档会话' }).press('Enter')
+  await page.keyboard.press('Escape')
+  assert.ok(await manage.evaluate(el => el === document.activeElement))
+  const showArchive = button('文档中心的已归档会话')
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await showArchive.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
   const archive = page.getByRole('dialog', { name: '已归档会话' })
   await archive.getByText('旧版 API', { exact: true }).waitFor()
   assert.ok(await archive.getByTitle('关闭').evaluate(el => el === document.activeElement))
   await snap('archive')
   await page.keyboard.press('Escape')
   await archive.waitFor({ state: 'hidden' })
-  assert.ok(await manage.evaluate(el => el === document.activeElement))
+  assert.ok(await showArchive.evaluate(el => el === document.activeElement))
   await manage.press('Enter')
   await button('重命名').click()
   const projectName = page.getByLabel('项目名称', { exact: true })
@@ -232,6 +237,7 @@ try {
   await page.getByLabel('外观').selectOption('dark')
   await page.keyboard.press('Escape')
   await page.getByTitle('统一导航样式', { exact: true }).click()
+  await page.locator('.projectName', { hasText: '桌面客户端' }).hover()
   await button('管理项目 桌面客户端').click()
   await button('新建任务').click()
   const options = page.locator('.taskDefaults.automationOptions > summary')
