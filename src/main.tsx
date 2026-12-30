@@ -1316,12 +1316,11 @@ function SessionGroup({ task, members, current, row }: {
   </>
 }
 
-function SidebarSessions({ tasks, current, open, chat, create }: {
+function SidebarSessions({ tasks, current, open, chat }: {
   tasks: Task[]
   current?: string
   open: (task: Task) => void
   chat?: boolean
-  create?: () => void
 }) {
   const [renaming, rename] = useState('')
   const selectedRow = useRef<HTMLButtonElement>(null)
@@ -1367,7 +1366,7 @@ function SidebarSessions({ tasks, current, open, chat, create }: {
       </div>
     )
   }
-  if (!groups.length) return create ? <button className="projectStart" onClick={create}><Plus />新建任务</button> : null
+  if (!groups.length) return null
   return <div className="recent">{groups.map(({ task, members }) =>
     members.length ? <SessionGroup key={task.id} task={task} members={members} current={current} row={row} />
       : row(task))}</div>
@@ -1460,14 +1459,17 @@ function SidebarProject({
               ? <em title="等待回答">{tasks.filter(t => t.phase === 'waiting').length}</em>
               : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
           </button>
-          <button className="projectArchive" aria-label={project.name + '的已归档会话'}
-            title={`已归档会话（${archiveCount}）`} onClick={showArchive}>
+          <button className="projectArchive" aria-label={project.name + '的会话归档'} aria-haspopup="dialog"
+            title={`归档会话（已归档 ${archiveCount} 条）`} onClick={showArchive}>
             <Archive />
           </button>
           <button className="projectMore" aria-label={'管理项目 ' + project.name}
             title="管理项目" popoverTarget={'project-' + project.id}
             onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
             <Ellipsis />
+          </button>
+          <button className="projectCreate" aria-label={'新建会话 ' + project.name} title="新建会话" onClick={create}>
+            <SquarePen />
           </button>
           <div className="projectMenu" id={'project-' + project.id} popover="auto" ref={menu}>
             <button onClick={() => { menu.current?.hidePopover(); create() }}>
@@ -1484,12 +1486,10 @@ function SidebarProject({
               <FolderMinus />移除项目
             </button>
           </div>
-          {isWindows && <button className="projectCreate" title={'新建任务 ' + project.name}
-            aria-label={'新建任务 ' + project.name} onClick={create}><Plus size={15}/></button>}
         </>}
       </div>
       {expanded && (
-        <SidebarSessions tasks={tasks} current={current} open={open} create={create} />
+        <SidebarSessions tasks={tasks} current={current} open={open} />
       )}
     </div>
   )
@@ -1537,15 +1537,11 @@ function App() {
     }
   }, [modal])
   const [theme, mode] = useState(localStorage.theme || 'light')
-  const [archiveProject, setArchiveProject] = useState('')
+  const [archiveScope, showArchive] = useState('')
   const archiveDialog = useRef<HTMLDialogElement>(null)
-  function showArchive(id: string) {
-    setArchiveProject(id)
-    if (!isWindows) archiveDialog.current?.showModal()
-  }
   React.useLayoutEffect(() => {
-    if (isWindows && archiveProject) archiveDialog.current?.showModal()
-  }, [archiveProject])
+    if (archiveScope) archiveDialog.current?.showModal()
+  }, [archiveScope])
   const [ready, init] = useState(false)
   useEffect(() => {
     const unsubscribe = bridge.on((state) => store.setState({ state }))
@@ -1711,8 +1707,8 @@ function App() {
           )}
         </nav>
         <div className="spacer" />
-        <dialog className="sessionArchive" ref={archiveDialog} aria-label="已归档会话" onClose={() => setArchiveProject('')}>
-          {archiveProject && <Sessions state={state} open={open} call={call} scope={archiveProject}
+        <dialog className="sessionArchive" ref={archiveDialog} aria-labelledby="sessionArchiveTitle" onClose={() => showArchive('')}>
+          {archiveScope && <Sessions state={state} open={open} call={call} scope={archiveScope}
             close={() => archiveDialog.current?.close()} />}
         </dialog>
         <nav className="foot">

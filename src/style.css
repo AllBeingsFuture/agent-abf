@@ -267,8 +267,14 @@ em {
   border-radius: 8px;
   color: var(--grey);
 }
+.project:is(:hover, :has(:focus-visible, :popover-open)):not(.selected) {
+  background: var(--hover);
+}
 .project button {
   color: inherit;
+}
+.project > button:hover {
+  background: transparent;
 }
 .projectName {
   flex: 1;
@@ -277,22 +283,16 @@ em {
 }
 .projectName em { margin-left: auto; }
 .projectName .sessionPin { width: 13px; height: 13px; color: var(--blue); }
-.projectStart {
-  width: 100%;
-  height: 32px;
-  padding-left: 32px;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--sub);
-}
-.projectStart > svg { width: 15px; height: 15px; }
-.projectArchive, .projectMore {
+.project > button:not(.projectName) {
   flex: none;
   padding: 0;
-  width: 32px;
+  width: 26px;
   justify-content: center;
 }
-.project:not(:hover, :has(:focus-visible, :popover-open)) > :is(.projectArchive, .projectMore) {
+.project > button:not(.projectName) > svg { width: 16px; height: 16px; }
+.project > button:not(.projectName):hover { color: var(--blue); }
+.project:has(:popover-open) .projectMore { color: var(--text); }
+.project:where(:not(:hover, :has(:focus-visible, :popover-open))) > button:not(.projectName) {
   max-width: 0;
   overflow: hidden;
 }
