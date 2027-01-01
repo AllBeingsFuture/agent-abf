@@ -22,7 +22,7 @@
   border-radius: 7px;
 }
 .replyFile .row button:hover { background: var(--hover); }
-.replyFile footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+.replyFile footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .shell main:has(> .mediaViewer) { position: relative; }
 .mediaViewer {
   position: absolute;

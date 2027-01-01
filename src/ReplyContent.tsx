@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, CircleAlert, Copy } from 'lucide-react'
-import Markdown, { type Components } from 'react-markdown'
-import { isWindows } from './platform'
+import Markdown from 'react-markdown'
+import { fileManager, isMac, isWindows } from './platform'
 import remarkGfm from 'remark-gfm'
 import { mediaKind, replyFileAction, replyTarget } from '../desktop/replyLinks'
 
-const OpenLink = createContext<((href: string) => void) | null>(null)
+export type OpenReplyLink = (href: string, reveal?: boolean) => void
+const OpenLink = createContext<OpenReplyLink | null>(null)
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const pre = useRef<HTMLPreElement>(null)
@@ -46,23 +47,20 @@ function Link({ href, children, image }: { href?: string; children: ReactNode; i
   const media = action === 'image' || action === 'video' || (image && action !== 'run')
   // Show the actual name even if a Markdown label disguises a script or application.
   const executable = action === 'run' && target.path?.split('/').at(-1)
-  return <a className={media ? 'replyLink mediaLink' : 'replyLink'} href={href} title={executable ? target.path : href} onClick={event => {
+  const title = target.path ? target.path + '\n' + (isMac ? '⌘' : 'Ctrl') + ' + 点击在' + fileManager + '中显示' : href
+  return <a className={media ? 'replyLink mediaLink' : 'replyLink'} href={href} title={title} onClick={event => {
     event.preventDefault()
-    open(href)
+    open(href, target.path !== undefined && (isMac ? event.metaKey : event.ctrlKey))
   }}>
     <OpenLink value={null}>{executable ? <>运行 <bdi>{executable}</bdi></> : children}</OpenLink>
   </a>
 }
 
-const readingBlocks: Components = isWindows ? {
-  table: ({ children }) => <div className="replyTable"><table>{children}</table></div>,
-} : {}
-
-export default function ReplyContent({ text, openLink }: { text: string; openLink: (href: string) => void }) {
+export default function ReplyContent({ text, openLink }: { text: string; openLink: OpenReplyLink }) {
   return <OpenLink value={openLink}>
     <Markdown remarkPlugins={[remarkGfm]} urlTransform={url => replyTarget(url, isWindows) ? url : ''} components={{
       pre: CodeBlock,
-      ...readingBlocks,
+      table: ({ children }) => <div className="replyTable"><table>{children}</table></div>,
       // Let the user open an image explicitly, without fetching remote content.
       img: ({ src, alt }) => <Link image href={typeof src === 'string' ? src : undefined}>{alt || '查看图片'}</Link>,
       a: ({ href, children }) => <Link href={href}>{children}</Link>,

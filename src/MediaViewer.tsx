@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Eye, File, FileVideo, FolderOpen, Image as ImageIcon, Maximize, MessageSquare, Minimize, Pause, Play,
+import { ExternalLink, Eye, File, FileVideo, FolderOpen, Image as ImageIcon, Maximize, MessageSquare, Minimize, Pause, Play,
   Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { ReplyFile, ReplyMedia } from '../desktop/replyLinks'
 import { fileManager, isMac } from './platform'
@@ -91,7 +91,7 @@ function VideoPlayer({ src, name, measure, fail }: {
   </div>
 }
 
-type ViewerActions = { reveal: () => void; quickLook: () => void; close: () => void }
+type ViewerActions = { openDefault: () => void; reveal: () => void; quickLook: () => void; close: () => void }
 
 export function ReplyViewer({ preview, ...actions }: { preview: ReplyFile | ReplyMedia } & ViewerActions) {
   return preview.kind === 'file'
@@ -109,7 +109,7 @@ function fileSize(bytes: number) {
   return bytes.toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' ' + units[unit]
 }
 
-function FileDialog({ file, reveal, quickLook, close }: { file: ReplyFile } & ViewerActions) {
+function FileDialog({ file, openDefault, reveal, quickLook, close }: { file: ReplyFile } & ViewerActions) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => { dialog.current?.showModal() }, [])
   const name = file.path.split(/[\\/]/).at(-1)!
@@ -125,13 +125,14 @@ function FileDialog({ file, reveal, quickLook, close }: { file: ReplyFile } & Vi
       </div>
       <footer>
         {file.canQuickLook && <button className="secondary" onClick={quickLook}><Eye />快速查看</button>}
+        <button className="secondary" onClick={openDefault}><ExternalLink />用默认应用打开</button>
         <button className="primary" onClick={reveal}><FolderOpen />{file.canQuickLook ? '在访达中显示' : '打开所在文件夹'}</button>
       </footer>
     </form>
   </dialog>
 }
 
-function MediaViewer({ media, reveal, quickLook, close }: { media: ReplyMedia } & ViewerActions) {
+function MediaViewer({ media, openDefault, reveal, quickLook, close }: { media: ReplyMedia } & ViewerActions) {
   const [dimensions, setDimensions] = useState('')
   const [zoom, setZoom] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -152,6 +153,9 @@ function MediaViewer({ media, reveal, quickLook, close }: { media: ReplyMedia } 
       {!failed && <span className="mediaSize">{dimensions}</span>}
       {!video && dimensions && !failed && <button title={zoom ? '适应窗口' : '查看原始大小'} onClick={() => setZoom(!zoom)}>
         {zoom ? <ZoomOut /> : <ZoomIn />}
+      </button>}
+      {(!failed || isMac) && <button title="用默认应用打开" aria-label="用默认应用打开" onClick={openDefault}>
+        <ExternalLink />
       </button>}
       <button className="mediaReveal" onClick={reveal}><FolderOpen />在{fileManager}中显示</button>
     </div>

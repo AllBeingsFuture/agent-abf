@@ -15,6 +15,21 @@
   }
   & .sidebarToggle svg { stroke-width: 1.7; }
   & .sidebarToggle:hover { color: var(--text); background: var(--hover); }
+  /* Keep the folder guide clear of the team toggle and its hit area. */
+  & .projectGroup > .recent > .sidebarSession:not(.sessionLead)::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 16px;
+    width: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  & .projectGroup > .recent > .sidebarSession:not(.sessionLead):has(> [aria-current])::before {
+    inset-block: 9px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--blue);
+  }
   & .sidebar[hidden] + main {
     border-radius: 0;
     box-shadow: none;
@@ -95,7 +110,7 @@
 .desktopContent .sidebarSession > button:first-child {
   flex: 1; gap: 6px; width: auto; height: 34px; min-width: 0; font-size: var(--win-body); padding: 0 3px 0 9px; background: transparent;
 }
-.desktopContent .sidebarSession > button[aria-current] { color: var(--blue); font-weight: 500; }
+.desktopContent .sidebarSession > button[aria-current] { color: var(--blue); font-weight: 500; box-shadow: none; }
 .desktopContent .sidebarSession > button:first-child span { min-width: 0; }
 .desktopContent .sidebarSession > button.sessionMore {
   position: static; transform: none; flex: none; margin-right: 2px; width: 24px;

@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile, symlink, rm, link, unlink, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, writeFile, symlink, rm, link, unlink, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { files, cleanupTree } from '../build/files.js'
 import { git, project, workspace } from '../build/git.js'
 
@@ -57,6 +57,44 @@ test('reply links accept workspace folders and bundles without changing file-onl
   assert.equal((await files('replyPath', t, { path: 'Demo.command' })).directory, false)
   await assert.rejects(files('filePath', t, { path: 'Demo.app' }))
   await assert.rejects(files('fileRead', t, { path: 'Demo.app' }))
+})
+
+test('standalone chat accepts absolute reply files and folders without enabling workspace operations', async ctx => {
+  const { dir } = await fixture(ctx)
+  const chat = { project: 'chat', cwd: '' }
+  const folder = dir.split(sep).join('/') + '/示例 文件夹'
+  const path = folder + '/启动 工具.command'
+  await mkdir(folder)
+  await writeFile(path, 'demo')
+  const directory = await files('replyPath', chat, { path: folder })
+  assert.equal(directory.full, await realpath(folder))
+  assert.equal(directory.directory, true)
+  const file = await files('replyPath', chat, { path })
+  assert.equal(file.full, await realpath(path))
+  assert.equal(file.directory, false)
+  assert.equal(file.size, 4)
+  for (const op of ['fileList', 'fileArtifacts', 'fileReferences', 'filePath', 'fileRead', 'fileSave'])
+    await assert.rejects(files(op, chat, { path, text: 'changed' }), /工作目录不可用/)
+  assert.equal(await readFile(path, 'utf8'), 'demo')
+})
+
+test('standalone reply links reject relative paths, traversal, .git, symlinks and hard links', async ctx => {
+  const { dir, cwd } = await fixture(ctx)
+  const root = dir.split(sep).join('/')
+  const reply = path => files('replyPath', { project: 'chat', cwd: '' }, { path })
+  await writeFile(join(dir, 'item'), 'data')
+  await mkdir(join(dir, '.git'))
+  await writeFile(join(dir, '.git', 'config'), 'private')
+  await assert.rejects(reply('item'), /绝对路径/)
+  await assert.rejects(reply(root + '/test/../item'), /文件路径无效/)
+  await assert.rejects(reply(root + '/.git/config'), /文件路径无效/)
+  await symlink(join(dir, 'item'), join(dir, 'alias'))
+  await assert.rejects(reply(root + '/alias'), /符号链接/)
+  await writeFile(join(cwd, 'child'), 'data')
+  await symlink(cwd, join(dir, 'folder-link'), 'dir')
+  await assert.rejects(reply(root + '/folder-link/child'), /符号链接/)
+  await link(join(dir, 'item'), join(dir, 'copy'))
+  await assert.rejects(reply(root + '/copy'), /仅支持普通文件和目录/)
 })
 
 test('workspace mentions enumerate local names and skill entry points without reading hidden data or following links', async ctx => {

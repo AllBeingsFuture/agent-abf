@@ -1,10 +1,12 @@
 import { addFolder, launch, openProjectSession, waitForPhase } from './desktop-fixture.mjs'
+import { workspaceView } from './workspace-view.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 
 const dir = mkdtempSync(join(tmpdir(), 'abf-roundtrip-'))
 let app = await launch(dir, {}, ['--steering'])
@@ -134,7 +136,9 @@ try {
   })))
   await page.getByLabel('编辑图片 2').waitFor()
   await composer.fill('请看这两张截图')
-  await page.locator('.composer .send').click()
+  // Only Windows shows a second send button while the stop button is active.
+  if (process.platform === 'win32') await page.locator('.composer .send').click()
+  else await composer.press('Enter')
   await page.locator('.messages article', { hasText: 'steered with image/png, image/png' }).waitFor()
   assert.equal(await composer.inputValue(), '')
   assert.equal(await page.locator('.draftThumb').count(), 0)
@@ -150,7 +154,7 @@ try {
   await viewer().getByText('适应窗口').waitFor()
   await page.keyboard.press('Escape')
   await viewer().waitFor({ state: 'hidden' })
-  console.log('Running task accepts Return and Send with two images on the same prompt')
+  console.log('Running task accepts follow-ups with two images on the same prompt')
 
   const { cwd } = await activeTask()
   assert.equal(cwd, realpathSync(join(dir, 'sample')))
@@ -163,13 +167,14 @@ try {
   writeFileSync(clip, 'unsupported video')
   writeFileSync(source, 'export {}')
   writeFileSync(command, '')
-  await app.evaluate(({ BrowserWindow, shell }) => {
+  const spyOnOpen = () => app.evaluate(({ BrowserWindow, shell }) => {
     globalThis.opened = []
-    shell.showItemInFolder = path => globalThis.opened.push(['reveal', path])
-    shell.openPath = async path => { globalThis.opened.push(['open', path]); return '' }
-    BrowserWindow.getAllWindows()[0].previewFile = path => globalThis.opened.push(path)
+    shell.showItemInFolder = path => { globalThis.opened.push(['reveal', path]) }
+    shell.openPath = async path => { globalThis.opened.push(['open', path]); return globalThis.openError ?? '' }
+    BrowserWindow.getAllWindows()[0].previewFile = path => { globalThis.opened.push(path) }
     shell.openExternal = async url => { globalThis.opened.push(url) }
   })
+  await spyOnOpen()
   await composer.fill('reply-links-test')
   await composer.press('Enter')
   await page.getByRole('link', { name: 'View screenshot' }).waitFor()
@@ -211,6 +216,7 @@ try {
   const sourceLink = page.getByRole('link', { name: 'View source' })
   await sourceLink.click()
   await details.getByText('示例.ts', { exact: true }).waitFor()
+  await snap('file-details')
   assert.match(await details.locator('.hint').innerText(), /^9 B · 修改于 \d/)
   assert.equal(await details.getByRole('button', { name: '快速查看' }).count(), process.platform === 'darwin' ? 1 : 0)
   await page.keyboard.press('Escape')
@@ -223,6 +229,19 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.opened.slice(4)), [['reveal', realpathSync(source)]])
   for (const href of ['../outside', join(dir, 'relay.db'), 'javascript:alert(1)', 'file://remote/file'])
     await assert.rejects(call('openReplyLink', { id: task, href }))
+  await assert.rejects(call('openFile', { id: task, path: '../outside' }))
+  const binary = join(cwd, '数据 #1.bin')
+  writeFileSync(binary, Buffer.from([0, 1]))
+  await workspaceView(page, '文件')
+  await page.locator('.fileRow', { hasText: '数据 #1.bin' }).click()
+  const external = page.locator('.workspaceFiles .blank')
+  await external.getByText('用默认应用打开').waitFor()
+  await snap('external-file')
+  await external.getByText('用默认应用打开').click()
+  await page.locator('.fileBar button[title^="在"]').click()
+  for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length < 7); i++) await delay(20)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened.slice(5)), [['open', realpathSync(binary)], ['reveal', realpathSync(binary)]])
+  await page.locator('.detailhead').getByText('对话').click()
   console.log('Reply links preview local media inline and open the file manager, system preview and web links on request')
 
   // Exercise a dev server that ignores a graceful stop. Bound its life even if the test fails.
@@ -271,6 +290,56 @@ require('node:http').createServer((req, res) => res.end('alive')).listen(Number(
   await page.getByRole('link', { name: 'View screenshot' }).waitFor()
   assert.deepEqual(errors, [])
   console.log('Closing the window stops the server, quits the app and preserves history without replaying instructions')
+
+  // Relaunching creates a fresh main process. Stub the OS actions before clicking any links.
+  await spyOnOpen()
+  const commandURL = pathToFileURL(command)
+  const href = process.platform === 'win32' ? commandURL.href : commandURL.pathname
+  const text = 'standalone-links-test\n' +
+    `[View report](${href}) · [Source](${pathToFileURL(source).href}) · [Image](${pathToFileURL(file).href})`
+  const chat = await call('chat', { agent: 'codex', text })
+  await page.locator('.sidebarSession').getByText('standalone-links-test').click()
+  const replies = page.locator('.replyTurn article:not(.streaming)')
+  const expectOpened = async (...expected) => {
+    for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length) < expected.length; i++) await delay(20)
+    assert.deepEqual(await app.evaluate(() => globalThis.opened.splice(0)), expected)
+  }
+  const run = replies.getByRole('link', { name: '运行 启动 工具.command', exact: true })
+  await run.click({ modifiers: ['ControlOrMeta'] })
+  await expectOpened(['reveal', realpathSync(command)])
+  assert.deepEqual(errors, [])
+  await run.click()
+  await expectOpened(['open', realpathSync(command)])
+  const chatSource = replies.getByRole('link', { name: 'Source' })
+  const chatDetails = page.getByRole('dialog', { name: '文件详情' })
+  await chatSource.click()
+  await chatDetails.getByRole('button', { name: '用默认应用打开' }).click()
+  await expectOpened(['open', realpathSync(source)])
+  await chatDetails.waitFor({ state: 'hidden' })
+  await chatSource.click()
+  await chatDetails.getByRole('button', {
+    name: process.platform === 'darwin' ? '在访达中显示' : '打开所在文件夹',
+  }).click()
+  await expectOpened(['reveal', realpathSync(source)])
+  await replies.getByRole('link', { name: 'Image' }).click()
+  await page.locator('.mediaToolbar').getByRole('button', { name: '用默认应用打开' }).click()
+  await expectOpened(['open', realpathSync(file)])
+  await page.locator('.mediaViewer .mediaReveal').click()
+  await expectOpened(['reveal', realpathSync(file)])
+  await page.getByTitle('关闭预览').click()
+  await assert.rejects(call('openReplyLink', { id: chat, href: './build/ui-check/示例.ts' }))
+  await call('openReplyLink', { id: chat, href: pathToFileURL(cwd).href })
+  await expectOpened(['open', realpathSync(cwd)])
+  const report = join(realpathSync(dir), 'report.pdf')
+  writeFileSync(report, '')
+  await app.evaluate(() => { globalThis.openError = 'No default application' })
+  await assert.rejects(call('openReplyLink', { id: chat, href: report }), /No default application/)
+  await expectOpened(['open', report], ['reveal', report])
+  await app.evaluate(({ shell }) => { shell.openPath = async () => { throw Error('Open failed') } })
+  await assert.rejects(call('openReplyLink', { id: chat, href: report }), /Open failed/)
+  await expectOpened(['reveal', report])
+  assert.deepEqual(errors, [])
+  console.log('Standalone chat opens absolute links, reveals previews and falls back to the file manager on open failure')
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

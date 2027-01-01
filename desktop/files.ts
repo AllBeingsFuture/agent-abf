@@ -129,8 +129,24 @@ async function read(root: string, path: string) {
   }
 }
 
+// Standalone chats only resolve explicit links. They have no base for browsing or editing.
+async function chatReplyPath(path: string) {
+  if (typeof path !== 'string' || /[\\\p{Cc}]/u.test(path)) throw Error('文件路径无效')
+  const local = path.startsWith('~/') ? homedir().split(sep).join('/') + path.slice(1) : path
+  const windows = process.platform === 'win32'
+  const root = (windows ? /^[a-z]:\//i : /^\//).exec(local)?.[0]
+  if (!root) throw Error('独立聊天没有工作区，请使用文件或文件夹的绝对路径。')
+  const relative = local.slice(root.length)
+  if (!relative || (windows && relative.includes(':'))) throw Error('文件路径无效')
+  // macOS aliases these system directories to /private. Still check every subsequent component.
+  const alias = process.platform === 'darwin' && /^(tmp|var|etc)(?:\/|$)/.exec(relative)
+  if (alias) return checkedItem(await realpath('/' + alias[1]), relative.slice(alias[0].length))
+  return checkedItem(root, relative)
+}
+
 const writing = new Set<string>()
 export async function files(op: string, t: Task, d: any) {
+  if (op === 'replyPath' && t.project === 'chat') return chatReplyPath(d.path)
   if (op !== 'fileSave') return accessWorkspace(op, t, d)
   const cwd = t.cwd
   if (writing.has(cwd)) throw Error('工作区正在保存或清理，请稍后重试。')
