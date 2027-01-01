@@ -989,6 +989,10 @@ summary.turnTime:hover { color: var(--text); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.toolAction {
+  color: var(--grey);
+  font-weight: 500;
+}
 .toolFile {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
