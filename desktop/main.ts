@@ -115,6 +115,17 @@ async function notifyCompletion(task: Task, sound: boolean) {
 function send(op: string, d?: any) {
   return engine.command(op, d, true)
 }
+async function openLocalFile(full: string) {
+  let error: string
+  try {
+    error = await shell.openPath(full)
+    if (!error) return
+  } catch (reason) {
+    error = reason instanceof Error ? reason.message : String(reason)
+  }
+  shell.showItemInFolder(full)
+  throw Error('无法打开 ' + basename(full) + '，已尝试显示所在位置。' + error)
+}
 ipcMain.handle('relay:call', async (e, op, d = {}) => {
   if (
     !win ||
@@ -162,21 +173,27 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     const target = replyTarget(d.href, windows)
     if (!target) throw Error('不支持此链接。')
     if (target.url !== undefined) return shell.openExternal(target.url)
-    if (!task.cwd) throw Error('当前会话的工作区不可用。')
-    const path = workspaceReplyPath(task.cwd, target.path)
-    const { full, directory, size, mtimeMs } = await send('replyPath', { id: task.id, path }).catch(() => {
+    const chat = task.project === 'chat'
+    if (!chat && !task.cwd) throw Error('当前会话的工作区不可用。')
+    const path = chat ? target.path : workspaceReplyPath(task.cwd, target.path)
+    const { full, directory, size, mtimeMs } = await send('replyPath', { id: task.id, path }).catch(error => {
+      if (chat) {
+        if (error.code) throw Error('无法打开 ' + basename(path) + '，请确认文件或文件夹存在且可以访问。')
+        throw error
+      }
       throw Error('无法打开链接，请确认文件或文件夹仍在当前会话的工作区内。')
     })
+    if (d.reveal) {
+      shell.showItemInFolder(full)
+      return
+    }
+    if (d.openDefault) return openLocalFile(full)
     const kind = replyFileAction(path, directory)
     const openMedia = process.platform !== 'darwin' && (kind === 'image' || kind === 'video')
     const action = d.quickLook ? (openMedia ? 'open' : 'quickLook') : kind
     if (action === 'image' || action === 'video')
       return { kind: action, path, src: pathToFileURL(full).href } satisfies ReplyMedia
-    if (action === 'open' || action === 'run') {
-      const error = await shell.openPath(full)
-      if (error) throw Error('无法打开 ' + basename(full) + '：' + error)
-      return
-    }
+    if (action === 'open' || action === 'run') return openLocalFile(full)
     // Keep Quick Look optional so revealing the file never opens a native preview.
     const canQuickLook = process.platform === 'darwin'
     if (!d.quickLook) return { kind: 'file', path, size, mtimeMs, canQuickLook } satisfies ReplyFile
@@ -247,9 +264,11 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     })
     if (!answer.response) return false
   }
-  if (op === 'revealFile') {
+  if (op === 'revealFile' || op === 'openFile') {
     const path = await send('filePath', d)
-    if (path) shell.showItemInFolder(path)
+    if (!path) return
+    if (op === 'openFile') return openLocalFile(path)
+    shell.showItemInFolder(path)
     return
   }
   if (op === 'pickReferences') {

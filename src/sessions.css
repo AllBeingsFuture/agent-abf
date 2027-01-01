@@ -44,20 +44,18 @@
   align-items: center;
   justify-content: safe center;
   padding: 54px 36px 74px;
-  background:
-    radial-gradient(ellipse at 50% 28%, color-mix(in srgb, var(--active) 60%, transparent), transparent 64%),
-    var(--white);
+  background: var(--white);
 }
 .newChat > * { flex: none; }
 .chatArt {
   width: 104px;
   margin-bottom: 16px;
-  color: color-mix(in srgb, var(--blue) 47%, var(--white));
-  filter: drop-shadow(0 5px 7px #3849c723);
+  filter: drop-shadow(0 4px 5px #1663d214) drop-shadow(0 10px 22px #339cff1c);
 }
 .newChat h1 {
   font-size: 27px;
-  font-weight: 650;
+  font-weight: 620;
+  letter-spacing: 0;
 }
 .page.newChat > p {
   font-size: 13px;
@@ -78,11 +76,14 @@
   margin-bottom: 12px;
 }
 .newChat .composer > .row { flex-wrap: wrap; }
+.newChat .composer :is(.addTool, .voiceButton):not(:hover, :has(+ :popover-open)),
+.newChat .aselect {
+  background: color-mix(in srgb, var(--surface) 93%, var(--sub));
+}
 .newChat .aselect {
   min-width: 0;
   max-width: 160px;
   border-radius: 10px;
-  background: var(--bg);
   border-color: transparent;
   box-shadow: none;
 }
@@ -104,8 +105,9 @@
   font: inherit;
   font-size: 11px;
   border-radius: 5px;
-  border: 1px solid var(--line);
-  background: var(--bg);
+  border: 1px solid var(--thin);
+  box-shadow: 0 1px 0 var(--line);
+  background: var(--white);
   padding: 1px 5px;
 }
 .recent .sessionPin {

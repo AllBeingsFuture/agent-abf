@@ -10,6 +10,7 @@ import {
 import type { Workflow as WorkflowOptions } from '../desktop/shared'
 import { SentImages } from './images'
 import { ReplyViewer } from './MediaViewer'
+import type { OpenReplyLink } from './ReplyContent'
 import type { ReplyFile, ReplyMedia } from '../desktop/replyLinks'
 import { DraftGate, useComposer, useDraft, useSideDraft, type LocalDraft } from './Drafts'
 import { Schedules } from './Schedules'
@@ -476,7 +477,7 @@ function NewTask({
 const ReplyContent = React.lazy(() => import('./ReplyContent'))
 const Reply = React.memo(function Reply({
   text, live, openLink,
-}: { text: string; live: boolean; openLink: (href: string) => void }) {
+}: { text: string; live: boolean; openLink: OpenReplyLink }) {
   // Only pace new output. Never replay a completed reply or delay its final text.
   const [shown, setShown] = useState(live ? '' : text)
   useEffect(() => {
@@ -515,7 +516,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
   sent: number
   openFile: (path: string) => void
   quote: QuoteAction
-  openLink: (href: string) => void
+  openLink: OpenReplyLink
   t: Task
   children: React.ReactNode
   append: (value: string) => void
@@ -853,8 +854,8 @@ function Detail({
   const commands = useCommandMenu(t, text, set)
   const [preview, setPreview] = useState<(ReplyMedia | ReplyFile) & { href: string }>()
   const viewingMedia = !!preview && preview.kind !== 'file'
-  const openLink = React.useCallback((href: string) => {
-    void call('openReplyLink', { id: t.id, href }).then((file: ReplyMedia | ReplyFile | undefined) => {
+  const openLink = React.useCallback<OpenReplyLink>((href, reveal) => {
+    void call('openReplyLink', { id: t.id, href, reveal }).then((file: ReplyMedia | ReplyFile | undefined) => {
       if (file) setPreview({ ...file, href })
     })
   }, [t.id])
@@ -942,7 +943,8 @@ function Detail({
   return (
     <>
       {preview && <ReplyViewer key={preview.href} preview={preview} close={() => setPreview(undefined)}
-        reveal={() => action('revealFile', { path: preview.path })}
+        openDefault={() => action('openReplyLink', { href: preview.href, openDefault: true })}
+        reveal={() => action('openReplyLink', { href: preview.href, reveal: true })}
         quickLook={() => action('openReplyLink', { href: preview.href, quickLook: true })} />}
       <header className={'detailhead' + (viewingMedia ? '' : ' drag')} inert={viewingMedia}>
         <div className="sessionTitle" title={'AG-' + t.seq + ' · ' + t.title}>{t.title}</div>
@@ -1130,19 +1132,17 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
       <div className="traffic drag" aria-hidden="true" />
       <svg className="chatArt" viewBox="0 0 112 80" fill="none" aria-hidden="true">
         <defs>
-          <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
-            <stop stopColor="#779aff" /><stop offset="1" stopColor="#4846dc" />
+          <linearGradient id="chatBack" x2="1" y2="1">
+            <stop stopColor="#79ece0" /><stop offset="1" stopColor="#23b4df" />
+          </linearGradient>
+          <linearGradient id="chatFront" x2=".75" y2="1">
+            <stop stopColor="#61baff" /><stop offset=".55" stopColor="#367cf5" /><stop offset="1" stopColor="#3859df" />
           </linearGradient>
         </defs>
-        <g transform="rotate(9 66 35)">
-          <path d="M55 10h26a12 12 0 0 1 12 12v14a12 12 0 0 1-9 11v8l-12-7H55a12 12 0 0 1-12-12V22a12 12 0 0 1 12-12Z"
-            fill="var(--white)" stroke="currentColor" strokeWidth="2"/>
-          <path d="M59 22h21m-9 9h9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-        </g>
-        <g transform="rotate(-7 46 46)">
-          <path d="M32 22h28a15 15 0 0 1 15 15v13a15 15 0 0 1-15 15H43L29 73v-8a15 15 0 0 1-12-15V37a15 15 0 0 1 15-15Z" fill="url(#bubble)" />
-          <g fill="white"><circle cx="34" cy="44" r="3"/><circle cx="46" cy="44" r="3"/><circle cx="58" cy="44" r="3"/></g>
-        </g>
+        <path fill="url(#chatBack)" d="M41 26Q41 8 59 8H76Q94 8 94 26V35Q94 45 86 50L87 56Q87 59 84 57L73 51H59Q41 51 41 33Z" />
+        <path fill="url(#chatFront)" d="M18 41Q18 21 38 21H57Q77 21 77 41V45Q77 65 57 65H44L31 72Q28 74 28 70L29 63Q18 59 18 45Z" />
+        <path fill="#2047c0" opacity=".42" d="M41 21H57Q77 21 77 41V53L73 51H59Q41 51 41 33Z" />
+        <path stroke="white" strokeWidth="6" strokeLinecap="round" d="M35 43h.1m12 0h.1m12 0h.1" />
       </svg>
       <h1>{isWindows ? '今天想让我帮你完成什么？' : '新聊天'}</h1>
       {isWindows ? permissionHint && <p>{permissionHint}</p>

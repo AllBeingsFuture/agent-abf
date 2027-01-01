@@ -30,6 +30,11 @@
 .workspaceFiles .hint {
   padding: 10px;
 }
+.workspaceFiles .blank .row {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
 .workspaceFiles .fileRow {
   justify-content: start;
   width: 100%;

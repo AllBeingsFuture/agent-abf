@@ -1,5 +1,7 @@
 /* Shared desktop primitives. The root selector also covers popovers and portals. */
 :root[data-platform='win32'] {
+  /* Match the native title bar overlay. */
+  --side: #f3f5fa;
   --titlebar-height: env(titlebar-area-height, 40px);
   --sidebar-width: clamp(210px, 20vw, 260px);
   --win-panel: var(--bg);
@@ -26,6 +28,7 @@
 }
 
 :root[data-platform='win32'][data-theme='dark'] {
+  --side: #191c23;
   --win-panel: color-mix(in srgb, var(--white) 65%, var(--hover));
   --win-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3.5 5.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23c0c1cd' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --win-popup-shadow: 0 2px 5px #0002, 0 8px 26px #0004;

@@ -27,31 +27,12 @@
     & .replyTurn:has(+ .turnFiles:last-child) > .replyActions { opacity: 1; }
   }
   & .messages article {
-    & :is(h1,h2,h3,h4,h5,h6) { font-size: 1em; font-weight: 600; line-height: 1.45; margin: 1.3em 0 .55em; text-wrap: pretty; }
-    & h1 { font-size: 1.34em; }
-    & h2 { font-size: 1.2em; }
-    & h3 { font-size: 1.07em; }
-    & strong { font-weight: 600; }
-    & p, & :is(ul, ol, blockquote, .replyCode, .replyTable) { margin: 0 0 .85em; }
-    & :is(ul, ol) { padding-left: 1.55em; }
-    & li { padding-left: .15em; margin-top: .22em; }
-    & li::marker { color: var(--sub); }
-    & li :is(ul, ol, p) { margin-bottom: .35em; }
-    & blockquote { color: var(--grey); padding: .15em 1em; border-left: 3px solid var(--line); }
-    & hr { margin: 1.4em 0; border: none; border-top: 1px solid var(--line); }
-    & > :first-child { margin-top: 0; }
-    & > :last-child, & blockquote > :last-child { margin-bottom: 0; }
-    & code { border-radius: 4px; padding: .12em .36em; font-size: .9em; }
     /* Scroll long lines inside the code, keeping the shared copy button in place. */
-    & pre.replyCode { border-radius: 10px; tab-size: 4; }
     & pre.replyCode > code {
       display: block; overflow-x: auto; white-space: pre; padding: 0;
       font-size: var(--win-body); line-height: 1.65;
     }
-    & .replyTable { overflow-x: auto; }
-    & table { width: 100%; font-size: var(--win-reading); line-height: 1.55; font-variant-numeric: tabular-nums; }
-    & th, & td { border: none; border-bottom: 1px solid var(--thin); padding: 8px 12px; min-width: 6em; vertical-align: top; }
-    & th { font-weight: 600; text-align: start; background: var(--bg); border-color: var(--line); }
+    & table { font-size: var(--win-reading); }
   }
   & .turnTime, & .turnFiles > summary {
     display: flex; align-items: center; width: fit-content; max-width: 100%;
