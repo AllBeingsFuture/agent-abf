@@ -5,7 +5,7 @@
   --reply-size: 15px;
   --win-error: color-mix(in srgb, var(--red) 80%, var(--text));
   container-type: inline-size;
-  & .messages { padding: 22px max(20px, calc((100% - var(--measure)) / 2)) 16px; }
+  & .transcript { padding: 22px max(20px, calc((100% - var(--measure)) / 2)) 24px; }
   & .messages :is(article, .user), & > .composer textarea {
     font-size: var(--reply-size); font-weight: 400; line-height: 1.72;
   }
@@ -13,7 +13,7 @@
     padding: 9px 15px; border-radius: 16px 16px 5px 16px; margin-top: 0;
     background: color-mix(in srgb, var(--note) 80%, var(--side)); max-width: min(86%, 38em);
   }
-  & .jumpLatest { left: auto; right: 14px; bottom: 8px; transform: none; }
+  & .jumpLatest { margin-right: 14px; bottom: 16px; }
   & .userTurn { margin-bottom: 4px; }
   & .replyTurn { margin-bottom: 20px; }
   & .replyTurn:has(+ .turnFiles) { margin-bottom: 3px; }
@@ -162,7 +162,7 @@
     & .usageTrigger span + .usageFallback { display: inline-flex; }
   }
   @container (max-width: 510px) {
-    & .messages { padding-inline: 14px; }
+    & .transcript { padding-inline: 14px; }
     & .workSteps progress, & .turnTime:has(.workSteps, .workWarning) .workDuration { display: none; }
     & > .composer { width: calc(100% - 20px); padding: 10px; }
     & .composerBar { gap: 3px; }
