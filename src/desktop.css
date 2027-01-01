@@ -97,17 +97,17 @@
 }
 .desktopContent .sidebarSession > button[aria-current] { color: var(--blue); font-weight: 500; }
 .desktopContent .sidebarSession > button:first-child span { min-width: 0; }
-.desktopContent .sidebarSession > button.sessionMore {
+.desktopContent .sidebarSession > button.sessionAction {
   position: static; transform: none; flex: none; margin-right: 2px; width: 24px;
 }
-.desktopContent .sidebarSession > button.sessionMore svg { width: 16px; height: 16px; }
-.desktopContent .sidebarSession:not(:hover, :has(:focus-visible, :popover-open)) > button.sessionMore { opacity: 0; }
+.desktopContent .sidebarSession > button.sessionAction svg { width: 16px; height: 16px; }
+.desktopContent .sidebarSession:not(:hover, :has(:focus-visible, :popover-open)) > button.sessionAction { opacity: 0; }
 @media (hover: none) {
-  .desktopContent .sidebarSession:not(:hover, :has(:focus-visible, :popover-open)) > button.sessionMore { opacity: .7; }
+  .desktopContent .sidebarSession:not(:hover, :has(:focus-visible, :popover-open)) > button.sessionAction { opacity: .7; }
 }
 .desktopContent .sidebarSession:hover, .desktopContent .sidebarSession:has(:popover-open) { background: var(--hover); }
 .desktopContent .sidebarSession:has([aria-current], [data-selected-child]) { background: var(--active); }
-.desktopContent .sidebarSession > .sessionMore:hover { color: var(--text); background: var(--white); }
+.desktopContent .sidebarSession > .sessionAction:hover { color: var(--text); background: var(--white); }
 .desktopContent .recent .renameProject { height: 32px; }
 .desktopContent .sidebarSession .runningDot { background: var(--blue); }
 .desktopContent .sidebarSession em { white-space: nowrap; padding: 0; background: transparent; font-size: var(--win-caption); }

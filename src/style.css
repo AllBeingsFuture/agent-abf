@@ -1339,27 +1339,17 @@ pre,
   position: relative;
 }
 .projects .sidebarSession.sessionLead > button:first-child {
-  padding-left: 38px;
+  padding-left: 5px;
+  gap: 6px;
 }
-.sidebarSession .teamToggle {
-  position: absolute;
-  top: 50%;
-  left: 2px;
-  transform: translateY(-50%);
-  width: 32px;
-  height: 26px;
-  padding: 0;
-  gap: 1px;
-  justify-content: center;
+.sessionCount {
+  flex: none;
+  min-width: 21px;
+  text-align: center;
   font-size: 12px;
   color: var(--sub);
 }
-.teamToggle > svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2.2;
-}
-.sidebarSession .teamToggle:is(:hover, :focus-visible, [aria-expanded=true]) {
+.sidebarSession > button[aria-expanded=true] .sessionCount {
   color: var(--blue);
 }
 .sidebarSession > button[data-selected-child] {
@@ -1367,6 +1357,7 @@ pre,
   color: var(--blue);
 }
 .sessionMembers {
+  --session-action-space: 54px;
   margin-left: 18px;
   padding-left: 5px;
   border-left: 1px solid var(--line);
@@ -1379,9 +1370,9 @@ pre,
   white-space: nowrap;
 }
 .sidebarSession:is(:hover, :focus-within, :has(:popover-open)) > button:first-child {
-  padding-right: 29px;
+  padding-right: var(--session-action-space, 29px);
 }
-.sidebarSession .sessionMore {
+.sidebarSession .sessionAction {
   position: absolute;
   right: 2px;
   top: 50%;
@@ -1392,7 +1383,10 @@ pre,
   justify-content: center;
   opacity: 0;
 }
-.sidebarSession:is(:hover, :focus-within, :has(:popover-open)) button.sessionMore {
+.sidebarSession .sessionCollapse {
+  right: 27px;
+}
+.sidebarSession:is(:hover, :focus-within, :has(:popover-open)) button.sessionAction {
   opacity: 1;
 }
 .previewAccess {

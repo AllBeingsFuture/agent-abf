@@ -46,6 +46,7 @@ import {
   GitFork,
   ChevronDown,
   ChevronRight,
+  ChevronsUp,
   Clock3,
   Code2,
   Folder,
@@ -1205,29 +1206,36 @@ function sessionGroups(tasks: Task[]) {
   return [...groups.values()]
 }
 
-type TeamToggle = { members: Task[]; expanded: boolean; toggle: () => void; selected: boolean }
+type SessionRowOptions = {
+  team?: { members: Task[]; expanded: boolean; expand: () => void; selected: boolean }
+  collapse?: () => void
+}
 
 function SessionGroup({ task, members, current, row }: {
   task: Task
   members: Task[]
   current?: string
-  row: (task: Task, team?: TeamToggle) => React.ReactNode
+  row: (task: Task, options?: SessionRowOptions) => React.ReactNode
 }) {
   const key = 'teamExpanded.' + task.id
   const selected = members.find(t => t.id === current)?.id
-  const [expanded, expand] = useState(() => !!selected || localStorage.getItem(key) === 'true')
+  const [expanded, setExpanded] = useState(() => !!selected || localStorage.getItem(key) === 'true')
   React.useLayoutEffect(() => {
-    if (selected) expand(true)
+    if (selected) setExpanded(true)
   }, [selected])
-  function toggle() {
-    if (expanded) localStorage.removeItem(key)
-    else localStorage.setItem(key, 'true')
-    expand(!expanded)
+  function expand() {
+    localStorage.setItem(key, 'true')
+    setExpanded(true)
+  }
+  function collapse() {
+    localStorage.removeItem(key)
+    setExpanded(false)
+    document.getElementById('session-lead-' + task.id)?.focus()
   }
   return <>
-    {row(task, { members, expanded, toggle, selected: !!selected })}
+    {row(task, { team: { members, expanded, expand, selected: !!selected } })}
     {expanded && <div className="sessionMembers" role="group" aria-label={task.title + '的子会话'}>
-      {members.map(t => row(t))}
+      {members.map(t => row(t, { collapse }))}
     </div>}
   </>
 }
@@ -1247,7 +1255,7 @@ function SidebarSessions({ tasks, current, open, chat }: {
     return () => cancelAnimationFrame(frame)
   }, [current])
   const groups = sessionGroups(tasks)
-  function row(t: Task, team?: TeamToggle) {
+  function row(t: Task, { team, collapse }: SessionRowOptions = {}) {
     if (renaming === t.id) return <form key={t.id} className="renameProject" onSubmit={async e => {
       e.preventDefault()
       if (await call('session', { id: t.id, action: 'rename', title: e.currentTarget.sessionName.value })) rename('')
@@ -1264,18 +1272,20 @@ function SidebarSessions({ tasks, current, open, chat }: {
     return (
       <div className={'sidebarSession' + (team ? ' sessionLead' : '')} key={t.id}>
         <button ref={t.id === current ? selectedRow : undefined} className={t.id === current ? 'selected' : ''}
+          id={team ? 'session-lead-' + t.id : undefined} aria-expanded={team?.expanded}
           aria-current={t.id === current ? 'page' : undefined}
           data-selected-child={team?.selected && !team.expanded ? true : undefined}
-          title={label ? label + ' AG-' + t.seq + ' · ' + t.title : t.title} onClick={() => open(t)}>
+          title={label ? label + ' AG-' + t.seq + ' · ' + t.title : t.title}
+          onClick={() => { team?.expand(); open(t) }}>
+          {team && <span className="sessionCount" title={team.members.length + ' 个子会话'}>{team.members.length}</span>}
           {t.pinned ? <SessionPin className="sessionPin" /> : (t.parent || (chat && !team)) && <Mark id={t.agent} />}
           <span>{t.title}</span>
           {waiting ? <em title={t.phase === 'waiting' ? '等待回答' : '子任务待回答'}>待回答</em>
             : running && <i className="runningDot" title={t.phase === 'running' ? '执行中' : '子任务执行中'} />}
         </button>
-        {team && <button className="teamToggle" aria-expanded={team.expanded}
-          aria-label={(team.expanded ? '收起' : '展开') + t.title + '的子会话'}
-          title={(team.expanded ? '收起' : '展开') + team.members.length + ' 个子会话'} onClick={team.toggle}>
-          {team.expanded ? <ChevronDown /> : <ChevronRight />}{team.members.length}
+        {collapse && <button className="sessionAction sessionCollapse" aria-label="收起整组会话"
+          title="收起整组会话" onClick={collapse}>
+          <ChevronsUp />
         </button>}
         <SessionMenu task={t} memberCount={team?.members.length} rename={() => rename(t.id)} />
       </div>
@@ -1296,7 +1306,7 @@ function SessionMenu({ task, memberCount, rename }: { task: Task; memberCount?: 
     void call('session', { id: task.id, action })
   }
   return <>
-    <button className="sessionMore" aria-label={'管理会话 ' + task.title}
+    <button className="sessionAction sessionMore" aria-label={'管理会话 ' + task.title}
       popoverTarget={'session-' + task.id}
       onClick={e => { e.preventDefault(); toggleMenu(e.currentTarget, menu.current!) }}>
       <Ellipsis />
