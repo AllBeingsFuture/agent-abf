@@ -25,7 +25,7 @@ import { github, prepareGitHubTask } from './github.js'
 import { githubIntake } from './githubIntake.js'
 import { githubRepos } from './githubRepos.js'
 import { githubWrite } from './githubWrite.js'
-import { editSchedule, runSchedule } from './schedules.js'
+import { bindScheduledTask, checkScheduledTask, editSchedule, finishScheduledTask, runSchedule, scheduledPrompt } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexChannels } from './channels.js'
@@ -38,7 +38,7 @@ import { cleanupCompact, compactHome, compactSettings, compactStatus, compactTit
 import { cliPath, CodexAgentLimits, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
 import { archiveDays, archiveExpiry, archivedBranches, validateQuotes, workerChannelFor } from './shared.js'
-import type { Workflow, State, Task, Phase, Project, TeamMessage, TeamReport, UserMessage, QueuedMessage } from './shared.js'
+import type { Workflow, State, Task, Phase, Project, Schedule, TeamMessage, TeamReport, UserMessage, QueuedMessage } from './shared.js'
 
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
 const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
@@ -675,6 +675,7 @@ export class Engine {
     this.preview?.stop(t)
     this.clear(t)
     t.phase = 'paused'
+    finishScheduledTask(this.state, t)
     if (t.teamLog) t.summary = !turnOnly
     delete t.rewindPoints
     return true
@@ -718,6 +719,7 @@ export class Engine {
     for (const member of t.agentPath ? group : [t]) {
       if (member.archived) continue
       member.archived = true
+      finishScheduledTask(this.state, member)
       member.archivedAt ??= Date.now()
       member.pinned = false
       this.release(member.id)
@@ -772,6 +774,7 @@ export class Engine {
   }
   private attachMember(lead: Task, child: Task) {
     child.parent = lead.id
+    if (lead.scheduleId) child.scheduleId = lead.scheduleId
     if (lead.parent) child.teamRoot = lead.teamRoot ?? lead.parent
     if (child.agent === lead.agent) {
       child.model ??= lead.model
@@ -997,6 +1000,7 @@ export class Engine {
     }
     this.jobs.add(t.id)
     const turn = this.beginTurn(t)
+    let loopContinues = false
     t.phase = 'running'
     t.progress = undefined
     t.plans = undefined
@@ -1030,6 +1034,7 @@ export class Engine {
         if (assessReports) text = prompts.continueTeam
         text = [...mail, text].join('\n\n')
       }
+      if (t.scheduleId) text = scheduledPrompt(this.state, t, text)
       t.turnUsage = undefined
       if (t.forkContext)
         text = prompts.forkContext +
@@ -1063,7 +1068,7 @@ export class Engine {
           ? '未授予额外权限，正在按现有权限继续。' : '工具执行失败后任务中断，正在继续。' })
         from = t.messages.length
         this.notify()
-        usage = await this.sendPrompt(t, link, prompts.continueAfterFailure, [])
+        usage = await this.sendPrompt(t, link, scheduledPrompt(this.state, t, prompts.continueAfterFailure), [])
       } finally {
         for (const report of reports) this.reportsInPrompt.delete(report)
       }
@@ -1094,7 +1099,9 @@ export class Engine {
         t.summary = true
       }
       if (t.role === 'worker') {
+        if (t.scheduleId && !t.parent) await checkScheduledTask(this, t)
         const completed = this.finishWorker(t)
+        if (completed) loopContinues = finishScheduledTask(this.state, t, updates.at(-1))
         if (completed && question && last) {
           void this.memPalace.checkpoint(t, question, last.text, context?.memories).catch(() => {
             if (this.quitting) return
@@ -1117,6 +1124,7 @@ export class Engine {
       this.release(t.id)
     } finally {
       if (t.phase === 'failed') {
+        finishScheduledTask(this.state, t)
         // A failed dispatcher can no longer supervise changes in the shared
         // checkout. Stop its own descendants before notifying its parent.
         if (t.agentPath && t.teamLog) this.stop(t, 'descendants')
@@ -1138,7 +1146,7 @@ export class Engine {
       this.pump()
       // A queued follow-up may have started immediately after this reply.
       const settings = this.state.notifications
-      if (!this.quitting && !t.parent && !t.archived && !turn.interrupted && !t.outbox?.length &&
+      if (!this.quitting && !loopContinues && !t.parent && !t.archived && !turn.interrupted && !t.outbox?.length &&
           ['review', 'done'].includes(t.phase) && settings?.enabled !== false)
         this.onComplete?.(t, settings?.sound !== false)
     }
@@ -1440,7 +1448,7 @@ export class Engine {
     if (expired.length) this.deleteSessions(expired)
     return this.flushCompactCleanup()
   }
-  async command(op: string, d: any = {}, desktop = false): Promise<any> {
+  async command(op: string, d: any = {}, desktop = false, schedule?: Schedule): Promise<any> {
     if (this.quitting) throw Error('程序正在退出')
     if (op === 'discover') {
       this.scan ??= discover().finally(() => { this.scan = undefined })
@@ -1590,7 +1598,20 @@ export class Engine {
       return extensions(this.project(d.project), d)
     }
     if (op === 'schedule') {
+      if (!desktop && (d.loop?.checkCommand || this.state.schedules?.some(s => s.id === d.id && s.loop?.checkCommand)))
+        throw Error('请在桌面端管理带验收命令的自动化。')
       if (d.action === 'run') return runSchedule(this, d.id)
+      if (d.action === 'stop') {
+        // A round may finish between the button click and the IPC request.
+        // Pause the schedule even if there is no longer a turn to interrupt.
+        const item = this.state.schedules?.find(s => s.id === d.id)
+        if (!item?.loop) throw Error('找不到此循环任务。')
+        editSchedule(this.state, { id: item.id, action: 'toggle', enabled: false })
+        const activeTask = this.state.tasks.find(t => t.id === item.lastTask && t.scheduleId === item.id)
+        if (activeTask && !activeTask.archived && interruptible(activeTask)) this.stopTask(activeTask)
+        else this.save()
+        return item.id
+      }
       const id = editSchedule(this.state, d)
       this.save()
       return id
@@ -1723,6 +1744,7 @@ export class Engine {
       const images = this.attachments.validate(d.images)
       const text = d.text?.trim() || (images.length ? prompts.image : '')
       const t = this.create(p.id, agent, d.title || '', text, workflow, d.auto ? '/root' : undefined)
+      if (schedule) bindScheduledTask(schedule, t)
       t.claudeMode = d.claudeMode
       if (imported) {
         t.github = imported.source
@@ -1848,6 +1870,7 @@ export class Engine {
         }
         if (!(t.agentPath && t.agent === 'gemini')) this.agent(t.agent)
         const item = this.sendMessage(t, d, desktop)
+        if (schedule) bindScheduledTask(schedule, t)
         const draftVersion = desktop && typeof d.draftVersion === 'string' ? d.draftVersion : undefined
         const sending = item && this.flushOutbox(t, { item, draftVersion })
         if (sending) {

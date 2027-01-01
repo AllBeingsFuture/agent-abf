@@ -248,6 +248,19 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
     })
     return answer.response === 1 ? send(op, d) : false
   }
+  if (op === 'schedule' && d.action === 'save' && typeof d.loop?.checkCommand === 'string') {
+    const command = d.loop.checkCommand.trim()
+    const project = engine.state.projects.find(p => p.id === d.project && !p.removed)
+    const prior = engine.state.schedules?.find(s => s.id === d.id && s.project === d.project)
+    if (project && command && command !== prior?.loop?.checkCommand && d.readOnly !== true) {
+      const answer = await dialog.showMessageBox(win, {
+        type: 'warning', buttons: ['取消', '保存并允许'], defaultId: 0, cancelId: 0,
+        message: '允许每轮结束后在本机执行验收命令？',
+        detail: [project.path, command, '命令将在任务工作目录中以本机权限运行。项目脚本可能被 Agent 修改，请仅对可信项目启用。'].join('\n\n'),
+      })
+      if (answer.response !== 1) return null
+    }
+  }
   if (op === 'devserver' && d.action === 'stop') {
     const prior = await send('devserver', { id: d.id, action: 'state' })
     const result = await send(op, d)
