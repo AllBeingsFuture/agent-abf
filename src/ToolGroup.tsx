@@ -1,20 +1,54 @@
 import { useState } from 'react'
-import { Check, ChevronRight, FileText, Pencil, Search, SquareTerminal, Wrench } from 'lucide-react'
+import {
+  Archive, Check, ChevronRight, ClipboardCheck, Copy, Download, FileDiff, FileInput, FileText, FolderOpen,
+  FolderPlus, GitBranch, Globe, Hammer, History, Package, Pencil, Search, SquareTerminal, TestTube,
+  Trash2, Users, Wrench, type LucideIcon,
+} from 'lucide-react'
 import type { Message } from '../desktop/shared'
+import { commandActions, inputActions, mcpAction, type ToolAction } from '../desktop/toolActions'
 import { isWindows } from './platform'
+
+const actions: Record<ToolAction, [string, LucideIcon]> = {
+  read: ['读取文件', FileText], list: ['查看目录', FolderOpen], search: ['搜索内容', Search],
+  edit: ['编辑文件', Pencil], write: ['写入文件', Pencil], text: ['处理文本', FileText],
+  mkdir: ['创建目录', FolderPlus], copy: ['复制文件', Copy], move: ['移动文件', FileInput], delete: ['删除文件', Trash2],
+  curl: ['发起网络请求', Globe], request: ['发起网络请求', Globe],
+  download: ['下载文件', Download], fetch: ['获取内容', Globe],
+  version: ['查看版本', SquareTerminal], help: ['查看帮助', SquareTerminal],
+  git: ['执行 Git 命令', GitBranch], status: ['查看 Git 状态', GitBranch],
+  log: ['查看提交记录', History], diff: ['对比改动', FileDiff],
+  check: ['检查类型', ClipboardCheck], lint: ['检查代码', ClipboardCheck], test: ['运行测试', TestTube],
+  build: ['构建项目', Hammer], install: ['安装依赖', Package], script: ['执行脚本', SquareTerminal],
+  context: ['访问上下文归档', Archive], contextRead: ['读取上下文', Archive], contextSearch: ['搜索上下文', Search],
+  checkpoint: ['处理检查点', Archive], batch: ['批量执行命令', SquareTerminal],
+  agents: ['查看团队成员', Users], team: ['调用团队工具', Users], mcp: ['调用 MCP 工具', Wrench],
+  run: ['运行命令', SquareTerminal], think: ['思考', Wrench],
+}
 
 // Existing transcripts encode ACP status in the final suffix, not in the title.
 export function toolInfo(tool: Message) {
   const match = tool.text.match(/ · (完成|失败|准备中|执行中)$/)
   const title = match ? tool.text.slice(0, match.index) : tool.text
-  // Older Codex records labelled MCP calls as shell commands.
-  const mcp = tool.toolKind === 'mcp' || (tool.toolKind === 'execute' && /^[\w.-]+: [\w.-]+$/.test(title))
-  const shell = tool.toolKind ? tool.toolKind === 'execute' && !mcp
-    : /^(rg|git|ls|sed|cat|curl|npm|node|python3?|find|head|tail|pwd|cd|echo|printf|bash|zsh|sh|grep|mkdir|diff)\b/.test(title)
-  const edit = tool.toolKind === 'edit'
-  const status = match?.[1]
-  const kind = mcp ? 'mcp' : shell ? 'execute' : tool.toolKind
-  return { title, shell, edit, status, kind }
+  // Older transcripts tagged MCP calls as execute or other.
+  const mcp = tool.toolKind === 'mcp' ? mcpAction(title) ?? 'mcp'
+    : (!tool.toolKind || tool.toolKind === 'execute' || tool.toolKind === 'other') && mcpAction(title)
+  const legacy = !mcp && !tool.toolKind ? commandActions(title) : undefined
+  const kind = mcp ? 'mcp' : tool.toolKind ?? (legacy?.length ? 'execute' : undefined)
+  return { title, status: match?.[1], kind, shell: kind === 'execute', edit: kind === 'edit', mcp, legacy }
+}
+
+function describeTool(tool: Message) {
+  const { mcp, legacy, ...info } = toolInfo(tool)
+  const { title, kind, shell } = info
+  let ids: ToolAction[] = []
+  if (mcp) ids = inputActions(title, tool.toolArgs) ?? [mcp]
+  else if (shell) ids = legacy ?? commandActions(title)
+  else if (kind === 'read' && title.startsWith('List files')) ids = ['list']
+  else if (kind && Object.hasOwn(actions, kind)) ids = [kind as ToolAction]
+  if (shell && ids[0] === 'run') ids = []
+  const description = ids.map(id => actions[id][0] + (mcp && id === 'curl' ? '（curl）' : '')).join('、')
+  const icon = ids.length ? actions[ids[0]][1] : shell ? SquareTerminal : Wrench
+  return { ...info, description, icon }
 }
 
 function argumentPreview(args: Message['toolArgs']) {
@@ -25,19 +59,9 @@ function argumentPreview(args: Message['toolArgs']) {
 }
 
 export function toolAction(tool: Message) {
-  const { title, kind } = toolInfo(tool)
-  switch (kind) {
-    case 'read': return '正在读取文件'
-    case 'edit': return '正在编辑文件'
-    case 'search': return '正在搜索'
-    case 'mcp': return '正在调用 ' + title + argumentPreview(tool.toolArgs)
-    case 'execute': return '正在运行命令'
-    case 'fetch': return '正在获取内容'
-    case 'think': return '正在思考'
-    case 'delete': return '正在删除文件'
-    case 'move': return '正在移动文件'
-    default: return title || '正在调用工具'
-  }
+  const { title, description, shell, kind } = describeTool(tool)
+  if (kind === 'mcp') return '正在' + description + ' · ' + title + argumentPreview(tool.toolArgs)
+  return description ? '正在' + description : shell ? '正在运行命令' : title || '正在调用工具'
 }
 
 // Use the same file identity for the log and the list below a reply. Paths
@@ -52,18 +76,13 @@ export function editPath(input: string, cwd: string) {
 }
 
 function toolRows(tool: Message, ended: boolean) {
-  const { title, shell, edit, status: reported, kind } = toolInfo(tool)
+  const info = describeTool(tool)
+  const { edit, status: reported } = info
   const status = ended && (reported === '执行中' || reported === '准备中') ? '未完成' : reported
   const files = edit && tool.toolEdits?.length && (status === '完成' || isWindows) ? tool.toolEdits : [undefined]
-  return files.map(file => ({ title, shell, edit, file, status, kind, tool }))
+  return files.map(file => ({ ...info, file, status, tool }))
 }
 type Item = ReturnType<typeof toolRows>[number]
-
-function toolIcon(item: Item) {
-  if (item.edit) return Pencil
-  if (item.shell) return SquareTerminal
-  return item.kind === 'read' ? FileText : item.kind === 'search' ? Search : Wrench
-}
 
 const argumentLabels: Record<string, string> = {
   language: '语言', intent: '用途', file: '文件', file_path: '文件', path: '路径', pattern: '匹配模式',
@@ -81,7 +100,7 @@ function Tool({ item, single }: { item: Item; single?: boolean }) {
   const { toolArgs, toolCwd, toolProgress, output, exitCode } = tool
   const mcp = kind === 'mcp'
   const failed = status === '失败'
-  const Icon = toolIcon(item)
+  const Icon = item.icon
   const label = status === '完成' ? (shell ? '已运行' : edit ? '已编辑' : mcp ? '已调用' : isWindows ? '' : '已完成') : status
   const detail = file?.path ?? title
   const preview = edit && title === 'Editing files' ? '文件' : title + argumentPreview(toolArgs)
@@ -91,6 +110,7 @@ function Tool({ item, single }: { item: Item; single?: boolean }) {
       <Icon size={15} />
       <span className="toolDescription">
         <span className="toolTitle">
+          {item.description && !edit && <span className="toolAction">{item.description} · </span>}
           {label && <span className={failed ? 'toolError' : undefined}>{label}{failed && exitCode != null && '（退出码 ' + exitCode + '）'} </span>}
           {file ? <span className="toolFile">{file.path.split(/[\\/]/).pop()}</span> : preview}
           {file?.stats && ' +' + file.stats.added + ' -' + file.stats.removed}
@@ -125,11 +145,12 @@ function Tool({ item, single }: { item: Item; single?: boolean }) {
 const active = (item: Item) => item.status === '执行中' || item.status === '准备中'
 
 function summary(items: Item[], cwd: string) {
-  if (isWindows && items.every(item => item.kind === 'read')) return `读取文件 ${items.length} 次`
+  const common = items.every(item => item.description === items[0].description) ? items[0].description : ''
+  if (isWindows && common && items.every(item => item.kind === 'read')) return common + ' ' + items.length + ' 次'
   if (isWindows && items.every(item => item.kind === 'search')) return `搜索 ${items.length} 次`
   const commands = items.filter(item => item.shell)
   const edits = items.filter(item => item.edit)
-  const other = items.length - commands.length - edits.length
+  const others = items.length - commands.length - edits.length
 
   const parts = []
   if (edits.length) {
@@ -141,10 +162,14 @@ function summary(items: Item[], cwd: string) {
     else parts.push(new Set(edits.map(item => item.tool)).size + ' 次编辑')
   }
   if (commands.length) {
-    const prefix = commands.some(active) ? '正在执行 ' : commands.some(c => c.status === '未完成') ? '' : '执行了 '
-    parts.push(prefix + commands.length + ' 条命令')
+    const running = commands.filter(c => c.status === '执行中').length
+    const pending = commands.filter(c => c.status === '准备中').length
+    const progress = [running && running + ' 条执行中', pending && pending + ' 条准备中'].filter(Boolean)
+    const prefix = progress.length || commands.some(c => c.status === '未完成') ? '' : '执行了 '
+    parts.push(prefix + commands.length + ' 条命令' + (progress.length ? '（' + progress.join('，') + '）' : ''))
   }
-  if (other) parts.push(other + ' 次工具调用')
+  if (others) parts.push(others + ' 次工具调用')
+  if (common && !edits.length) return common + ' · ' + parts.join('，')
   return parts.join('，')
 }
 
@@ -174,8 +199,8 @@ function Group({ tools, cwd, ended }: GroupProps) {
   // A single edit call can expand into several file rows.
   const failed = tools.filter(tool => toolInfo(tool).status === '失败').length
   const current = items.findLast(active)
-  const Icon = isWindows ? (items.every(item => item.kind === items[0].kind) ? toolIcon(items[0]) : Wrench)
-    : items.some(item => item.edit) ? Pencil : SquareTerminal
+  const Icon = items.every(item => item.icon === items[0].icon) ? items[0].icon
+    : items.some(item => item.edit) ? Pencil : items.every(item => item.shell) ? SquareTerminal : Wrench
   return <details className="toolGroup">
     <summary>
       <Icon size={15} />
