@@ -214,9 +214,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         ({ content, priority: 'medium', status: 'completed' })) })
       emit({ sessionUpdate: 'tool_call', toolCallId: 'read', kind: 'read', title: '读取配置', status: 'completed' })
       for (const [i, path] of ['src\\导航.ts', process.cwd().replaceAll('\\', '/') + '/SRC/导航.TS', 'src/theme.css', 'notes.md', 'tests/nav.ts', 'failed.md'].entries()) {
+        const paths = path === 'failed.md' ? [path, 'failed-too.md'] : [path]
         emit({ sessionUpdate: 'tool_call', toolCallId: 'edit-' + i, kind: 'edit', title: 'Editing files',
-          status: path === 'failed.md' ? 'failed' : 'completed', locations: [{ path }],
-          content: [{ type: 'diff', path, oldText: 'before', newText: 'after' }] })
+          status: path === 'failed.md' ? 'failed' : 'completed', locations: paths.map(path => ({ path })),
+          content: paths.map(path => ({ type: 'diff', path, oldText: 'before', newText: 'after' })) })
       }
       finish(id, '已统一侧栏和工具栏的配色，补充了键盘导航测试。')
       continue

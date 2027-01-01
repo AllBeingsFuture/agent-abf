@@ -608,7 +608,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
       const showStatus = compact &&
         !(last?.compact && last.text === '正在压缩上下文') &&
         !(last?.role === 'agent' && turn.workEnd === turn.end && turn.from === turn.end - 1)
-      const activity = isWindows ? turnActivity(t, turn.origin, turn.end, turn.latest, showStatus) : undefined
+      const activity = turnActivity(t, turn.origin, turn.end, turn.latest, showStatus)
       return { ...turn, compact, activity }
     })
     return { activeStart, failureIndex, turns }
@@ -724,7 +724,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
     rows.push(<TurnWork key={'work-' + origin} timing={timing} expanded={expanded && !compact && !(isWindows && latest && t.phase === 'failed')}
       activity={activity}>{work}</TurnWork>)
     rows.push(...answers)
-    if (activity?.files.size) rows.push(<TurnFiles key={'files-' + origin} files={activity.files} open={openFile} />)
+    if (isWindows && activity.files.size) rows.push(<TurnFiles key={'files-' + origin} files={activity.files} open={openFile} />)
   }
   return (
     <div className="conversation">
@@ -742,7 +742,7 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
             earlier()
           }}>{isWindows ? `加载之前的消息 (${start})` : `显示更早的消息 · 还有 ${start} 条`}</button>}
           {rows}
-          {live && (!isWindows || (last?.role === 'agent' && !turns.at(-1)?.activity?.live)) &&
+          {live && (!isWindows || (last?.role === 'agent' && !turns.at(-1)?.activity.live)) &&
             <ModelStatus key={t.id} id={t.id} last={last?.role}/>}
           {children}
         </div>
@@ -1322,10 +1322,8 @@ function SessionMenu({ task, memberCount, rename }: { task: Task; memberCount?: 
 const projectExpansionKey = 'projectExpanded.'
 
 function SidebarProject({
-  project, active, tasks, selectedTask, expanded, expand, choose, open, create, archiveCount, showArchive,
+  project, active, tasks, selectedTask, expanded, expand, choose, open, create,
 }: {
-  archiveCount: number
-  showArchive: () => void
   project: State['projects'][number]
   active: boolean
   tasks: Task[]
@@ -1373,10 +1371,6 @@ function SidebarProject({
             {!expanded && tasks.some(t => t.phase === 'waiting')
               ? <em title="等待回答">{tasks.filter(t => t.phase === 'waiting').length}</em>
               : !expanded && tasks.some(t => t.phase === 'running') && <i className="runningDot" title="执行中" />}
-          </button>
-          <button className="projectArchive" aria-label={project.name + '的会话归档'} aria-haspopup="dialog"
-            title={`归档会话（已归档 ${archiveCount} 条）`} onClick={showArchive}>
-            <Archive />
           </button>
           <button className="projectMore" aria-label={'管理项目 ' + project.name}
             title="管理项目" popoverTarget={'project-' + project.id}
@@ -1484,10 +1478,8 @@ function App() {
   }, [theme])
   const projects = state.projects.filter(p => !p.removed)
   const project = projects.find(p => p.id === selected) || projects.find(p => !p.hidden) || projects[0]
-  const counts = new Map<string, number>()
   const byProject = new Map<string, Task[]>()
   for (const t of state.tasks) {
-    if (t.archived || t.folded) counts.set(t.project, (counts.get(t.project) ?? 0) + 1)
     if (t.archived) continue
     const group = byProject.get(t.project)
     if (group) group.push(t)
@@ -1595,8 +1587,6 @@ function App() {
               expand={value => expandProject(p.id, value)}
               active={selectedTask ? selectedTask.project === p.id : page === 'github' && p === project}
               tasks={byProject.get(p.id) ?? []}
-              archiveCount={counts.get(p.id) ?? 0}
-              showArchive={() => showArchive(p.id)}
               selectedTask={selectedTask}
               create={() => show({ project: p.id })}
               choose={choose}

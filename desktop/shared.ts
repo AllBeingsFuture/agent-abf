@@ -73,6 +73,7 @@ export type Message = {
   turn?: TurnTiming
   compact?: { summary: string; error?: string }; rewound?: { key: string; count: number }
   toolKind?: string; output?: string; images?: StoredImage[]; agent?: string
+  toolArgs?: Record<string, string>; toolCwd?: string; toolProgress?: string; exitCode?: number
   toolEdits?: { path: string; stats?: { added: number; removed: number } }[]
   role: 'user' | 'agent' | 'tool' | 'system'; text: string; key?: string
 }

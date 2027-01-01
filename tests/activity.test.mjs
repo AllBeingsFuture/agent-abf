@@ -1,7 +1,149 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AgentActivity, updateToolEdits } from '../build/activity.js'
+import { updateToolMessage } from '../build/toolActivity.js'
 import { questionForm, validateAnswer } from '../build/questions.js'
+
+test('MCP calls retain the action and text result across separate ACP updates', () => {
+  const message = { text: '' }
+  updateToolMessage(message, { kind: 'execute', title: 'context-mode: ctx_execute', status: 'in_progress',
+    rawInput: { server: 'context-mode', tool: 'ctx_execute', arguments: {
+      language: 'shell', code: 'rg -n toolGroup src\nls -la', token: 'do-not-store', env: { SECRET: 'hidden' },
+    } } })
+  updateToolMessage(message, { _meta: { mcp_output_delta: { data: 'working' } } })
+  assert.equal(message.toolProgress, 'working')
+  assert.equal(message.output, undefined)
+  updateToolMessage(message, { rawOutput: { result: { content: [
+    { type: 'text', text: 'first' }, { type: 'image', data: 'binary' }, { type: 'text', text: 'last' },
+  ] }, error: null } })
+  updateToolMessage(message, { status: 'completed' })
+  assert.deepEqual(message, { text: 'context-mode: ctx_execute · 完成', toolKind: 'mcp',
+    toolArgs: { language: 'shell', code: 'rg -n toolGroup src\nls -la' }, output: 'first\nlast' })
+  updateToolMessage(message, { status: 'failed', rawOutput: { error: { message: 'tool timed out' } } })
+  assert.equal(message.output, 'tool timed out')
+  assert.match(message.text, / · 失败$/)
+})
+
+test('tool descriptions and progress disappear on silent completion or failure', () => {
+  for (const status of ['completed', 'failed']) {
+    const bash = { text: '' }
+    updateToolMessage(bash, { title: 'true', kind: 'execute', status: 'pending',
+      content: [{ type: 'content', content: { type: 'text', text: 'Check workspace' } }] })
+    assert.equal(bash.toolProgress, 'Check workspace')
+    updateToolMessage(bash, { status: 'in_progress' })
+    updateToolMessage(bash, { content: [{ type: 'content', content: { type: 'text', text: 'Running checks' } }] })
+    assert.equal(bash.toolProgress, 'Running checks')
+    updateToolMessage(bash, { status, rawOutput: '' })
+    assert.equal(bash.toolProgress, undefined)
+    assert.equal(bash.output, undefined)
+    const mcp = { text: '' }
+    updateToolMessage(mcp, { name: 'mcp__demo__run', status: 'in_progress',
+      _meta: { mcp_output_delta: { data: 'still working' } } })
+    updateToolMessage(mcp, { status, rawOutput: { result: { content: [] } } })
+    assert.equal(mcp.toolProgress, undefined)
+    assert.equal(mcp.output, undefined)
+  }
+})
+
+test('terminal deltas mask sensitive spans at every split before publishing or saving', () => {
+  const sample = 'sk-' + 'demo00000000' + 'SYNTHETIC_TAIL'
+  for (let i = 1; i < sample.length; i++) {
+    const message = { text: '' }
+    const append = data => updateToolMessage(message, { _meta: { terminal_output_delta: { data } } })
+    append('start\r\n' + sample.slice(0, i))
+    assert.equal(message.output, 'start\n')
+    assert.doesNotMatch(JSON.stringify(message), /demo000|SYNTHETIC/)
+    append(sample.slice(i))
+    updateToolMessage(message, { status: 'completed' })
+    assert.equal(message.output, 'start\n***')
+  }
+  const key = { text: '' }
+  for (const data of ['-----BEGIN PRIVATE KEY-----\n', 'dummy-line\n', '-----END PRIVATE KEY-----\nOK\n']) {
+    updateToolMessage(key, { _meta: { terminal_output_delta: { data } } })
+    assert.doesNotMatch(JSON.stringify(key), /dummy-line/)
+  }
+  assert.match(key.output, /OK\n$/)
+})
+
+test('JSON redaction keeps adjacent values and valid syntax in both output formats', () => {
+  const object = { nested: [{ token: 'demo', count: 3, reason: 'missing file' }] }
+  for (const result of [{ structuredContent: object }, { content: [{ type: 'text', text: JSON.stringify(object) }] }]) {
+    const message = { text: '' }
+    updateToolMessage(message, { status: 'completed', rawOutput: { result } })
+    assert.deepEqual(JSON.parse(message.output), { nested: [{ token: '***', count: 3, reason: 'missing file' }] })
+  }
+  const log = { text: '' }
+  const row = JSON.stringify(object)
+  for (const data of ['report\n' + row + '\n' + row.slice(0, 15), row.slice(15) + '\n'])
+    updateToolMessage(log, { _meta: { terminal_output_delta: { data } } })
+  assert.equal(log.output, 'report\n' + (row.replace('demo', '***') + '\n').repeat(2))
+})
+
+test('explicit tool failures override contradictory completion events in either order', () => {
+  for (const rawOutput of [{ result: { isError: true } }, { is_error: true },
+    { error: { message: 'timeout' } }, { exit_code: 2 }]) {
+    for (const order of [[{ rawOutput }, { status: 'completed' }], [{ status: 'completed' }, { rawOutput }]]) {
+      const message = { text: '' }
+      updateToolMessage(message, { title: 'test', kind: 'execute', status: 'in_progress' })
+      for (const event of order) updateToolMessage(message, event)
+      assert.equal(message.text, 'test · 失败')
+    }
+  }
+  const search = { text: '' }
+  updateToolMessage(search, { title: 'Search', kind: 'search', status: 'completed', rawOutput: { exit_code: 1 } })
+  assert.equal(search.text, 'Search · 完成')
+})
+
+test('terminal deltas keep the error tail, exit code and cwd without duplicating final snapshots', () => {
+  const message = { text: '' }
+  updateToolMessage(message, { title: 'npm run build', kind: 'execute', status: 'in_progress',
+    rawInput: { cwd: '/repo', env: { PRIVATE: 'hidden' } } })
+  const append = data => updateToolMessage(message, { _meta: { terminal_output_delta: { data } } })
+  append('\x1b[32mstart\x1b[0m\r\n')
+  append('x'.repeat(20000))
+  append('\ncompile failed')
+  updateToolMessage(message, { status: 'failed', _meta: { terminal_exit: { exit_code: 2 } } })
+  assert.equal(message.toolCwd, '/repo')
+  assert.equal(message.exitCode, 2)
+  assert.ok(message.output.length <= 8192)
+  assert.match(message.output, /^start\n.*已截断.*compile failed$/s)
+  updateToolMessage(message, { content: [{ type: 'content', content: { type: 'text', text: 'final error' } }] })
+  assert.equal(message.output, 'final error')
+  assert.equal(message.text, 'npm run build · 失败')
+  assert.doesNotMatch(JSON.stringify(message), /hidden/)
+})
+
+test('generic command titles reveal the requested command and keep the working directory', () => {
+  const message = { text: '' }
+  updateToolMessage(message, { title: 'Terminal', kind: 'execute', status: 'pending' })
+  updateToolMessage(message, { rawInput: { command: 'git status --short' },
+    _meta: { terminal_info: { cwd: '/workspace' } } })
+  updateToolMessage(message, { status: 'completed', rawOutput: { exit_code: 0 } })
+  assert.equal(message.text, 'git status --short · 完成')
+  assert.equal(message.toolCwd, '/workspace')
+  assert.equal(message.exitCode, 0)
+  const search = { text: '' }
+  updateToolMessage(search, { title: 'Search', kind: 'search', rawInput: { path: 'src', pattern: 'toolGroup' } })
+  assert.deepEqual(search.toolArgs, { path: 'src', pattern: 'toolGroup' })
+})
+
+test('direct MCP inputs and command logs exclude common secrets and edit bodies', () => {
+  const tool = { text: '' }
+  updateToolMessage(tool, { title: 'context-mode: ctx_search', name: 'mcp__context-mode__ctx_search', kind: 'other',
+    rawInput: { queries: ['first', 'second'], password: 'secret-input' },
+    rawOutput: { result: { structuredContent: { count: 3, api_key: 'secret-output' } } } })
+  assert.deepEqual(tool.toolArgs, { queries: 'first\nsecond' })
+  assert.match(tool.output, /count.*3/)
+  assert.doesNotMatch(JSON.stringify(tool), /secret-input|secret-output/)
+  const command = { text: '' }
+  updateToolMessage(command, { kind: 'execute', title: 'run --token secret-arg', rawOutput: { exit_code: 0 },
+    _meta: { terminal_output_delta: { data: 'Authorization: Bearer secret-value\nOK' } } })
+  assert.equal(command.exitCode, 0)
+  assert.doesNotMatch(JSON.stringify(command), /secret-arg|secret-value/)
+  const edit = { text: '' }
+  updateToolMessage(edit, { kind: 'edit', rawInput: { code: 'source' }, rawOutput: { output: 'source' } })
+  assert.doesNotMatch(JSON.stringify(edit), /source/)
+})
 
 test('edit rows count changed lines per path without retaining source text', () => {
   const message = {}

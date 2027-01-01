@@ -148,6 +148,7 @@ export function ArchiveSettings({ state, call, open }: Props) {
       </select>}
     </div>
     {visible.map(t => <ArchivedSession key={t.id} state={state} t={t} project={projects.get(t.project)} call={call} open={open} />)}
+    {current && current !== 'chat' && <Cleanup key={current} tasks={visible} call={call} />}
     {!visible.length && <div className="emptyArchive"><Archive size={28} /><h3>暂无归档会话</h3>
       {!isWindows && <p>归档的项目会话和独立聊天会显示在这里。</p>}</div>}
   </>

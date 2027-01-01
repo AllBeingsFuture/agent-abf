@@ -963,10 +963,12 @@ summary.turnTime:hover { color: var(--text); }
   user-select: none;
   cursor: pointer;
 }
-.toolGroup summary svg { stroke-width: 1.7; }
+.toolGroup summary svg { stroke-width: 1.7; flex: none; }
 .toolGroup summary:hover { color: var(--text); }
 .toolGroup summary:focus-visible { outline: 2px solid var(--blue); }
-.toolGroup[open] > summary > svg:last-child { transform: rotate(90deg); }
+.toolGroup[open] > summary > svg:last-child,
+.tool[open] > summary > svg:last-child { transform: rotate(90deg); }
+.toolCurrent { color: var(--text); }
 .toolError { color: var(--red); }
 .toolList {
   border-left: 1px solid var(--thin);
@@ -976,8 +978,13 @@ summary.turnTime:hover { color: var(--text); }
 .tool > summary {
   width: 100%;
   margin: 0;
-  height: 33px;
+  min-height: 33px;
 }
+.toolGroup .tool > summary.toolFailed { height: auto; }
+.toolDescription { min-width: 0; display: flex; flex-direction: column; }
+.toolDescription > .toolError { font-size: 12px; margin-bottom: 3px; }
+.toolGroup[open] > summary .toolDescription > .toolError,
+.tool[open] > summary .toolDescription > .toolError { display: none; }
 .toolTitle {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1004,13 +1011,17 @@ summary.turnTime:hover { color: var(--text); }
   overflow: auto;
   color: var(--text);
 }
-.toolPanel pre span { color: var(--grey); }
-.toolPanel div:last-child {
+.toolCwd { overflow-wrap: anywhere; }
+.toolHeader { display: flex; align-items: baseline; gap: 10px; overflow-wrap: anywhere; }
+.messages .toolHeader code { flex: 1; padding: 0; color: var(--text); background: transparent; }
+.toolField { border-top: 1px solid var(--thin); padding-top: 7px; margin-top: 7px; }
+.toolResult, .toolResult span {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
 }
+.toolResult { margin-top: 7px; gap: 12px; }
 .messages article p {
   margin: 5px 0 9px;
 }
