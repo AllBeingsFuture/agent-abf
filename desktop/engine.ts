@@ -1,7 +1,7 @@
 import { withinLimit, type Limit } from './mobile/access.js'
 import { resolveWorker, roleInstructions } from './agentRoles.js'
 import { agentCompletion, AgentWaits, dispatchAgentTool, roster } from './codexAgents.js'
-import { collaborationPolicy, forkAssignment, withQuotes, prompts, sessionPolicyVersion, teamMessage, workerPolicy, workerProviders, worktreePolicy } from './prompts.js'
+import { collaborationPolicy, forkAssignment, withQuotes, prompts, sessionPolicyVersion, teamMessage, teamResumption, workerPolicy, workerProviders, worktreePolicy } from './prompts.js'
 import { enhancementInstructions, updateEnhancement } from './modelEnhancement.js'
 import { PromptBudget } from './promptContext.js'
 import { MemPalace } from './memPalace.js'
@@ -45,6 +45,7 @@ const active = (p: Phase) => ['running', 'waiting', 'queued'].includes(p)
 // A follow-up can be queued while the interrupted turn is still unwinding.
 const interruptible = (t: Task) => active(t.phase) || t.phase === 'team' ||
   !!(t.agentPath && t.phase === 'review' && t.teamInbox?.some(m => !m.passive))
+const resumeRequest = /^(?:请?继续(?:吧|一下|原任务|完成原任务|执行|工作)?|接着做|续派|(?:please\s+)?(?:continue|resume|go on|carry on))[。.!！]*$/i
 const independentTask = (t: Task) => !t.parent && !t.scheduleId
 // ACP requires an absolute launch directory. Never make the home folder or app data a writable chat root.
 const chatLaunchDir = process.platform === 'darwin' ? '/var/empty' : tmpdir()
@@ -147,6 +148,7 @@ export class Engine {
     this.state.gh = macPath()
       .split(delimiter)
       .some((p) => existsSync(join(p, process.platform === 'win32' ? 'gh.exe' : 'gh')))
+    const teamPause = randomUUID()
     for (const t of this.state.tasks) {
       // Older sidebar archives only hid the task. Keep their original retention clock.
       if (t.folded) t.archived = true
@@ -167,7 +169,7 @@ export class Engine {
       delete t.suggestions
       delete t.agentNotices
       delete t.liveCompact
-      this.interrupt(t)
+      this.interrupt(t, { teamPause })
     }
     this.enhancementUpdates.recover()
     this.db.exec('DROP TABLE IF EXISTS usage_daily')
@@ -650,7 +652,9 @@ export class Engine {
     if (keepMail) t.teamInbox = t.teamInbox.filter(item => item.passive)
     if (!keepMail || !t.teamInbox.length) delete t.teamInbox
   }
-  private interrupt(t: Task, stoppedAt?: number, turnOnly = false) {
+  private interrupt(t: Task, { stoppedAt, turnOnly = false, teamPause }: {
+    stoppedAt?: number; turnOnly?: boolean; teamPause?: string
+  } = {}) {
     this.cancelOutbox(t)
     // A failed coordinator can still receive reports. Preserve them across restart.
     if (t.phase === 'failed' && t.teamLog && !t.summary) {
@@ -664,14 +668,24 @@ export class Engine {
     // A V2 interruption cancels work, but its owner can still receive results.
     // Preserve unread V2 results and notes over restarts, but never replay queued work.
     const keepMail = turnOnly || (stoppedAt == null && !!t.agentPath && !t.archived)
-    this.cancelTeamMessages(t, keepMail)
-    if (!pending) return false
-    const turn = t.messages.findLast(m => m.turn)?.turn
+    const turn = pending && t.messages.findLast(m => m.turn)?.turn
+    if (pending) delete t.teamPause
     if (turn && turn.finished == null) {
+      // Only active turns share a pause. Keep references to unread results, never queued assignments.
+      if (teamPause && t.agentPath && !t.archived && !turn.interrupted) {
+        t.teamPause = { id: teamPause }
+        if (!keepMail && t.teamReports)
+          t.teamPause.unread = t.teamReports.flatMap((r, i) => r.status === 'queued' ? [i] : [])
+        // A session can already exist while its first prompt is still being prepared.
+        if (t.parent && (!t.supportsResume || (t.phase === 'running' && !this.links.get(t.id)?.modelActivity)))
+          t.teamPause.needsAssignment = true
+      }
       turn.interrupted = true
       // Recovery after a crash has no reliable stop time.
       if (stoppedAt != null || this.quitting) turn.finished = stoppedAt ?? Date.now()
     }
+    this.cancelTeamMessages(t, keepMail)
+    if (!pending) return false
     this.preview?.stop(t)
     this.clear(t)
     t.phase = 'paused'
@@ -693,6 +707,7 @@ export class Engine {
   }
   private stop(t: Task, scope: 'tree' | 'descendants' | 'turn' = 'tree') {
     const now = Date.now()
+    const teamPause = scope === 'tree' && t.agentPath ? randomUUID() : undefined
     const group = [t]
     for (const task of group) {
       // A V2 follow-up can address a descendant directly through an idle owner.
@@ -700,7 +715,7 @@ export class Engine {
         group.push(...this.state.tasks.filter(c => c.parent === task.id))
       if (scope === 'descendants' && (task === t || !interruptible(task))) continue
       // A member waiting between turns can still have undelivered messages.
-      if (this.interrupt(task, now, scope === 'turn')) {
+      if (this.interrupt(task, { stoppedAt: now, turnOnly: scope === 'turn', teamPause })) {
         this.links.get(task.id)?.cancel()
         // An explicit UI stop unblocks a waiting dispatcher. A tool interrupt
         // already returns the target's status and is not mailbox activity.
@@ -719,6 +734,7 @@ export class Engine {
     for (const member of t.agentPath ? group : [t]) {
       if (member.archived) continue
       member.archived = true
+      delete member.teamPause
       finishScheduledTask(this.state, member)
       member.archivedAt ??= Date.now()
       member.pinned = false
@@ -924,16 +940,6 @@ export class Engine {
           target.teamStatus = 'interrupted'
         }
       } else {
-        if (action.trigger && !target.parent) throw Error('A follow-up must target a worker, not the root.')
-        if (target === t) throw Error('An agent cannot send a message to itself.')
-        const inactive = action.trigger && this.inactiveOwner(target)
-        if (inactive) throw Error('Resume the parent agent ' + inactive.agentPath + ' before assigning work to its children.')
-        if (action.trigger && !canWakeWorker(root, target))
-          throw Error('Cannot wake a worker with broader permissions than the team owner.')
-        if (action.trigger && (target.phase === 'failed' || target.phase === 'paused')) {
-          target.phase = 'review'
-          target.error = undefined
-        }
         this.queueTeamMessage(root, t, target, action.message, !action.trigger, action.content)
       }
     }
@@ -943,8 +949,17 @@ export class Engine {
     return action.result
   }
   private queueTeamMessage(leader: Task, sender: Task, target: Task, text: string, passive: boolean, content?: string) {
+    if (target === sender) throw Error('An agent cannot send a message to itself.')
     const key = randomUUID()
     if (!passive) {
+      if (!target.parent) throw Error('A follow-up must target a worker, not the root.')
+      const inactive = this.inactiveOwner(target)
+      if (inactive) throw Error('Resume the parent agent ' + inactive.agentPath + ' before assigning work to its children.')
+      if (!canWakeWorker(leader, target)) throw Error('Cannot wake a worker with broader permissions than the team owner.')
+      if (target.phase === 'failed' || target.phase === 'paused') {
+        target.phase = 'review'
+        target.error = undefined
+      }
       leader.summary = false
       if (target.teamStatus) {
         delete target.teamStatus
@@ -955,6 +970,42 @@ export class Engine {
     ;(target.teamInbox ??= []).push({ id: key, sender: sender.seq, text, passive, content })
     sender.messages.push({ role: 'system', text: '已发往 AG-' + target.seq + ' · ' + text })
     if (!this.waits.wake(target.id)) void this.flushOutbox(target)
+  }
+  private restorePausedReports(t: Task) {
+    for (const index of t.teamPause?.unread ?? []) {
+      const report = t.teamReports?.[index]
+      if (report?.status === 'cancelled') report.status = 'queued'
+    }
+    delete t.teamPause
+  }
+  private resumeTeam(lead: Task, pause: string) {
+    this.restorePausedReports(lead)
+    const group = roster(this.state, lead).filter(t => t.agentPath)
+    // Parents were created first. Wake them before checking their children's owners.
+    const workers = group.filter(t => t.parent && t.phase === 'paused' && !t.teamStatus && t.teamPause?.id === pause)
+      .sort((a, b) => a.seq - b.seq)
+    if (!workers.length) return ''
+    const resumed: string[] = [], paused: string[] = []
+    for (const worker of workers) {
+      const target = worker.agentPath!
+      try {
+        const owner = this.task(worker.parent!)
+        const action = dispatchAgentTool(owner, group, this.maxWorkers, 'followup_task', {
+          target, message: prompts.resumeWorker,
+        })
+        const content = worker.session && !worker.teamPause?.needsAssignment ? action.content
+          : action.content + prompts.interruptedAssignment + worker.pending
+        this.queueTeamMessage(lead, owner, worker, action.message, false, content)
+        this.restorePausedReports(worker)
+        resumed.push(target)
+      } catch {
+        // A lower slot limit, inactive owner or narrower permissions can prevent a wake.
+        paused.push(target)
+      }
+    }
+    this.save()
+    this.pump()
+    return teamResumption(resumed, paused)
   }
   private reportToLead(leader: Task, worker: Task, text: string) {
     if (leader.phase === 'review') {
@@ -1027,6 +1078,10 @@ export class Engine {
       if (!active(t.phase)) return
       let from = t.messages.length
       let text = t.pending
+      if (t.teamPause && !t.parent) {
+        const status = this.resumeTeam(t, t.teamPause.id)
+        if (status) text = status + '\n\n' + text
+      }
       const reports = t.teamReports?.filter(r => r.status === 'queued' && r.senderPath) ?? []
       const context = this.sentContext.get(link)
       if (t.agentPath) {
@@ -1293,8 +1348,9 @@ export class Engine {
     if (first && t.title === emptyTaskTitle(t.seq)) t.title = item.text.slice(0, 40)
     t.pendingImages = item.images
     const notes = this.takeTeamNotes(t)
+    const resume = t.phase === 'paused' && !t.parent && !item.images?.length && !item.quotes?.length && resumeRequest.test(item.text)
     t.messages.push(item)
-    this.startTurn(t, [...notes, withQuotes(item.text, item.quotes)].join('\n'))
+    this.startTurn(t, [...notes, withQuotes(item.text, item.quotes)].join('\n'), resume)
   }
   private takeTeamMessage(t: Task, delivery: 'prompt' | 'sent') {
     const item = t.teamInbox!.shift()!
@@ -1319,7 +1375,8 @@ export class Engine {
       ? leader.teamReports?.findLast(r => r.from === t.seq && r.status === 'sent') : undefined
     this.startTurn(t, [...notes, item.content ?? teamMessage(item.sender, item.text, prior?.text)].join('\n'))
   }
-  private startTurn(t: Task, text: string) {
+  private startTurn(t: Task, text: string, resume = false) {
+    if (!resume) delete t.teamPause
     if (t.agentPath) {
       t.summary = false
       for (let owner = t; owner.parent; ) {
@@ -1981,7 +2038,8 @@ export class Engine {
     closeSidechats(this)
     for (const child of this.logins) child.kill()
     for (const probe of this.probes) probe.close()
-    for (const t of this.state.tasks) this.interrupt(t)
+    const teamPause = randomUUID()
+    for (const t of this.state.tasks) this.interrupt(t, { teamPause })
     for (const link of this.links.values()) {
       link.cancel()
       link.close()

@@ -8,6 +8,127 @@ const spawn = (call, task_name, message = 'hold-test') =>
 const session = (e, task, action) => e.command('session', { id: task.id, action }, true)
 const prompting = (e, task) => e.links.get(task.id)?.currentPrompt
 
+test('继续 after a team stop sends unfinished work back to the same owners exactly once', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find, log } = await fixture(ctx)
+  await spawn(call, 'finished', 'inspect')
+  await call('wait_agent')
+  await spawn(call, 'unread', 'verify')
+  await until(() => lead.teamReports.length === 2)
+  await spawn(call, 'stopped')
+  await spawn(call, 'first')
+  await spawn(call, 'second')
+  const [finished, stopped, first, second] = ['finished', 'stopped', 'first', 'second'].map(find)
+  await until(() => [stopped, first, second].every(t => prompting(e, t)))
+  e.stopTask(stopped)
+  e.stopTask(lead)
+  await until(() => !e.jobs.size)
+  assert.deepEqual(lead.teamReports.map(r => r.status), ['sent', 'cancelled'])
+  const before = readFileSync(log, 'utf8').length
+  await e.command('send', { id: lead.id, text: '继续' }, true)
+  await until(() => lead.phase === 'review' && !e.jobs.size)
+  assert.deepEqual(lead.teamLog.map(m => m.to), [first.seq, second.seq])
+  assert.ok(lead.teamLog.every(m => m.from === lead.seq && m.status === 'sent'))
+  assert.deepEqual(lead.teamReports.map(r => r.from).sort(), [finished.seq, find('unread').seq, first.seq, second.seq].sort())
+  assert.ok(lead.teamReports.every(r => r.status === 'sent'))
+  assert.equal(stopped.phase, 'paused')
+  assert.equal(e.state.tasks.length, 6)
+  const requests = readFileSync(log, 'utf8').slice(before).trim().split('\n').map(line => JSON.parse(line))
+  const prompts = requests.filter(r => r.method === 'session/prompt').map(r => r.params.prompt[0].text)
+  assert.equal(requests.filter(r => r.method === 'session/load').length, 3)
+  const coordinator = prompts.find(text => text.endsWith('继续'))
+  assert.match(coordinator, /Sender: \/root\/unread/)
+  assert.doesNotMatch(coordinator, /Sender: \/root\/finished/)
+  assert.match(coordinator, /\/root\/first/)
+  assert.match(coordinator, /\/root\/second/)
+  for (const worker of [first, second]) {
+    assert.equal(prompts.filter(text => text.includes('Message Type: NEW_TASK\nTask name: ' + worker.agentPath + '\n')).length, 1)
+  }
+})
+
+test('continuing before the first worker prompt restores its scope without replaying queued work', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find, log } = await fixture(ctx)
+  const gate = Promise.withResolvers()
+  const prepare = e.memPalace.prepare.bind(e.memPalace)
+  let preparing = false
+  e.memPalace.prepare = async (t, ...args) => {
+    if (t.parent) {
+      preparing = true
+      await gate.promise
+    }
+    return prepare(t, ...args)
+  }
+  try {
+    await spawn(call, 'worker', 'Inspect the model picker')
+    await until(() => preparing)
+    await call('followup_task', { target: 'worker', message: 'cancelled-followup' })
+    e.stopTask(lead)
+  } finally {
+    gate.resolve()
+  }
+  await until(() => !e.jobs.size)
+  await e.command('send', { id: lead.id, text: '继续' }, true)
+  await until(() => lead.phase === 'review' && !e.jobs.size)
+  assert.equal(find('worker').phase, 'review')
+  assert.deepEqual(lead.teamLog.map(m => m.status), ['cancelled', 'sent'])
+  const requests = readFileSync(log, 'utf8')
+  assert.match(requests, /Inspect the model picker/)
+  assert.doesNotMatch(requests, /cancelled-followup/)
+})
+
+test('restarting stays idle until explicit continuation and preserves the original reporting chain', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find, restart } = await fixture(ctx)
+  await spawn(call, 'owner')
+  const owner = find('owner')
+  await until(() => prompting(e, owner))
+  const nested = mcp(ctx, e.links.get(owner.id).team.spec())
+  await spawn(nested, 'leaf')
+  const leaf = find('owner/leaf')
+  await until(() => prompting(e, leaf))
+  const next = await restart()
+  next.maxWorkers = 2
+  next.pump()
+  assert.equal(next.jobs.size, 0)
+  const root = next.task(lead.id)
+  assert.deepEqual(root.teamLog, [])
+  await next.command('send', { id: root.id, text: 'Continue!' }, true)
+  await until(() => root.phase === 'review' && !next.jobs.size)
+  assert.deepEqual(root.teamLog.map(m => [m.from, m.to]), [[lead.seq, owner.seq], [owner.seq, leaf.seq]])
+  assert.deepEqual(root.teamReports.map(r => r.from), [owner.seq])
+  assert.deepEqual(next.task(owner.id).teamReports.map(r => r.from), [leaf.seq])
+})
+
+test('a changed request discards the interrupted assignment, including for later continuation', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find } = await fixture(ctx)
+  await spawn(call, 'old')
+  const worker = find('old')
+  await until(() => prompting(e, worker))
+  e.stopTask(lead)
+  await until(() => !e.jobs.size)
+  for (const text of ['继续，但不要派发任务', '继续']) {
+    await e.command('send', { id: lead.id, text }, true)
+    await until(() => lead.phase === 'review' && !e.jobs.size)
+    assert.equal(worker.phase, 'paused')
+    assert.deepEqual(lead.teamLog, [])
+  }
+})
+
+test('automatic continuation honors reduced permissions and worker limits', { timeout: 15000 }, async ctx => {
+  const { e, lead, call, find, log } = await fixture(ctx)
+  for (const name of ['restricted', 'available', 'extra']) await spawn(call, name)
+  const [restricted, available, extra] = ['restricted', 'available', 'extra'].map(find)
+  await until(() => [restricted, available, extra].every(t => prompting(e, t)))
+  e.stopTask(lead)
+  await until(() => !e.jobs.size)
+  restricted.workflow.codexMode = 'agent-full-access'
+  e.maxWorkers = 1
+  await e.command('send', { id: lead.id, text: '继续。' }, true)
+  await until(() => lead.phase === 'review' && !e.jobs.size)
+  assert.deepEqual(lead.teamLog.map(m => m.to), [available.seq])
+  assert.equal(restricted.phase, 'paused')
+  assert.equal(extra.phase, 'paused')
+  assert.match(readFileSync(log, 'utf8'), /could not resume \/root\/restricted, \/root\/extra/)
+})
+
 for (const action of ['interrupt_agent', 'stop', 'dispatcher failure']) {
   test(action + ' cancels a follow-up before the interrupted turn unwinds', { timeout: 15000 }, async ctx => {
     const { e, lead, call, find, log } = await fixture(ctx)
