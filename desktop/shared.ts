@@ -184,6 +184,44 @@ export type EnhancementResources = {
   models: Record<string, 'verify' | 'compatibility'>
 }
 
+export type ScheduleRun = {
+  at: number; task?: string; note?: string; manual?: boolean; continued?: boolean; phase?: Phase
+  round?: number; checking?: boolean; exitCode?: number
+}
+export type ScheduleLoop = {
+  intervalMinutes: number; maxRuns?: number; stopWhen?: string
+  stallLimit?: number; checkCommand?: string
+}
+export type Schedule = {
+  id: string
+  title: string
+  project: string
+  agent: string
+  auto?: boolean
+  // Older schedules can be pinned to the channel configured when they were created.
+  channel?: string
+  text: string
+  time: string
+  day: number // -1 daily, -2 weekdays, -3 chosen days, 0-6 day of week in the selected time zone
+  weekdays?: number[]
+  enabled: boolean
+  loop?: ScheduleLoop
+  // Standalone manual runs can replace the most recent history entry while paused.
+  loopRuns?: number
+  loopFinishedAt?: number
+  stalled?: number
+  lastResult?: string
+  pauseReason?: string
+  // An enabled loop has no due time while its current round is in progress.
+  next: number
+  zone: string
+  fixedZone?: boolean
+  continueLast?: boolean
+  readOnly?: boolean
+  history: ScheduleRun[]
+  lastTask?: string
+}
+
 export type State = {
   codexChannels?: CodexChannel[]
   enhancementUpdates?: ResourceState<EnhancementResources>
@@ -194,7 +232,7 @@ export type State = {
   liveCompact?: LiveCompactSettings
   memPalace?: MemPalaceSettings
   archiveRetention?: { days: typeof archiveDays[number]; enabledAt: number }
-  schedules?: import('./schedules.js').Schedule[]
+  schedules?: Schedule[]
   lastSeq?: number; agents: Agent[]; projects: Project[]; tasks: Task[]; gh: boolean
 }
 

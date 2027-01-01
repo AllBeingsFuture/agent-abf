@@ -1,15 +1,21 @@
+.page.schedules {
+  container: schedules / inline-size;
+  min-height: 0;
+  padding-inline: clamp(16px, 4%, 32px);
+  overflow-wrap: anywhere;
+}
 .scheduleFields {
   display: grid;
   grid-template-columns: 2fr 1.6fr 1fr 1fr;
   gap: 12px;
 }
-.scheduleFields :is(label, select, input) {
+.scheduleFields :is(label, select, input),
+.scheduleOptions :is(label, select, input, textarea) {
   min-width: 0;
   width: 100%;
 }
 .scheduleTitle {
-  flex: 1;
-  overflow-wrap: anywhere;
+  flex: 1 1 150px;
 }
 .scheduleOptions, .scheduleStarters {
   display: grid;
@@ -32,12 +38,41 @@
 .scheduleStarters button:hover { border-color: var(--blue); }
 .scheduleStarters svg { color: var(--blue); }
 .scheduleStarters span { grid-column: 2; font-size: 11px; color: var(--grey); }
-.scheduleOptions label, .scheduleOptions select { min-width: 0; width: 100%; }
+.scheduleStop { grid-template-columns: minmax(124px, 1fr) minmax(0, 3fr); align-items: start; }
+.form .scheduleStop textarea {
+  field-sizing: content;
+  height: auto;
+  min-height: 34px;
+  max-height: min(24vh, 160px);
+  padding: 6px 12px;
+  font: 12px/1.65 ui-monospace, monospace;
+  resize: vertical;
+}
+.scheduleCommandHint {
+  border-left: 2px solid var(--amber);
+  padding-left: 10px;
+}
+.schedules [role='alert'] { color: var(--red); }
+.scheduleFlags { flex-wrap: wrap; gap: 10px 24px; }
 .scheduleWeek { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .scheduleWeek button { border: 1px solid var(--line); border-radius: 8px; padding: 7px 2px; color: var(--grey); }
 .scheduleWeek button[aria-pressed=true] { border-color: var(--blue); background: var(--active); color: var(--blue); }
-.scheduleHeader { flex-wrap: wrap; }
+.scheduleHeader, .scheduleConfirm, .schedules details .row { flex-wrap: wrap; }
+.scheduleProgress {
+  margin: -6px 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.scheduleProgress .row { flex-wrap: wrap; gap: 6px 14px; }
+.scheduleProgress .inline { gap: 6px; font-weight: 500; }
+.scheduleProgress button { margin-left: auto; color: var(--blue); }
+.scheduleProgress .hint { margin-top: 4px; }
+.scheduleProgress code { white-space: pre-wrap; user-select: text; }
 .scheduleConfirm { font-size: 12px; margin: 10px 0; }
+.scheduleConfirm .spacer { flex-basis: 180px; }
 .schedules summary {
   cursor: pointer;
   color: var(--grey);
@@ -50,6 +85,18 @@
 .schedules details button {
   color: var(--blue);
 }
-@media (max-width: 900px) {
-  .scheduleFields { grid-template-columns: 1fr 1fr; }
+@container schedules (max-width: 560px) {
+  .scheduleFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scheduleTitle { flex-basis: 100%; }
+  .scheduleStarters { grid-template-columns: 1fr; }
+}
+@container schedules (max-width: 400px) {
+  .schedules .setup { padding: 14px; }
+  .scheduleOptions { grid-template-columns: minmax(0, 1fr); }
+  .scheduleConfirm .spacer { flex-basis: 100%; }
+}
+@container schedules (max-width: 300px) {
+  .scheduleFields { grid-template-columns: minmax(0, 1fr); }
+  .schedules .modes { flex-direction: column; }
+  .schedules .modes button { flex: none; }
 }
