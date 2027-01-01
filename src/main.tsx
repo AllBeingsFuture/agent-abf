@@ -541,11 +541,12 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
   const follow = useRef(true)
   const lastTop = useRef(0)
   const [paused, pause] = useState(false)
-  const [first, setFirst] = useState(() => Math.max(0, t.messages.length - historyPageSize))
+  const latestStart = Math.max(0, t.messages.length - historyPageSize)
+  const [first, setFirst] = useState(latestStart)
   const anchor = useRef<{ node: Element; top: number } | null>(null)
   // Use stable, bounded tool groups so loading earlier history preserves the
   // absolute reply indices and already-expanded details.
-  let start = Math.min(first, Math.max(0, t.messages.length - historyPageSize))
+  let start = Math.min(first, latestStart)
   while (start % historyPageSize && t.messages[start]?.role === 'tool' && t.messages[start - 1]?.role === 'tool') start--
   function earlier() {
     const firstRow = content.current?.querySelector(':scope > :not(.loadHistory)')
@@ -561,9 +562,10 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
       lastTop.current = el.scrollTop
     }
     anchor.current = null
-    if (follow.current && t.messages.length - first >= historyPageSize * 2)
-      setFirst(t.messages.length - historyPageSize)
-  }, [first, t.messages.length, paused])
+    // After a rewind, keep the shortened page fixed as new messages arrive.
+    if (first > latestStart || (follow.current && latestStart - first >= historyPageSize))
+      setFirst(latestStart)
+  }, [first, latestStart, paused])
   const live = t.phase === 'running' && !t.questions.length
   const last = t.messages.at(-1)
   function jump() {
@@ -578,18 +580,22 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
     if (sent) jump()
   }, [sent])
   function trackScroll(el: HTMLDivElement) {
-    // Content can grow between our scroll write and its delayed scroll event.
-    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) follow.current = true
+    // Even a small trackpad movement away from the bottom should pause the stream.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 1) follow.current = true
     else if (el.scrollTop < lastTop.current) follow.current = false
     lastTop.current = el.scrollTop
     pause(!follow.current)
   }
   React.useLayoutEffect(() => {
+    const el = viewport.current!
     const observer = new ResizeObserver(() => {
-      if (follow.current) jump()
+      if (!follow.current) return
+      // A resize can arrive before the scroll event from an upward gesture.
+      if (el.scrollTop < lastTop.current) trackScroll(el)
+      else jump()
     })
     observer.observe(content.current!)
-    observer.observe(viewport.current!)
+    observer.observe(el)
     jump()
     return () => observer.disconnect()
   }, [])
@@ -751,12 +757,12 @@ function Conversation({ t, children, append, fork, rewind, openLink, openFile, q
             <ModelStatus key={t.id} id={t.id} last={last?.role}/>}
           {children}
         </div>
+        {paused && (
+          <button className="jumpLatest" onClick={jump} title="回到最新消息">
+            <ArrowDown size={16} />
+          </button>
+        )}
       </div>
-      {paused && (
-        <button className="jumpLatest" onClick={jump} title="回到最新消息">
-          <ArrowDown size={16} />
-        </button>
-      )}
     </div>
   )
 }
@@ -1211,7 +1217,7 @@ function sessionGroups(tasks: Task[]) {
 }
 
 type SessionRowOptions = {
-  team?: { members: Task[]; expanded: boolean; expand: () => void; selected: boolean }
+  team?: { members: Task[]; expanded: boolean; toggle: () => void; selected: boolean }
   collapse?: () => void
 }
 
@@ -1237,7 +1243,7 @@ function SessionGroup({ task, members, current, row }: {
     document.getElementById('session-lead-' + task.id)?.focus()
   }
   return <>
-    {row(task, { team: { members, expanded, expand, selected: !!selected } })}
+    {row(task, { team: { members, expanded, toggle: expanded ? collapse : expand, selected: !!selected } })}
     {expanded && <div className="sessionMembers" role="group" aria-label={task.title + '的子会话'}>
       {members.map(t => row(t, { collapse }))}
     </div>}
@@ -1280,7 +1286,7 @@ function SidebarSessions({ tasks, current, open, chat }: {
           aria-current={t.id === current ? 'page' : undefined}
           data-selected-child={team?.selected && !team.expanded ? true : undefined}
           title={label ? label + ' AG-' + t.seq + ' · ' + t.title : t.title}
-          onClick={() => { team?.expand(); open(t) }}>
+          onClick={() => { team?.toggle(); open(t) }}>
           {team && <span className="sessionCount" title={team.members.length + ' 个子会话'}>{team.members.length}</span>}
           {t.pinned ? <SessionPin className="sessionPin" /> : (t.parent || (chat && !team)) && <Mark id={t.agent} />}
           <span>{t.title}</span>

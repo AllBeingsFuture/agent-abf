@@ -848,6 +848,8 @@ input[role="switch"]:disabled { opacity: .45; cursor: default; }
 }
 .transcript {
   display: flow-root;
+  /* Keep the space above the composer inside the scrollable area. */
+  padding: 14px max(24px, calc((100% - 740px) / 2)) 22px;
 }
 .turnTime {
   display: flex;
@@ -887,10 +889,10 @@ summary.turnTime:hover { color: var(--text); }
   overflow-anchor: none;
 }
 .jumpLatest {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Keep native wheel scrolling over the button without adding scroll height. */
+  position: sticky;
+  bottom: 18px;
+  margin: -32px auto 0;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -947,7 +949,6 @@ summary.turnTime:hover { color: var(--text); }
   }
 }
 .messages {
-  padding: 14px max(24px, calc((100% - 740px) / 2));
   font-size: 14px;
   line-height: 1.75;
   overflow-wrap: anywhere;
@@ -1144,7 +1145,7 @@ pre,
   anchor-name: --composer;
   border: 1px solid var(--line);
   border-radius: 18px;
-  margin: 8px auto 0;
+  margin: 0 auto;
   padding: 12px;
   background: var(--surface);
   box-shadow: var(--composer-shadow);
