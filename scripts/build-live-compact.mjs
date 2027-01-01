@@ -19,8 +19,9 @@ await build({
         if (!source.includes(lookup)) throw Error('Review Live Compact MCP session binding.')
         return { contents: source.replace(lookup, 'const id = process.argv[4] || meta?.threadId ||') }
       })
-      // Use the same preview estimate for the runner's literal cat check and
-      // final admission. Keep the measured savings and reread cost checks.
+      // Use a 160-token estimate for the shorter standard preview in both the
+      // literal cat check and final admission. Actual savings and reread cost
+      // still decide whether to replace the output.
       builder.onLoad({ filter: /[\\/]codex-live-compact[\\/]src[\\/]session-policy\.js$/ }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
         const policy = 'ingressPolicy(s, failed = false)'
@@ -30,7 +31,7 @@ await build({
         return { contents: source
           .replace(policy, 'ingressPolicy(s, failed = false, mcp = false)')
           .replace(base, "const concise = p.cfg.preset === 'latest' && !failed && !mcp\n" +
-            '  const base = computeBashIngressThreshold(...args,concise ? 256 : POLICY_PRIORS.DEFAULT_PREVIEW_TOKENS,q)')
+            '  const base = computeBashIngressThreshold(...args,concise ? 160 : POLICY_PRIORS.DEFAULT_PREVIEW_TOKENS,q)')
           .replace('threshold:Math.max(base,', 'concise, threshold:Math.max(base,') }
       })
       // Reuse upstream JSON summaries and diagnostic matching for both previews.

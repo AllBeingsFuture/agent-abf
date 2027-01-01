@@ -290,6 +290,55 @@ test('standard previews medium commands, preserves diagnostics and adapts after 
   assert.equal(compactStatus(runtime, 'test').archived, 1)
 })
 
+test('standard compacts smaller successful outputs in both hooks while keeping short answers inline', ctx => {
+  const rows = Array.from({ length: 48 }, (_, i) => 'ok ' + (i + 1) + ' - output case ' + i + ' passed in 200 ms')
+  const stdout = rows.join('\n') + '\n'
+  const { home, hook, recall } = fixture(ctx)
+  assert.ok(Buffer.byteLength(stdout) < 2048)
+  const short = stdout.slice(0, 1200)
+  assert.equal(archive(home, 'test', Buffer.from(short)), undefined)
+  writeFileSync(join(home, 'output.log'), stdout)
+  const command = windows ? "[Console]::Write([IO.File]::ReadAllText('output.log'))" : 'cat output.log'
+  const change = hook('PreToolUse', { tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command } })
+  assert.ok(change.hookSpecificOutput?.updatedInput)
+  const preview = execute(change.hookSpecificOutput.updatedInput.command, { cwd: home, encoding: 'utf8' })
+  assert.ok(Buffer.byteLength(preview) < Buffer.byteLength(stdout) / 4)
+  assert.ok(preview.startsWith(rows[0]) && preview.includes(rows.at(-1)))
+  const target = preview.match(/ingress:[a-f0-9]+/)[0]
+  assert.deepEqual(recall({ action: 'read', target: target + '#L24' }).lines, [{ line: 24, text: rows[23] }])
+
+  const claude = fixture(ctx, enabled, 'shorter')
+  const after = stdout => claude.hook('PostToolUse', { tool_name: 'Bash', tool_response: { stdout } })
+  assert.deepEqual(after(short), {})
+  const result = after(stdout).hookSpecificOutput.updatedToolOutput.stdout
+  assert.ok(Buffer.byteLength(result) < Buffer.byteLength(stdout) / 4)
+  assert.match(result, /\[shadow:ingress:/)
+})
+
+test('standard keeps key diagnostics after noisy traces and bounds multibyte stderr', ctx => {
+  const { home, recall } = fixture(ctx)
+  const error = 'path/'.repeat(68) + 'Error: missing primary key ' + '🔍'.repeat(80)
+  const medium = 'prefix\n'.repeat(30) + error + '\n' + 'suffix-'.repeat(100) + '\n'
+  const preview = archive(home, 'medium', Buffer.from(medium), { code: 0 }).sample
+  assert.match(preview, /\[L31\] .*Error: missing primary key/)
+  assert.ok(preview.isWellFormed())
+  assert.doesNotMatch(preview, /\uFFFD/)
+
+  const rows = Array.from({ length: 300 }, (_, i) => '    at worker.run (src/worker.ts:' + i + ':4)')
+  rows[150] = '检查失败，正在重试'
+  rows[205] = 'path/'.repeat(80) + 'Error: missing required value'
+  const stderr = '处理中🔍'.repeat(120) + '最后警告\n'
+  const text = rows.join('\n') + '\n' + stderr + 'finished\n'.repeat(60)
+  const { sample, target } = archive(home, 'test', Buffer.from(text), { code: 0, stderr })
+  assert.match(sample, /\[L151\] 检查失败，正在重试/)
+  assert.match(sample, /\[L206\] .*Error: missing required value/)
+  assert.match(sample, /\[stderr\][\s\S]*最后警告/)
+  assert.ok(Buffer.byteLength(sample) < 1800)
+  assert.ok(sample.isWellFormed())
+  assert.doesNotMatch(sample, /\uFFFD/)
+  assert.deepEqual(recall({ action: 'read', target: target + '#L206' }).lines, [{ line: 206, text: rows[205] }])
+})
+
 test('compact previews bound UTF-8 edges, retain JSON structure and collapse duplicate output', ctx => {
   const { home, recall } = fixture(ctx)
   const json = JSON.stringify({ start: '开始', data: '🔍文件'.repeat(1200), end: '结束' })
@@ -299,8 +348,13 @@ test('compact previews bound UTF-8 edges, retain JSON structure and collapse dup
   assert.doesNotMatch(result.sample, /\uFFFD/)
   assert.ok(result.sample.isWellFormed())
   assert.match(result.sample, /\[stderr\]\nbuild warning/)
-  assert.ok(Buffer.byteLength(result.sample) < 1800)
+  assert.ok(Buffer.byteLength(result.sample) < 1000)
   assert.equal(recall({ action: 'read', target: result.target }).lines[0].text, json)
+  const wide = JSON.stringify({ ['字段🔎'.repeat(90)]: 'value'.repeat(1200) })
+  const keys = archive(home, 'wide', Buffer.from(wide)).sample.split('\n')[0]
+  assert.match(keys, /^JSON keys 字段🔎.*…$/)
+  assert.ok(Buffer.byteLength(keys) <= 192)
+  assert.doesNotMatch(keys, /\uFFFD/)
   const log = 'scanning project files...\n'.repeat(300)
   const preview = archive(home, 'test', Buffer.from(log)).sample
   assert.match(preview, /\[×24\] scanning project files/)
