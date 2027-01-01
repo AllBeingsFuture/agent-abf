@@ -8,7 +8,8 @@ import { MemPalace } from './memPalace.js'
 import { ResourceUpdater } from './resourceUpdates.js'
 import { enhancementSource } from './enhancementResources.js'
 import { questionForm, validateAnswer, type AnswerResult } from './questions.js'
-import { AgentActivity, updateToolEdits } from './activity.js'
+import { AgentActivity } from './activity.js'
+import { updateToolMessage } from './toolActivity.js'
 import { Timeline, rewindable, uncertainRewind, readRewind } from './rewind.js'
 import { sidechat, closeSidechat, closeSidechats, activeSidechat } from './sidechat.js'
 import { devserver, closeDevServer, closeDevServers, activeDevServer } from './devserver.js'
@@ -471,23 +472,15 @@ export class Engine {
             timeline?.entity('agent_message', u.messageId, t.messages.at(-1))
           } else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
             const key = u.toolCallId
-            const old = t.messages.findLast(m => m.role === 'tool' && m.key === key)
+            // A fresh call after a session restart may reuse a completed ID.
+            // Only updates should inherit its final status and output.
+            const prior = t.messages.findLast(m => m.role === 'tool' && m.key === key)
+            const old = u.sessionUpdate === 'tool_call' && prior && / · (完成|失败)$/.test(prior.text) ? undefined : prior
             const message: Task['messages'][number] = old ?? { key, role: 'tool', text: '' }
-            const split = message.text.lastIndexOf(' · ')
             const title = u.title && t.agent === 'codex' && link.compact?.home
               ? compactTitle(this.host, link.compact.home, link.session, u.title)
-              : u.title || message.text.slice(0, split) || '工具'
-            const status = u.status
-              ? { failed: '失败', completed: '完成', pending: '准备中', in_progress: '执行中' }[u.status]
-              : split < 0 ? '准备中' : message.text.slice(split + 3)
-            const clip = (text: string) => text.length > 8192 ? text.slice(0, 8192) + '\n…（已截断）' : text
-            message.text = clip(title) + ' · ' + status
-            message.toolKind = u.kind ?? message.toolKind
-            if (message.toolKind === 'edit') updateToolEdits(message, u)
-            const output = u.content?.flatMap(c =>
-              c.type === 'content' && c.content.type === 'text' ? [c.content.text] : []
-            ).join('\n')
-            if (output) message.output = clip(output)
+              : u.title
+            updateToolMessage(message, u, title)
             if (!old) t.messages.push(message)
             timeline?.entity('tool_call', u.toolCallId, message)
           }

@@ -127,7 +127,7 @@ export function turnActivity(task: Task, from: number, end: number, latest: bool
     tools++
     if (status === '失败') failed++
     if (live && (status === '执行中' || status === '准备中')) currentTool = message
-    if (message.toolKind !== 'edit' || status !== '完成') continue
+    if (!isWindows || message.toolKind !== 'edit' || status !== '完成') continue
     for (const edit of message.toolEdits ?? []) {
       const { name, local, key } = editPath(edit.path, task.cwd)
       if (!name) continue
@@ -180,11 +180,11 @@ function WorkLabel({ activity, elapsed }: { activity: Activity; elapsed: ReactNo
 }
 
 export function TurnWork({ timing, expanded, children, activity }: {
-  timing?: TurnTiming; expanded: boolean; children: ReactNode[]; activity?: Activity
+  timing?: TurnTiming; expanded: boolean; children: ReactNode[]; activity: Activity
 }) {
   const elapsed = timing && (!timing.interrupted || timing.finished != null) &&
-    (!activity || activity.live || timing.finished != null) && <Elapsed {...timing} />
-  if (activity) {
+    (!isWindows || activity.live || timing.finished != null) && <Elapsed {...timing} />
+  if (isWindows) {
     const showTime = activity.live || (timing?.finished != null && timing.finished - timing.started >= 1000)
     if (!children.length) return activity.live ? <div className="turnTime thinking">
       <CircleDashed size={15}/><WorkStatus activity={activity}/>
@@ -200,7 +200,12 @@ export function TurnWork({ timing, expanded, children, activity }: {
   }
   if (!children.length) return elapsed && <div className="turnTime">{elapsed}</div>
   return <details className="turnWork" open={expanded}>
-    <summary className="turnTime">{elapsed || '执行过程'}<ChevronRight size={15} /></summary>
+    <summary className="turnTime">
+      {elapsed || '执行过程'}
+      {activity.tools > 0 && <span>· {activity.tools} 次操作</span>}
+      {activity.failed > 0 && <span className="toolError">· {activity.failed} 次失败</span>}
+      <ChevronRight size={15} />
+    </summary>
     {children}
   </details>
 }
