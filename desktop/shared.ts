@@ -122,6 +122,8 @@ export type Task = {
   teamRoot?: string
   sharedWorkspace?: boolean
   teamStatus?: 'closed' | 'interrupted'
+  // Shared only by turns interrupted together. Never restart these on launch.
+  teamPause?: { id: string; unread?: number[]; needsAssignment?: boolean }
   teamLog?: { from: number; to: number; text: string; time: number; key: string; status: 'queued' | 'sent' | 'cancelled' }[]
   teamReports?: TeamReport[]
   workflow?: Workflow
