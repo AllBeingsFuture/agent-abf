@@ -126,6 +126,8 @@ test('chats and project tasks share the selected model per agent across restarts
   const { id } = await run('chat')
   await e.command('model', { id, model: 'Fast' })
   await e.command('config', { id, key: 'effort', value: 'high' })
+  e.state.chatModelDefaults['codex:magpie'] = '6.3 Astra'
+  e.save()
   e.shutdown()
   e.db.close()
   e = open()
@@ -133,8 +135,12 @@ test('chats and project tasks share the selected model per agent across restarts
   const project = await e.command('add', { path: dir })
   const task = await run('create', { project })
   assert.equal(task.model, 'Fast')
-  const explicit = await run('create', { project, workflow: { model: '6.3 Astra' } })
-  assert.equal(explicit.model, '6.3 Astra')
+  // The retired workflow.model option and a different channel's saved model
+  // must not override the user's Codex choice on an ordinary project task.
+  const legacy = await run('create', { project, workflow: { model: '6.3 Astra' } })
+  assert.equal(legacy.workflow.model, undefined)
+  assert.equal(legacy.model, 'Fast')
+  assert.equal(e.state.chatModelDefaults['codex:magpie'], '6.3 Astra')
   assert.equal((await run('send', { id: old.id })).model, '6.3 Astra')
   writeFileSync(log, '')
   assert.equal((await run('chat')).model, 'Fast')

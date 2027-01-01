@@ -12,6 +12,7 @@ type Scheduler = {
   quitting: boolean
   save(): void
   command(op: string, data: object, desktop?: boolean, schedule?: Schedule): Promise<string>
+  taskChannel?(task: Pick<Task, 'agent' | 'workflow'>): { id: string; validate?: () => Promise<void> } | undefined
   busy?: Set<string>
   jobs?: Set<string>
   hasLiveSession?(task: Task): boolean
@@ -42,9 +43,12 @@ function validate(state: State, item: Schedule) {
   if (!state.projects.some(p => p.id === item.project && p.id !== 'sample' && !p.removed)) throw Error('请选择可用的本地项目。')
   if (!state.agents.some(a => a.id === item.agent)) throw Error('请选择可用的 Agent。')
   if (item.readOnly && item.auto && item.agent !== 'codex') throw Error('报告模式仅支持 Codex 多 Agent 自动编排。')
-  const channel = item.agent === 'codex' && item.channel || undefined
-  if (channel && !state.codexChannels?.some(c => c.id === channel))
-    throw Error('此定时任务使用的 Codex 渠道已删除，请新建定时任务。')
+  const channel = item.channel || undefined
+  if (channel === 'magpie') {
+    if (item.agent !== 'codex' && item.agent !== 'claude') throw Error('仅 Codex 和 Claude 支持 Magpie 渠道。')
+  } else if (channel && (item.agent !== 'codex' || !state.codexChannels?.some(c => c.id === channel))) {
+    throw Error('此定时任务的渠道不可用，请编辑并重新选择。')
+  }
   if (item.loop !== undefined) {
     item.loop = loopSettings(item.loop)
     if (item.readOnly && item.loop.checkCommand) throw Error('报告模式不能执行验收命令。')
@@ -114,13 +118,16 @@ export function editSchedule(state: State, d: Partial<Schedule> & { action: stri
   // An edit must never attach a new command to work already in flight.
   if (existing?.loop && existing.loopRuns && existing.history[0]?.round && !existing.pauseReason && existing.loopFinishedAt === undefined)
     throw Error('请等当前循环任务结束或停止本轮后再编辑。')
+  const retained = existing && existing.project === d.project && existing.agent === d.agent ? existing.channel ?? '' : ''
+  const channel = d.channel === undefined ? retained : d.channel
+  if (channel !== '' && channel !== 'magpie' && channel !== retained) throw Error('请选择有效的定时任务渠道。')
   const item: Schedule = {
     id: existing?.id ?? crypto.randomUUID(),
     title: d.title.trim().slice(0, 100),
     text: d.text.trim(),
     agent: d.agent ?? '',
     auto: d.auto === true,
-    channel: existing && existing.project === d.project && existing.agent === d.agent ? existing.channel : '',
+    channel,
     project: d.project ?? '',
     day: d.day ?? -1,
     weekdays: d.day === -3 && Array.isArray(d.weekdays) ? [...d.weekdays] : undefined,
@@ -144,7 +151,7 @@ export function editSchedule(state: State, d: Partial<Schedule> & { action: stri
     if (!item.loop?.stallLimit || existing.loop?.stallLimit !== item.loop.stallLimit ||
         existing.loop.checkCommand !== item.loop.checkCommand || existing.loop.stopWhen !== item.loop.stopWhen ||
         existing.text !== item.text || existing.project !== item.project || existing.agent !== item.agent ||
-        !!existing.auto !== item.auto || existing.readOnly !== item.readOnly) resetProgress(existing)
+        existing.channel !== item.channel || !!existing.auto !== item.auto || existing.readOnly !== item.readOnly) resetProgress(existing)
     Object.assign(existing, item)
   } else schedules.unshift(item)
   return item.id
@@ -153,6 +160,7 @@ export function editSchedule(state: State, d: Partial<Schedule> & { action: stri
 function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow: Workflow) {
   if (item.auto && engine.state.tasks.some(child => (child.teamRoot ?? child.parent) === previous.id && !child.archived &&
       (child.agent !== item.agent || child.workflow?.channel !== workflow.workerChannel ||
+       child.workflow?.claudeChannel !== workflow.claudeChannel ||
        (child.workflow?.workerChannel != null && child.workflow.workerChannel !== workflow.workerChannel)))) return false
   const live = engine.hasLiveSession?.(previous)
   const mode = previous.controls?.find(c => c.kind === 'mode')?.value
@@ -163,14 +171,34 @@ function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow
     (live || previous.supportsResume === true) &&
     !previous.archived && !previous.folded && !previous.parent && !previous.forkContext && !previous.github &&
     ['done', 'review'].includes(previous.phase) &&
-    previous.workflow?.channel === workflow.channel && previous.workflow?.codexMode === workflow.codexMode &&
+    previous.workflow?.channel === workflow.channel && previous.workflow?.claudeChannel === workflow.claudeChannel &&
+    previous.workflow?.codexMode === workflow.codexMode &&
     (item.agent === 'codex' ? (mode || initialCodexMode(previous)) === workflow.codexMode
       : (mode ?? '') === (previous.scheduleMode ?? ''))
+}
+
+// The public channel list can lag a disconnect. Recheck the live gateway before
+// creating a task or sending a prompt to a previously scheduled session.
+async function magpieReady(engine: Scheduler, task: Pick<Task, 'agent' | 'workflow'>) {
+  if (!engine.state.codexChannels?.some(c => c.id === 'magpie')) return false
+  if (!engine.taskChannel) return true
+  try {
+    const gateway = engine.taskChannel(task)
+    if (gateway?.id !== 'magpie') return false
+    await gateway.validate?.()
+    return engine.taskChannel(task) === gateway
+  } catch { return false }
 }
 
 function recordRun(item: Schedule, run: Run) {
   item.history.unshift(run)
   item.history.length = Math.min(item.history.length, 20)
+}
+
+// Offline attempts have no task or round. A reserved but unbound round must
+// still count, so a crash between save and create never replays that round.
+function latestAttempt(item: Schedule, from = 0) {
+  return item.history.find((r, i) => i >= from && (r.round || r.task))
 }
 
 // Bind before the engine saves and starts the turn.
@@ -196,7 +224,7 @@ export function scheduledPrompt(state: State, task: Task, text: string) {
   if (!current) return text
   const { item, loop } = current
   if (!loop.stopWhen && !loop.stallLimit && !loop.checkCommand) return text
-  const previousExit = loop.checkCommand && (item.loopRuns ?? 0) > 1 ? item.history[1]?.exitCode : undefined
+  const previousExit = loop.checkCommand && (item.loopRuns ?? 0) > 1 ? latestAttempt(item, 1)?.exitCode : undefined
   return loopPrompt(text, loop.stopWhen, !!loop.stallLimit, previousExit)
 }
 
@@ -269,7 +297,7 @@ function evaluateResult(item: Schedule, loop: Loop, run: Run, reply?: Message) {
 }
 
 function settleLoop(item: Schedule, task: Task, now: number, reply?: Message) {
-  const run = item.history[0]
+  const run = latestAttempt(item)
   if (!item.loop || item.pauseReason || run?.task !== task.id) return false
   const counted = !!run.round && run.round === item.loopRuns
   if (!counted && !item.enabled) return false
@@ -307,26 +335,47 @@ function isBusy(engine: Scheduler, task: Task) {
 async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: boolean) {
   if (engine.quitting || dispatching.has(item)) throw Error('正在分派任务，请稍后重试。')
   const previous = engine.state.tasks.find(t => t.id === item.lastTask)
-  const busy = previous && isBusy(engine, previous)
-  if (manual && busy) throw Error('上次任务尚未结束，请稍后重试。')
+  const busy = () => previous && isBusy(engine, previous)
+  if (manual && busy()) throw Error('上次任务尚未结束，请稍后重试。')
   const run: Run = { at: manual || item.loop ? now : item.next, manual }
-  if (item.loop && item.enabled) {
-    run.round = item.loopRuns = (item.loopRuns ?? 0) + 1
-    delete item.loopFinishedAt
-    item.next = 0
-  } else if (!manual) item.next = nextRun(item, now)
-  recordRun(item, run)
+  if (!manual && !item.loop) item.next = nextRun(item, now)
+  function skip(note: string) {
+    run.note = note
+    if (item.loop) {
+      if (!manual) item.next = now + 60_000
+      // Preserve the last real round and its check result during a long outage.
+      const last = item.history[0]
+      if (last?.note === note && !last.task && !last.round) item.history.shift()
+    }
+    recordRun(item, run)
+    if (manual) throw Error(note)
+  }
   dispatching.add(item)
   try {
-    if (busy) run.note = '上次任务尚未结束，已跳过'
+    if (busy()) return skip('上次任务尚未结束，已跳过')
     else {
-      run.note = '正在创建任务'
-      engine.save()
       const channel = validate(engine.state, item)
       const workflow: Workflow = {
-        executor: item.agent, channel, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
+        executor: item.agent, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
+        channel: item.agent === 'codex' ? channel : undefined,
+        claudeChannel: item.agent === 'claude' && channel === 'magpie' ? channel : undefined,
       }
-      if (item.auto) workflow.workerChannel = channel
+      if (channel === 'magpie') {
+        const ready = await magpieReady(engine, { agent: item.agent, workflow })
+        if (!ready) return skip('Magpie 网关未连接，已跳过本次执行。请在「设置 → Magpie」中连接。')
+        if (engine.quitting) return skip('abf 正在退出，已跳过本次执行。')
+        if (busy()) return skip('上次任务尚未结束，已跳过')
+        validate(engine.state, item)
+      }
+      if (item.auto && item.agent === 'codex') workflow.workerChannel = channel
+      if (item.loop && item.enabled) {
+        run.round = item.loopRuns = (item.loopRuns ?? 0) + 1
+        delete item.loopFinishedAt
+        item.next = 0
+      }
+      recordRun(item, run)
+      run.note = '正在创建任务'
+      engine.save()
       if (previous && canContinue(engine, previous, item, workflow)) {
         const last = item.history.find(r => r.task === previous.id)
         if (last) last.phase ??= previous.phase
@@ -345,6 +394,7 @@ async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: 
     }
   } catch (error) {
     run.note = error instanceof Error ? error.message : '无法创建任务'
+    if (item.history[0] !== run) recordRun(item, run)
     if (run.round) pauseLoop(item, run.note)
     if (manual) throw error
     item.enabled = false
@@ -368,7 +418,7 @@ async function tickLoop(engine: Scheduler, item: Schedule, now: number) {
   if (task && isBusy(engine, task)) return
   if (item.loopRuns) {
     // A crash between reserving a round and binding its task must not replay it.
-    if (!task || task.scheduleId !== item.id || item.history[0]?.task !== task.id) {
+    if (!task || task.scheduleId !== item.id || latestAttempt(item)?.task !== task.id) {
       pauseLoop(item, '未找到上轮任务，请检查执行记录')
       engine.save()
       return

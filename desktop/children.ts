@@ -39,13 +39,13 @@ async function stopJob(child: ChildProcess) {
   return exited()
 }
 
-async function terminate(child: ChildProcess) {
+async function terminate(child: ChildProcess, grace: number) {
   const pid = child.pid
   if (!pid) return
   if (process.platform === 'win32') return stopJob(child)
   try {
     process.kill(-pid, 'SIGTERM')
-    for (let n = 0; n < 18; n++) {
+    for (let n = 0; n < grace; n += 50) {
       await delay(50)
       process.kill(-pid, 0)
     }
@@ -53,9 +53,9 @@ async function terminate(child: ChildProcess) {
   } catch { /* The process group has exited. */ }
 }
 
-export function stopGroup(child?: ChildProcess) {
+export function stopGroup(child?: ChildProcess, grace = 900) {
   if (!child?.pid) return
-  const stop = terminate(child)
+  const stop = terminate(child, grace)
   stopping.add(stop)
   void stop.finally(() => stopping.delete(stop))
   return stop

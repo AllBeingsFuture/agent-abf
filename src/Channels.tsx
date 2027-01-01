@@ -1,39 +1,47 @@
 import { useState } from 'react'
-import { Plus, Router } from 'lucide-react'
+import { Bird, Plus, Router } from 'lucide-react'
 import type { CodexChannel, Workflow } from '../desktop/shared'
 import './channels.css'
 
 type Channels = { channels?: CodexChannel[] }
+export const disconnectedMagpie = { name: 'Magpie（未连接）', hint: '请在「设置 → Magpie」中连接。' }
 type Selection = Channels & {
   label: string
+  claude?: boolean
   value?: string
   disabled?: boolean
   change: (id: string) => void
 }
 
-function ChannelSelect({ label, channels = [], value, disabled, change }: Selection) {
+function ChannelSelect({ label, channels = [], value, disabled, change, claude }: Selection) {
   if (!channels.length && !value) return null
   const selected = channels.find(c => c.id === value)
-  return <select className="channelSelect" aria-label={label} title={selected?.baseUrl || label}
+  const offline = value === 'magpie' && !selected
+  return <select className="channelSelect" aria-label={label} title={offline ? disconnectedMagpie.hint : selected?.baseUrl || label}
     disabled={disabled} value={value ?? ''} onChange={e => change(e.target.value)}>
-    <option value="">Codex 默认配置</option>
-    {value && !selected && <option value={value} disabled>渠道已删除，请重选</option>}
+    <option value="">{claude ? 'Claude' : 'Codex'} 默认配置</option>
+    {value && !selected && <option value={value} disabled>{offline ? disconnectedMagpie.name : '渠道已删除，请重选'}</option>}
     {channels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
   </select>
 }
 
-export function ChannelFields({ channels, workflow, main, workers, disabled, update, session }: Channels & {
+export function ChannelFields({ channels, workflow, main, workers, claude, disabled, update, session }: Channels & {
   workflow?: Workflow
   main: boolean
   workers: boolean
+  claude?: boolean
   disabled?: boolean
   session?: boolean
   update: (value: Workflow) => void
 }) {
   const showMain = main && (!!channels?.length || !!workflow?.channel)
   const showWorkers = workers && (!!channels?.length || !!workflow?.workerChannel)
-  if (!showMain && !showWorkers) return null
+  const magpie = channels?.filter(c => c.id === 'magpie')
+  const showClaude = claude && (!!magpie?.length || !!workflow?.claudeChannel)
+  if (!showMain && !showWorkers && !showClaude) return null
   const label = workers ? '主助手渠道' : 'Codex 渠道'
+  const offline = ((showMain && workflow?.channel === 'magpie') || (showWorkers && workflow?.workerChannel === 'magpie') ||
+    (showClaude && workflow?.claudeChannel === 'magpie')) && !magpie?.length
   return <div className="channelFields">
     {showMain && <label>{label}
       <ChannelSelect channels={channels} label={label} value={workflow?.channel} disabled={disabled}
@@ -44,18 +52,29 @@ export function ChannelFields({ channels, workflow, main, workers, disabled, upd
           update({ channel })
         }} />
     </label>}
-    {showWorkers && <label>子任务渠道
+    {showClaude && <label>Claude 渠道
+      <ChannelSelect claude channels={magpie} label="Claude 渠道" value={workflow?.claudeChannel} disabled={disabled}
+        change={value => {
+          if (session && !window.confirm('将新建 Claude 会话，最近 12 条以内的对话文本（最多 16000 字符）和后续请求会发送至所选渠道。确认切换？')) return
+          update({ claudeChannel: value === 'magpie' ? value : undefined })
+        }} />
+    </label>}
+    {showWorkers && <label>{showClaude ? 'Codex 子任务渠道' : '子任务渠道'}
       <ChannelSelect channels={channels} label="子任务渠道" value={workflow?.workerChannel}
         disabled={disabled} change={workerChannel => update({ workerChannel })}/>
     </label>}
+    {offline && <span className="hint" role="status">{disconnectedMagpie.hint}</span>}
+    {showClaude && workflow?.claudeChannel === 'magpie' && !offline &&
+      <span className="hint">Claude 使用隔离配置，不会自动加载 CLAUDE.md 或额外的 MCP 服务。</span>}
   </div>
 }
 
 type Draft = { id?: string; name: string; baseUrl: string; apiKey: string }
 const empty: Draft = { name: '', baseUrl: '', apiKey: '' }
 
-export function ChannelSettings({ channels = [], call }: Channels & {
+export function ChannelSettings({ channels = [], call, manageMagpie }: Channels & {
   call: (op: string, data: object) => Promise<unknown>
+  manageMagpie: () => void
 }) {
   const [draft, set] = useState<Draft>()
   const [busy, wait] = useState(false)
@@ -77,15 +96,17 @@ export function ChannelSettings({ channels = [], call }: Channels & {
     } finally { wait(false) }
   }
   return <div className="channelSettings">
-    <p>为主助手和子任务分别选择 Codex 渠道。默认配置沿用本机 Codex 登录和设置。</p>
+    <p>为主助手和子任务分别选择 Codex 渠道。默认配置沿用本机登录和设置。连接 Magpie 后，Claude 也可选择这个本机网关。</p>
     <div className="settingRow">
       <div><h3>Codex 默认配置</h3><p>在 Agent 管理中查看登录状态</p></div>
       <button className="secondary" disabled={!!draft} onClick={() => edit(empty)}><Plus size={15}/>添加渠道</button>
     </div>
     {channels.map(c => <div className="settingRow" key={c.id}>
-      <Router size={18}/>
+      {c.id === 'magpie' ? <Bird size={18}/> : <Router size={18}/>}
       <div><h3>{c.name}</h3><p>{c.baseUrl}</p></div>
-      <button className="secondary" disabled={!!draft} onClick={() => edit({ ...c, apiKey: '' })}>编辑</button>
+      {c.id === 'magpie'
+        ? <button className="secondary" disabled={!!draft} onClick={manageMagpie}>管理</button>
+        : <button className="secondary" disabled={!!draft} onClick={() => edit({ ...c, apiKey: '' })}>编辑</button>}
     </div>)}
     {draft && <form className="form" onSubmit={e => { e.preventDefault(); void submit('save') }}>
       <h3>{draft.id ? '编辑渠道' : '添加渠道'}</h3>

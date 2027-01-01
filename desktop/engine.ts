@@ -28,7 +28,9 @@ import { githubWrite } from './githubWrite.js'
 import { bindScheduledTask, checkScheduledTask, editSchedule, finishScheduledTask, runSchedule, scheduledPrompt } from './schedules.js'
 import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { CodexChannels } from './channels.js'
+import { CodexChannels, type ChannelConnection } from './channels.js'
+import { magpieCatalogSignature } from './magpie/codex.js'
+import { magpieClaudeCatalogSignature } from './magpie/claude.js'
 import { randomUUID } from 'node:crypto'
 import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -37,7 +39,7 @@ import { Link, macPath, deadline, isSlashCommand, ToolInterruption } from './acp
 import { cleanupCompact, compactHome, compactSettings, compactStatus, compactTitle, freezeCompact } from './liveCompact.js'
 import { cliPath, CodexAgentLimits, codexPreferences, discover } from './discovery.js'
 import { project, workspace, pull, localBranches, localHead } from './git.js'
-import { archiveDays, archiveExpiry, archivedBranches, validateQuotes, workerChannelFor } from './shared.js'
+import { archiveDays, archiveExpiry, archivedBranches, taskChannelId, validateQuotes, workerChannelFor } from './shared.js'
 import type { Workflow, State, Task, Phase, Project, Schedule, TeamMessage, TeamReport, UserMessage, QueuedMessage } from './shared.js'
 
 const message = (e: any) => String(e?.message || e).slice(0, 1200)
@@ -47,6 +49,7 @@ const interruptible = (t: Task) => active(t.phase) || t.phase === 'team' ||
   !!(t.agentPath && t.phase === 'review' && t.teamInbox?.some(m => !m.passive))
 const resumeRequest = /^(?:请?继续(?:吧|一下|原任务|完成原任务|执行|工作)?|接着做|续派|(?:please\s+)?(?:continue|resume|go on|carry on))[。.!！]*$/i
 const independentTask = (t: Task) => !t.parent && !t.scheduleId
+const defaultsKey = (t: Task) => taskChannelId(t) === 'magpie' ? t.agent + ':magpie' : t.agent
 // ACP requires an absolute launch directory. Never make the home folder or app data a writable chat root.
 const chatLaunchDir = process.platform === 'darwin' ? '/var/empty' : tmpdir()
 const emptyTaskTitle = (seq: number) => '新任务 ' + seq
@@ -75,6 +78,9 @@ type SentContext = { policy: string; memories: Set<string> }
 export class Engine {
   db: DatabaseSync
   private channels: CodexChannels
+  private magpieLinks = new WeakMap<Link, ChannelConnection>()
+  private magpieRefresh?: AbortController
+  private magpieCatalog?: string
   private attachments: Attachments
   private drafts: Drafts
   state: State
@@ -141,8 +147,10 @@ export class Engine {
     const supported = (id: string) => agents.some(a => a.id === id)
     for (const schedule of this.state.schedules ?? []) {
       // Preserve the original route of existing schedules without applying it to new tasks.
-      if (schedule.agent === 'codex' && schedule.channel == null)
-        schedule.channel = this.state.projects.find(p => p.id === schedule.project)?.workflow?.channel ?? ''
+      if (schedule.agent === 'codex' && schedule.channel == null) {
+        const legacy = this.state.projects.find(p => p.id === schedule.project)?.workflow?.channel
+        schedule.channel = legacy && legacy !== 'magpie' ? legacy : ''
+      }
       if (!supported(schedule.agent)) { schedule.enabled = false; schedule.next = 0 }
     }
     this.state.gh = macPath()
@@ -278,8 +286,60 @@ export class Engine {
     }
     return t
   }
-  codexChannel(t: Task) {
-    return t.workflow?.channel ? this.channels.get(t.workflow.channel) : undefined
+  private claudeSelection(value: unknown, allowed: boolean) {
+    if (value === undefined || value === '') return undefined
+    if (!allowed || value !== 'magpie') throw Error('Claude 渠道无效。')
+    this.channels.get(value)
+    return 'magpie' as const
+  }
+  taskChannel(t: Pick<Task, 'agent' | 'workflow'>, agent = t.agent) {
+    const id = taskChannelId(t, agent)
+    return id ? this.channels.get(id) : undefined
+  }
+  magpieInUse() {
+    return this.state.tasks.some(t => (taskChannelId(t) === 'magpie' || t.workflow?.workerChannel === 'magpie') &&
+      (active(t.phase) || t.phase === 'team' || this.jobs.has(t.id) || this.busy.has(t.id) || activeSidechat(this, t.id)))
+  }
+  setMagpieChannel(channel?: ChannelConnection) {
+    if (this.quitting) return
+    this.magpieRefresh?.abort()
+    this.magpieCatalog = undefined
+    this.channels.magpie = channel
+    for (const t of this.state.tasks) if (taskChannelId(t) === 'magpie') {
+      if (!this.jobs.has(t.id) && !this.busy.has(t.id) && !active(t.phase)) {
+        t.models = undefined
+        this.release(t.id)
+      }
+    }
+    this.state.codexChannels = this.channels.list()
+    this.emit(this.state)
+  }
+  // A provider or group may have changed while the console was open. Only
+  // invalidate live catalog snapshots, keeping thread IDs and effort choices.
+  async refreshMagpie() {
+    const channel = this.channels.magpie
+    if (!channel || this.quitting) return
+    const used = new Set(this.state.tasks.filter(t => !t.archived && taskChannelId(t) === 'magpie').map(t => t.agent))
+    if (!used.size) return
+    this.magpieRefresh?.abort()
+    const refresh = this.magpieRefresh = new AbortController()
+    try {
+      const signature = JSON.stringify(await Promise.all([
+        used.has('codex') && magpieCatalogSignature(channel, refresh.signal),
+        used.has('claude') && magpieClaudeCatalogSignature(channel, refresh.signal),
+      ]))
+      if (refresh.signal.aborted || this.quitting || this.channels.magpie !== channel || this.magpieCatalog === signature) return
+      this.setMagpieChannel({ ...channel })
+      this.magpieCatalog = signature
+    } catch { /* A temporary gateway failure must not discard a live session. */ }
+  }
+  private retireMagpieLink(t: Task) {
+    const link = this.links.get(t.id)
+    if (link && this.magpieLinks.has(link) && this.magpieLinks.get(link) !== this.channels.magpie &&
+        !this.jobs.has(t.id) && !this.busy.has(t.id)) {
+      t.models = undefined
+      this.release(t.id)
+    }
   }
   private sessionInstructions(t: Task) {
     const policy = t.agentPath && collaborationPolicy(t.agentPath)
@@ -356,7 +416,7 @@ export class Engine {
     if (!t.controls?.some(c => c.kind === 'mode' && c.value === expected))
       throw Error((t.agent === 'claude' ? 'Claude' : 'Codex') + ' 未确认权限切换，请检查当前权限。')
   }
-  async connect(t: Task, configuring: boolean | 'switchMode' = false) {
+  async connect(t: Task, configuring: boolean | 'switchMode' | 'loadControls' = false) {
     if (t.agentPath && (configuring || !t.parent)) {
       await this.agentLimits.refresh()
       if (this.quitting || t.archived || (!configuring && !active(t.phase))) throw Error('已取消')
@@ -364,7 +424,10 @@ export class Engine {
     const requestedMode = t.parent && t.agent === 'codex' && readOnlyTeam(this.task(t.teamRoot ?? t.parent))
       ? 'read-only' : initialCodexMode(t)
     const old = this.links.get(t.id)
-    if (old?.session && !old.closed && !old.conn.signal.aborted) {
+    const channel = this.taskChannel(t)
+    if (old?.session && !old.closed && !old.conn.signal.aborted &&
+        (channel?.id !== 'magpie' || this.magpieLinks.get(old) === channel)) {
+      if (channel?.validate) await channel.validate()
       await this.confirmCodexMode(t, old, requestedMode)
       return old
     }
@@ -383,6 +446,12 @@ export class Engine {
       this.host,
       {
         cursors: !!timeline,
+        sessionTitle: t.title,
+        ...(t.agent === 'claude' && channel?.id === 'magpie' && {
+          magpieHome: join(this.dir, 'magpie', 'claude'),
+          magpieModel: t.spawnSettings?.model ?? t.model,
+          magpieRefresh: configuring === 'loadControls',
+        }),
         team: t.agentPath ? async (name, args, signal) => {
           await this.agentLimits.refresh()
           if (signal.aborted || this.links.get(t.id) !== link || this.quitting || t.archived || t.phase !== 'running' || !this.jobs.has(t.id))
@@ -518,9 +587,10 @@ export class Engine {
       },
       requestedMode,
       this.state.liveCompact,
-      t.agent === 'codex' ? this.codexChannel(t) : undefined,
+      channel,
       t.id,
     )
+    if (channel?.id === 'magpie') this.magpieLinks.set(link, channel)
     this.links.set(t.id, link)
     if (timeline) {
       this.timelines.set(link, timeline)
@@ -546,7 +616,7 @@ export class Engine {
       t.claudeMode = isClaudeMode(last) ? last : undefined
     }
     const newChat = !t.session && !t.controls && independentTask(t)
-    const efforts = newChat ? this.state.reasoningDefaults?.[t.agent]
+    const efforts = newChat ? this.state.reasoningDefaults?.[defaultsKey(t)]
       : t.controls?.filter(c => c.kind === 'reasoning')
     const instructions = this.sessionInstructions(t)
     const fork = this.pendingForks.get(t.id)
@@ -563,14 +633,16 @@ export class Engine {
     const offered = (id?: string) => info.models.find(m => m.id === id)?.id
     let model = offered(wanted)
     if (!wanted && newChat && info.models.length) {
-      model = offered(this.state.chatModelDefaults?.[t.agent])
+      model = offered(this.state.chatModelDefaults?.[defaultsKey(t)])
       // Without a saved choice, let the project adapter honor workspace-specific defaults.
-      if (!model && t.project === 'chat' && t.agent === 'codex') model = offered(codexPreferences().model)
+      if (!model && t.project === 'chat' && t.agent === 'codex' && channel?.id !== 'magpie') model = offered(codexPreferences().model)
     }
     if (model && model !== t.model) Object.assign(t, await link.setModel(model))
     if (requested?.model && t.model !== requested.model)
       throw Error('子任务适配器不支持指定模型 ' + requested.model)
-    if (!configuring && wanted && wanted !== t.model) {
+    if (configuring === 'loadControls' && wanted && wanted !== t.model && channel?.id === 'magpie') {
+      t.messages.push({ role: 'system', text: 'Magpie 已不再提供 ' + wanted + '，请在发送前确认当前模型。' })
+    } else if (!configuring && wanted && wanted !== t.model) {
       t.messages.push({ role: 'system', text: '适配器未提供模型 ' + wanted +
         '，本次使用' + (t.model ? ' ' + t.model : '适配器默认模型') + '。' })
     }
@@ -586,7 +658,7 @@ export class Engine {
       if (control.value !== requested.effort) Object.assign(t, await link.setControl(control, requested.effort))
       if (!t.controls?.some(c => c.kind === 'reasoning' && c.key === control.key && c.value === requested.effort))
         throw Error('适配器未确认子任务思考强度。')
-    } else if (efforts && (newChat || t.model === wanted)) {
+    } else if (efforts && (newChat || t.model === wanted || channel?.id === 'magpie')) {
       for (const prior of efforts) {
         const control = t.controls?.find(c => c.kind === 'reasoning' && c.key === prior.key)
         if (control && control.value !== prior.value && control.options.some(o => o.id === prior.value))
@@ -779,7 +851,10 @@ export class Engine {
     const root = this.task(t.teamRoot ?? t.parent ?? t.id)
     if (readOnlyTeam(root) && agent !== 'codex') throw Error('只读 Codex 主助手仅可分派给只读 Codex 成员。')
     const channel = agent === 'codex' ? this.channels.selection(workerChannelFor(t, this.state.tasks)) : undefined
+    // Keep an explicit Claude choice through intermediate members on other
+    // providers. Only a Claude member should resolve or require this route.
     const workflow = { ...t.workflow, channel, workerChannel: undefined }
+    if (agent === 'claude' && workflow.claudeChannel) this.channels.get(workflow.claudeChannel)
     if (t.agent === 'codex' && agent === 'codex') workflow.codexMode = initialCodexMode(t)
     // An intermediary on another provider may retain a workflow from before the owner changed modes.
     if (root.auto && root.agent === 'codex' && agent === 'codex') {
@@ -1192,6 +1267,7 @@ export class Engine {
       }
       this.clear(t)
       this.jobs.delete(t.id)
+      this.retireMagpieLink(t)
       t.updated = Date.now()
       if (['review', 'done', 'failed'].includes(t.phase)) {
         turn.finished = t.updated
@@ -1682,6 +1758,7 @@ export class Engine {
       const chat = this.create('chat', d.agent, '', text, {
         codexMode: chatMode(d.mode),
         channel: d.agent === 'codex' ? this.channels.selection(d.channel) : undefined,
+        claudeChannel: this.claudeSelection(d.claudeChannel, desktop && d.agent === 'claude'),
       })
       chat.claudeMode = d.claudeMode
       chat.pendingImages = chat.messages[0].images = this.attachments.store(chat.id, images)
@@ -1795,6 +1872,9 @@ export class Engine {
         workflow.executor = 'gemini'
       }
       workflow.channel = agent === 'codex' ? this.channels.selection(workflow.channel) : undefined
+      const scheduledClaude = schedule?.agent === 'claude' && schedule.channel === 'magpie' && agent === 'claude'
+      workflow.claudeChannel = this.claudeSelection(d.workflow?.claudeChannel,
+        scheduledClaude || (desktop && (agent === 'claude' || (d.auto && workflow.executor === 'claude'))))
       const codexWorkers = d.auto && (!workflow.executor || workflow.executor === 'codex')
       workflow.workerChannel = codexWorkers ? this.channels.selection(workflow.workerChannel) : undefined
       if (agent === 'codex' || codexWorkers) workflow.codexMode ??= defaultTaskMode
@@ -1960,7 +2040,21 @@ export class Engine {
           t.workflow = { ...t.workflow, channel }
           t.models = undefined
           t.contextUsage = t.turnUsage = undefined
-        } else throw Error('仅支持切换 Codex 渠道。')
+        } else if (!d.worker && t.agent === 'claude') {
+          const claudeChannel = this.claudeSelection(channel, true)
+          if (claudeChannel === t.workflow?.claudeChannel) return
+          if (t.spawnSettings?.model) throw Error('已指定模型的子任务不能切换 Claude 渠道。')
+          if (t.session) {
+            t.forkContext = recentConversation(t).map(m => m.role + ' ' + m.text).join('\n')
+            t.session = undefined
+            t.messages.push({ role: 'system', text: '已切换渠道，下一轮将使用新的 Claude 会话并带上最近的对话文本。' })
+          }
+          this.release(t.id)
+          t.workflow = { ...t.workflow, claudeChannel }
+          if (t.claudeMode === 'bypassPermissions') t.claudeMode = undefined
+          t.controls = t.models = t.model = undefined
+          t.contextUsage = t.turnUsage = t.liveCompact = undefined
+        } else throw Error('当前会话无法切换渠道。')
       } else if (desktop && op === 'chatMode') {
         const valid = t.agent === 'claude' ? isClaudeMode(d.mode) || (!t.session && d.mode === undefined) : isCodexMode(d.mode)
         if (!supportsModeSwitch(t) || !valid)
@@ -1982,7 +2076,15 @@ export class Engine {
         if (t.agent === 'claude') t.claudeMode = d.mode
         else t.workflow = { ...t.workflow, codexMode: d.mode }
       } else if (op === 'model' || op === 'config' || op === 'loadControls') {
-        if (op === 'loadControls' && (t.controls != null || !t.session || t.agent !== 'codex')) return
+        const magpie = taskChannelId(t) === 'magpie'
+        // Native Magpie and external clients can change a group while the
+        // embedded console is closed. Reload only this idle session on demand.
+        if (desktop && op === 'loadControls' && d.refresh === true && magpie && t.session) {
+          this.release(t.id)
+          t.models = undefined
+        }
+        if (op === 'loadControls' && ((t.controls != null && !(magpie && t.models == null)) ||
+            !t.session || (t.agent !== 'codex' && !magpie))) return
         if (op === 'model' && !t.models?.some((m) => m.id === d.model))
           throw Error('模型不可用。')
         if (op === 'config' && !t.controls?.some((c) =>
@@ -1990,12 +2092,12 @@ export class Engine {
           c.options.some((o) => o.id === d.value)
         )) throw Error('此选项已不可用。')
         try {
-          const link = await this.connect(t, true)
+          const link = await this.connect(t, op === 'loadControls' ? 'loadControls' : true)
           if (op === 'model') {
             Object.assign(t, await link.setModel(d.model))
             if (independentTask(t) && t.model && t.model === d.model) {
               const defaults = this.state.chatModelDefaults ??= {}
-              defaults[t.agent] = t.model
+              defaults[defaultsKey(t)] = t.model
             }
             t.contextUsage = t.turnUsage = undefined
           } else if (op === 'config') {
@@ -2006,8 +2108,9 @@ export class Engine {
               c.kind === 'reasoning' && c.key === control.key && c.value === d.value
             )) {
               const defaults = this.state.reasoningDefaults ??= {}
-              const prior = defaults[t.agent] ?? []
-              defaults[t.agent] = [...prior.filter(c => c.key !== control.key), { key: control.key, value: d.value }]
+              const key = defaultsKey(t)
+              const prior = defaults[key] ?? []
+              defaults[key] = [...prior.filter(c => c.key !== control.key), { key: control.key, value: d.value }]
             }
           }
         } finally {
@@ -2022,6 +2125,7 @@ export class Engine {
       } else throw Error('未知操作')
     } finally {
       this.busy.delete(t.id)
+      this.retireMagpieLink(t)
       if (op !== 'loadControls') t.updated = Date.now()
       // Persist the accepted message before consuming this version of the editor.
       this.save()
@@ -2031,6 +2135,7 @@ export class Engine {
   }
   shutdown() {
     this.quitting = true
+    this.magpieRefresh?.abort()
     this.enhancementUpdates.stop()
     this.memPalace.close()
     this.preview?.detach()

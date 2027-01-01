@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { CodexChannel } from './shared.js'
 
-export type ChannelConnection = CodexChannel & { apiKey: string }
+export type ChannelConnection = CodexChannel & { apiKey: string; validate?: () => Promise<void> }
 
 function address(value: string) {
   if (typeof value !== 'string' || value.length > 2048 || !URL.canParse(value))
@@ -19,16 +19,30 @@ function address(value: string) {
 
 // Only public channel metadata belongs in the state broadcast to the renderer.
 export class CodexChannels {
+  // Ephemeral, supplied by the running Magpie integration. Never persist a
+  // copy of Magpie's local key or overwrite an operator's custom channel.
+  magpie?: ChannelConnection
   constructor(private db: DatabaseSync) {
     db.exec('CREATE TABLE IF NOT EXISTS codex_channels (id TEXT PRIMARY KEY, name TEXT UNIQUE, baseUrl TEXT, apiKey TEXT)')
   }
   list() {
-    return this.db.prepare('SELECT id, name, baseUrl FROM codex_channels ORDER BY rowid').all() as CodexChannel[]
+    const list = this.db.prepare('SELECT id, name, baseUrl FROM codex_channels ORDER BY rowid').all() as CodexChannel[]
+    if (this.magpie) {
+      const { id, name, baseUrl } = this.magpie
+      let label = name
+      for (let n = 1; list.some(c => c.name === label); n++) label = name + (n === 1 ? '（本机）' : '（本机 ' + n + '）')
+      list.unshift({ id, name: label, baseUrl })
+    }
+    return list
   }
-  get(id: string) {
+  get(id: string): ChannelConnection {
+    if (id === 'magpie') {
+      if (!this.magpie) throw Error('Magpie 网关未连接，请在设置 → Magpie 中连接。')
+      return this.magpie
+    }
     const row = typeof id === 'string' && this.db.prepare('SELECT * FROM codex_channels WHERE id=?').get(id)
     if (!row) throw Error('Codex 渠道已不可用，请重新选择。')
-    return row as ChannelConnection
+    return row as CodexChannel & { apiKey: string }
   }
   selection(value: unknown): string | undefined {
     if (value == null || value === '') return undefined
@@ -36,6 +50,7 @@ export class CodexChannels {
     return this.get(value).id
   }
   private credentials(d: ChannelConnection) {
+    if (d.id === 'magpie') throw Error('请在 Magpie 设置中管理本机网关。')
     const saved = d.id == null ? undefined : this.get(d.id)
     const baseUrl = address(d.baseUrl)
     if (d.apiKey != null && typeof d.apiKey !== 'string') throw Error('API Key 无效。')
@@ -56,6 +71,7 @@ export class CodexChannels {
     return id
   }
   remove(id: string) {
+    if (id === 'magpie') throw Error('请在 Magpie 设置中管理本机网关。')
     this.db.prepare('DELETE FROM codex_channels WHERE id=?').run(this.get(id).id)
   }
   async test(d: ChannelConnection) {

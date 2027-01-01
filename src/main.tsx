@@ -347,6 +347,7 @@ function NewTask({
   const canUseGemini = auto && geminiDetected && !codexOnly
   const useGemini = canUseGemini && geminiWorker
   const codexWorkers = auto && !useGemini && (!workflow.executor || workflow.executor === 'codex')
+  const usesClaude = agent === 'claude' || (auto && !useGemini && workflow.executor === 'claude')
   const usesCodex = agent === 'codex' || codexWorkers
   const agents = store((s) => s.state.agents)
   const canStart = !!repo && !busy && !voice.active && !media.loading
@@ -355,7 +356,8 @@ function NewTask({
     s(true)
     const task = await call('create', { project: id, agent, text, auto,
       claudeMode: claudeMain ? claudeMode : undefined,
-      geminiWorker: useGemini, workflow, images: media.images, github: draft?.source, title: draft?.title })
+      geminiWorker: useGemini, workflow: { ...workflow, claudeChannel: usesClaude ? workflow.claudeChannel : undefined },
+      images: media.images, github: draft?.source, title: draft?.title })
     if (task) open(task, id)
     s(false)
   }
@@ -450,10 +452,11 @@ function NewTask({
           </label>
         </div>}
         {repo && <ChannelFields channels={channels} workflow={workflow} main={agent === 'codex'}
-          workers={codexWorkers} disabled={busy} update={update} />}
+          claude={usesClaude} workers={codexWorkers} disabled={busy} update={update} />}
         {repo && claudeMain && <label className="taskPermission">Claude 执行权限
           <Permissions modes={claudeModes} value={claudeMode} disabled={busy} change={setClaudeMode} reset={() => setClaudeMode(undefined)} />
-          <span className="hint">{claudeMode ? claudeModes[claudeMode].detail : '沿用 Claude Code 的权限设置。'}</span>
+          <span className="hint">{claudeMode ? claudeModes[claudeMode].detail : workflow.claudeChannel
+            ? '使用隔离环境的默认权限。' : '沿用 Claude Code 的权限设置。'}</span>
         </label>}
         {repo && usesCodex && <label className="taskPermission">Codex 执行权限
           <select aria-label="Codex 执行权限" value={codexMode} onChange={e => update({ codexMode: e.target.value as CodexMode })}>
@@ -1032,10 +1035,10 @@ function Detail({
               <div className="composer" {...composerProps}>
                 <ChannelFields channels={state.codexChannels}
                   workflow={{ ...t.workflow, workerChannel: workerChannelFor(t, state.tasks) }} main={t.agent === 'codex'}
-                  workers={!!t.auto} session={!!t.session}
+                  workers={!!t.auto} claude={t.agent === 'claude'} session={!!t.session}
                   disabled={busy || unavailable || submitting || configuring || !!t.archived || !!t.folded}
                   update={value => void configure('switchChannel', 'workerChannel' in value
-                    ? { channel: value.workerChannel, worker: true } : { channel: value.channel })}/>
+                    ? { channel: value.workerChannel, worker: true } : { channel: value.claudeChannel ?? value.channel })}/>
                 {origin && <div className="row previewAccess">
                   <Bot size={15} /><span>AI 可操作 {origin}</span>
                   <button onClick={() => action('preview', { action: 'allow', enabled: false })}>关闭授权</button>
@@ -1119,6 +1122,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
     setSending(true)
     const id = await call('chat', {
       agent, channel: usesCodex ? workflow.channel : undefined, mode: usesCodex ? mode : undefined, text: draft,
+      claudeChannel: agent === 'claude' ? workflow.claudeChannel : undefined,
       claudeMode: agent === 'claude' ? claudeMode : undefined,
       images: attachments.images, draftVersion: beginSend(),
     })
@@ -1149,7 +1153,7 @@ function NewChat({ open, initial }: { open: (id: string) => void; initial: Local
       {isWindows ? permissionHint && <p>{permissionHint}</p>
         : <p>不创建工作区。{permissionHint ?? '可直接拖入文件、文件夹或图片。'}</p>}
       <div className="composer" {...composerProps}>
-        <ChannelFields channels={channels} workflow={workflow} main={usesCodex} workers={false}
+        <ChannelFields channels={channels} workflow={workflow} main={usesCodex} claude={agent === 'claude'} workers={false}
           disabled={sending} update={value => configure({ ...workflow, ...value })}/>
         {attachments.thumbnails}
         <textarea ref={input} autoFocus aria-label="输入消息" placeholder="输入消息…" value={draft}

@@ -1,5 +1,6 @@
 import { isWindows, metaGap } from './platform'
-import { phases, type State, type Task } from '../desktop/shared'
+import { disconnectedMagpie } from './Channels'
+import { phases, taskChannelId, type State, type Task } from '../desktop/shared'
 import './team.css'
 
 const reportStatus = { queued: '待转交', sent: '已转交', cancelled: '已取消' }
@@ -11,6 +12,7 @@ export function Team({ t, state }: { t: Task; state: State }) {
   if (t.parent || !t.teamLog) return null
   const group = state.tasks.filter(c => (c.teamRoot ?? c.parent) === lead.id && !c.archived).reverse()
   if (!group.length) return null
+  const offline = group.some(c => taskChannelId(c) === 'magpie') && !state.codexChannels?.some(c => c.id === 'magpie')
   const log = lead.teamLog || []
   const finished = group.filter(ended).length
   const reports = lead.teamReports?.concat(group.flatMap(c => c.teamReports ?? []))
@@ -32,9 +34,11 @@ export function Team({ t, state }: { t: Task; state: State }) {
     {group.map(c => <div className="teamMember" key={c.id}>
       <small title={c.agentPath}>AG-{c.seq}</small><strong title={isWindows ? c.title : undefined}>{c.title}</strong>
       <span className="channelName">{state.agents.find(a => a.id === c.agent)?.name ?? c.agent}
-        {c.workflow?.channel && metaGap + (state.codexChannels?.find(v => v.id === c.workflow?.channel)?.name ?? '渠道已删除')}</span>
+        {taskChannelId(c) && metaGap + (state.codexChannels?.find(v => v.id === taskChannelId(c))?.name ??
+          (taskChannelId(c) === 'magpie' ? disconnectedMagpie.name : '渠道已删除'))}</span>
       <span data-phase={isWindows ? c.phase : undefined}>{c.teamStatus === 'closed' ? '已关闭' : c.teamStatus === 'interrupted' ? '已中断' : phases[c.phase]}</span>
     </div>)}
+    {offline && <small>{disconnectedMagpie.hint}</small>}
     {reportRows && <details><summary>子任务报告</summary>
       <small>按每位成员的最新一轮统计。“已转交”表示已发送给派工助手，不代表已读。</small>
       {reportRows.map(({ member: c, current, history, status }) => <div className="teamEntry" key={c.id}>

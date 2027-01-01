@@ -88,13 +88,17 @@ function read(e: Engine, id: string): SideState {
 async function respond(e: Engine, t: Task, agent: Agent, job: Job, context?: ReturnType<typeof sidechatPrompt>) {
   const cwd = mkdtempSync(join(tmpdir(), 'abf-sidechat-'))
   try {
+    const channel = e.taskChannel(t, agent.id)
     const link = job.link = new Link(agent, cwd, e.root, e.host, {
+      ...(agent.id === 'claude' && channel?.id === 'magpie' && {
+        magpieHome: join(e.dir, 'magpie', 'claude'), magpieModel: job.turn.model || undefined,
+      }),
       turnInstructions: model => enhancementInstructions(e.state, agent.id, model),
       update: u => {
         if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text')
           job.turn.reply = (job.turn.reply + u.content.text).slice(0, 64000)
       },
-    }, 'read-only', undefined, agent.id === 'codex' ? e.codexChannel(t) : undefined)
+    }, 'read-only', undefined, channel)
     await link.init()
     const info = await link.start(cwd, undefined, context ? prompts.sidechat : undefined)
     if (!context) return info.models
@@ -184,7 +188,7 @@ export async function sidechat(e: Engine, d: Request): Promise<SideState> {
   }
   const agent = e.agent(d.agent)
   const job: Job = { turn: { agent: agent.id, name: agent.name, model: '', question: '', reply: '' } }
-  if (agent.id === 'codex') job.turn.channel = e.codexChannel(t)?.id
+  job.turn.channel = e.taskChannel(t, agent.id)?.id
   if (d.action === 'models') {
     jobs(e).set(t.id, job)
     try {
