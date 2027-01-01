@@ -1,0 +1,100 @@
+.magpieSettings { container-type: inline-size; }
+.magpieTitle { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.settingsView .magpieSettings .magpieTitle h1 { margin: 0; }
+.settingsView .magpieSettings .magpieNotice { font-size: 13px; color: var(--sub); margin: 0 0 14px; }
+.settingsView .magpieSettings .settingRow { gap: 20px; padding-block: 16px; }
+.magpieSettings .settingRow > div { min-width: 0; overflow-wrap: anywhere; }
+.magpieSettings .notificationActions { flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; }
+.magpieSettings .notificationActions button { gap: 5px; font-size: 13px; }
+.settingsView .magpieSettings .settingRow .magpieVersions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 12px;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 510px) {
+  .settingsView .magpieSettings .magpieRow { flex-direction: column; align-items: start; gap: 12px; }
+}
+@media (max-height: 720px) {
+  .settingsView .page.magpieSettings { padding-block: 8px 20px; }
+  .magpieTitle { margin-bottom: 12px; }
+  .settingsView .magpieSettings .settingRow { padding-block: 12px; }
+  .settingsView .magpieSettings .settingRow p { font-size: 13px; line-height: 1.5; }
+  .magpieSettings .notificationActions { margin-top: 8px; }
+}
+
+.magpieStatus { margin-bottom: 8px; color: var(--grey); line-height: 1.5; overflow-wrap: anywhere; }
+.magpieErrors {
+  line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--red);
+  user-select: text;
+  max-height: 22vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.magpieProgress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 14px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.magpieProgress progress { flex: 1; min-width: 56px; width: 0; height: 8px; accent-color: var(--primary); }
+.magpieProgress button { color: var(--blue); margin-left: auto; }
+
+/* The management toolbar doubles as the window drag area on macOS. */
+.settingsView > main:has(> .magpieConsole) > .drag,
+.settingsView:has(> main > .magpieConsole.expanded) > aside { display: none; }
+:root[data-platform='darwin'] .magpieConsole.expanded .magpieTools { padding-left: 86px; }
+.magpieConsole {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.magpieConsole > :is(.magpieErrors, .magpieProgress, .magpieStatus) { margin: 6px 16px; }
+.magpieTools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--thin);
+}
+.settingsView .magpieConsole .magpieTools h1 { font-size: 15px; letter-spacing: 0; margin: 0 auto 0 4px; }
+.magpieTools button { height: 32px; padding: 0 8px; gap: 6px; border-radius: 8px; color: var(--grey); }
+.magpieTools button:hover { background: var(--hover); color: var(--text); }
+.magpieTitle .magpieNative, .magpieTools .magpieNative {
+  background: var(--note);
+  color: var(--blue);
+  height: 32px;
+  border-radius: 8px;
+  padding: 0 10px;
+  gap: 6px;
+}
+.magpieNative:enabled:hover { background: var(--active); }
+@container (max-width: 400px) {
+  .magpieTools h1 { display: none; }
+  .magpieTools button:last-child { margin-left: auto; }
+}
+.magpieStage { flex: 1; min-height: 0; margin: 0 5px 5px; }
+.magpieStage > [role='alert'] {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}

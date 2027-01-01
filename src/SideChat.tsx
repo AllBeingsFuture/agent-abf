@@ -3,7 +3,7 @@ import { drafts } from './prompts'
 import { BrowserCompletions } from './TurnWork'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftToLine, ArrowUp, MessagesSquare, RefreshCw, Square, Trash2 } from 'lucide-react'
-import type { Choice, State, Task } from '../desktop/shared'
+import { taskChannelId, type Choice, type State, type Task } from '../desktop/shared'
 import type { useSideDraft } from './Drafts'
 import { QuoteDraft, SentQuotes } from './Quotes'
 import './sidechat.css'
@@ -24,7 +24,7 @@ export function SideChat({ t, state, onInsert, sideDraft }: Props) {
   const [pending, setPending] = useState('')
   const [confirm, setConfirm] = useState(false)
   const { text: draft, quotes } = sideDraft
-  const channel = t.workflow?.channel
+  const channel = taskChannelId(t)
   const endpoint = state.codexChannels?.find(c => c.id === channel)?.baseUrl
   useEffect(() => { setModel(''); setCatalog(undefined) }, [channel, endpoint])
   const [context, setContext] = useState(true)
@@ -52,7 +52,7 @@ export function SideChat({ t, state, onInsert, sideDraft }: Props) {
         const last = next.turns.at(-1)
         if (!chat && last && state.agents.some(a => a.id === last.agent)) {
           setAgent(last.agent)
-          setModel(last.agent !== 'codex' || last.channel === channel ? last.model : '')
+          setModel(last.channel === taskChannelId(t, last.agent) ? last.model : '')
         }
       } catch (e: any) {
         if (disposed) return
@@ -103,7 +103,7 @@ export function SideChat({ t, state, onInsert, sideDraft }: Props) {
           setCatalog(undefined)
         }}>
           {!agent && <option value="">请重新选择 Agent</option>}
-          {state.agents.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}
+          {state.agents.map(a => <option value={a.id} key={a.id}>{a.name}{taskChannelId(t, a.id) === 'magpie' && ' · Magpie'}</option>)}
         </select>
         <select value={model} aria-label="侧聊模型" disabled={busy} onChange={e => setModel(e.target.value)}>
           <option value="">{pending === 'models' ? '读取中…' : '默认模型'}</option>

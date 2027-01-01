@@ -23,12 +23,18 @@ export type LiveCompactStatus = { unavailable: string } | {
 }
 export type Workflow = {
   channel?: string
+  // Claude's gateway uses the Messages API and a separate session store.
+  claudeChannel?: 'magpie'
   // A nested member inherits an unset route. An empty string explicitly selects local Codex.
   workerChannel?: string
   codexMode?: import('./permissions.js').CodexMode
   planner?: string
   executor?: string
   baseBranch?: string
+}
+export function taskChannelId(task: Pick<Task, 'agent' | 'workflow'>, agent = task.agent) {
+  if (agent === 'claude' && task.agent === 'claude') return task.workflow?.claudeChannel
+  if (agent === 'codex') return task.workflow?.channel
 }
 export function workerChannelFor(task: Task, tasks: Task[]) {
   if (!task.agentPath && task.parent) return task.workflow?.workerChannel ?? task.workflow?.channel

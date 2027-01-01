@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { MobileSettings } from './mobile/Settings'
-import { Smartphone, Archive, ArrowLeft, Blocks, Boxes, Brain, Minimize2, Router, Search, Settings2, Sparkles } from 'lucide-react'
+import { Smartphone, Archive, ArrowLeft, Bird, Blocks, Boxes, Brain, Minimize2, Router, Search, Settings2, Sparkles } from 'lucide-react'
 import { MemPalacePreferences } from './MemPalace'
 import { LiveCompactPreferences } from './LiveCompact'
 import { ModelEnhancementSettings } from './modelEnhancement/Settings'
 import { ChannelSettings } from './Channels'
+import { MagpieSettings } from './magpie/Settings'
 import { SpeechPreferences } from './speech/Preferences'
 import type { Project, State, Task } from '../desktop/shared'
 import { Extensions } from './Extensions'
@@ -16,6 +17,7 @@ const sections = {
   general: { group: '应用', name: '通用', icon: Settings2, keywords: '外观 深色 浅色 主题 任务完成通知 提醒 声音 提示音 GitHub CLI 语音 听写 转文字 朗读 文字转语音 麦克风 密钥 API Key DeepSeek OpenAI' },
   agents: { group: '应用', name: 'Agent 管理', icon: Boxes, keywords: '助手 Codex Claude 登录 连接' },
   channels: { group: '应用', name: 'API 渠道', icon: Router, keywords: 'Codex 中转 Key 密钥 地址 主助手 子任务 Base URL' },
+  magpie: { group: '应用', name: 'Magpie', icon: Bird, keywords: '喜鹊 本机 网关 代理 API 渠道 Codex Claude 语音 账号 模型 路由 GitHub 源码 自动更新' },
   enhancement: { group: '应用', name: '模型增强', icon: Sparkles, keywords: 'Codex GPT 模型 核验 增强 热更新 自动更新 自动检查更新 检查更新' },
   mobile: { group: '应用', name: '移动端控制', icon: Smartphone, keywords: '手机 iPhone 远程 中转 配对 二维码 后台' },
   archive: { group: '数据与隐私', name: '已归档的会话', icon: Archive, keywords: '归档管理 聊天 自动删除 保留时间 恢复' },
@@ -79,7 +81,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
     </aside>
     <main>
       <div className="drag" />
-      <div className="page" key={section.name}>
+      {section === sections.magpie ? <MagpieSettings close={close} /> : <div className="page" key={section.name}>
         <h1>{section.name}</h1>
         {section === sections.general && <>
           <div className="settingRow">
@@ -117,7 +119,8 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
           </section>
         </>}
         {section === sections.agents && agents}
-        {section === sections.channels && <ChannelSettings channels={state.codexChannels} call={call}/>}
+        {section === sections.channels && <ChannelSettings channels={state.codexChannels} call={call}
+          manageMagpie={() => { search(''); select(sections.magpie) }} />}
         {section === sections.enhancement && <ModelEnhancementSettings state={state} call={call} />}
         {section === sections.memory && <MemPalacePreferences onTask={onTask} state={state} project={project} call={call} />}
         {section === sections.compact && <LiveCompactPreferences settings={state.liveCompact} call={call} />}
@@ -125,7 +128,7 @@ export function Settings({ state, project, theme, setTheme, agents, call, close,
         {section === sections.archive && <ArchiveSettings state={state} call={call} open={open} />}
         {section === sections.extensions && <Extensions projects={state.projects.filter(p => !p.removed)}
           project={project} call={call} />}
-      </div>
+      </div>}
     </main>
   </div>
 }

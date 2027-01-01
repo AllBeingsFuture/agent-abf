@@ -8,7 +8,7 @@ export type Schedule = {
   title: string
   project: string
   agent: string
-  // Older schedules can be pinned to the channel configured when they were created.
+  // Empty selects the agent default. Older Codex schedules can retain a pinned custom channel.
   channel?: string
   text: string
   time: string
@@ -28,7 +28,8 @@ type Scheduler = {
   state: State
   quitting: boolean
   save(): void
-  command(op: string, data: object): Promise<string>
+  command(op: string, data: object, desktop?: boolean): Promise<string>
+  taskChannel?(task: Pick<Task, 'agent' | 'workflow'>): { id: string; validate?: () => Promise<void> } | undefined
   busy?: Set<string>
   jobs?: Set<string>
   hasLiveSession?(task: Task): boolean
@@ -51,10 +52,13 @@ function validate(state: State, item: Schedule) {
     if (typeof item.zone !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_+\-/]{0,100}$/.test(item.zone)) throw Error()
     new Intl.DateTimeFormat('en-US', { timeZone: item.zone })
   } catch { throw Error('请选择有效的时区。') }
-  const channel = item.agent === 'codex' && item.channel || undefined
-  if (channel && !state.codexChannels?.some(c => c.id === channel))
-    throw Error('此定时任务使用的 Codex 渠道已删除，请新建定时任务。')
-  return channel
+  if (item.channel == null || item.channel === '') return
+  if (item.channel === 'magpie') {
+    if (item.agent !== 'codex' && item.agent !== 'claude') throw Error('仅 Codex 和 Claude 支持 Magpie 渠道。')
+  } else if (item.agent !== 'codex' || !state.codexChannels?.some(c => c.id === item.channel)) {
+    throw Error('此定时任务的渠道不可用，请编辑并重新选择。')
+  }
+  return item.channel
 }
 
 export function editSchedule(state: State, d: Partial<Schedule> & { action: string }, now = Date.now()) {
@@ -74,12 +78,15 @@ export function editSchedule(state: State, d: Partial<Schedule> & { action: stri
     return existing.id
   }
   if (d.action !== 'save' || !d.title?.trim() || !d.text?.trim()) throw Error('请填写名称和指令。')
+  const retained = existing && existing.project === d.project && existing.agent === d.agent ? existing.channel ?? '' : ''
+  const channel = d.channel === undefined ? retained : d.channel
+  if (channel !== '' && channel !== 'magpie' && channel !== retained) throw Error('请选择有效的定时任务渠道。')
   const item: Schedule = {
     id: existing?.id ?? crypto.randomUUID(),
     title: d.title.trim().slice(0, 100),
     text: d.text.trim(),
     agent: d.agent ?? '',
-    channel: existing && existing.project === d.project && existing.agent === d.agent ? existing.channel : '',
+    channel,
     project: d.project ?? '',
     day: d.day ?? -1,
     weekdays: d.day === -3 && Array.isArray(d.weekdays) ? [...d.weekdays] : undefined,
@@ -108,9 +115,23 @@ function canContinue(engine: Scheduler, previous: Task, item: Schedule, workflow
     (live || previous.supportsResume === true) &&
     !previous.archived && !previous.folded && !previous.parent && !previous.forkContext && !previous.github &&
     ['done', 'review'].includes(previous.phase) &&
-    previous.workflow?.channel === workflow.channel && previous.workflow?.codexMode === workflow.codexMode &&
+    previous.workflow?.channel === workflow.channel && previous.workflow?.claudeChannel === workflow.claudeChannel &&
+    previous.workflow?.codexMode === workflow.codexMode &&
     (item.agent === 'codex' ? (mode || initialCodexMode(previous)) === workflow.codexMode
       : (mode ?? '') === (previous.scheduleMode ?? ''))
+}
+
+// The public channel list can lag a disconnect. Recheck the live gateway before
+// creating a task or sending a prompt to a previously scheduled session.
+async function magpieReady(engine: Scheduler, task: Pick<Task, 'agent' | 'workflow'>) {
+  if (!engine.state.codexChannels?.some(c => c.id === 'magpie')) return false
+  if (!engine.taskChannel) return true
+  try {
+    const gateway = engine.taskChannel(task)
+    if (gateway?.id !== 'magpie') return false
+    await gateway.validate?.()
+    return engine.taskChannel(task) === gateway
+  } catch { return false }
 }
 
 function recordRun(item: Schedule, run: Run) {
@@ -121,22 +142,35 @@ function recordRun(item: Schedule, run: Run) {
 async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: boolean) {
   if (engine.quitting || dispatching.has(item)) throw Error('正在分派任务，请稍后重试。')
   const previous = engine.state.tasks.find(t => t.id === item.lastTask)
-  const busy = previous && !previous.archived && (
+  const busy = () => previous && !previous.archived && (
     !['done', 'review', 'failed', 'paused'].includes(previous.phase) || !!previous.teamInbox?.length ||
     engine.busy?.has(previous.id) || engine.jobs?.has(previous.id))
-  if (manual && busy) throw Error('上次任务尚未结束，请稍后重试。')
+  if (manual && busy()) throw Error('上次任务尚未结束，请稍后重试。')
   const run: Run = { at: manual ? now : item.next, manual }
+  function skip(note: string) {
+    run.note = note
+    if (manual) throw Error(note)
+  }
   if (!manual) item.next = nextRun(item, now)
   recordRun(item, run)
   dispatching.add(item)
   try {
-    if (busy) run.note = '上次任务尚未结束，已跳过'
+    if (busy()) run.note = '上次任务尚未结束，已跳过'
     else {
       run.note = '正在创建任务'
       engine.save()
       const channel = validate(engine.state, item)
       const workflow: Workflow = {
-        executor: item.agent, channel, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
+        executor: item.agent, codexMode: item.readOnly ? 'read-only' : 'workspace-write',
+        channel: item.agent === 'codex' ? channel : undefined,
+        claudeChannel: item.agent === 'claude' && channel === 'magpie' ? channel : undefined,
+      }
+      if (channel === 'magpie') {
+        const ready = await magpieReady(engine, { agent: item.agent, workflow })
+        if (!ready) return skip('Magpie 网关未连接，已跳过本次执行。请在「设置 → Magpie」中连接。')
+        if (engine.quitting) return skip('abf 正在退出，已跳过本次执行。')
+        if (busy()) return skip('上次任务尚未结束，已跳过')
+        validate(engine.state, item)
       }
       if (previous && canContinue(engine, previous, item, workflow)) {
         const last = item.history.find(r => r.task === previous.id)
@@ -147,7 +181,7 @@ async function dispatch(engine: Scheduler, item: Schedule, now: number, manual: 
       } else {
         run.task = await engine.command('create', {
           title: item.title, project: item.project, agent: item.agent, text: item.text, workflow,
-        })
+        }, true)
         const task = engine.state.tasks.find(t => t.id === run.task)
         if (task) task.scheduleId = item.id
       }

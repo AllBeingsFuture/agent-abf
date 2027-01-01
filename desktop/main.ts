@@ -1,5 +1,8 @@
 import { MobileService, vault } from './mobile/service.js'
 import { Engine } from './engine.js'
+import { MagpieRuntime } from './magpie/runtime.js'
+import { MagpieView } from './magpie/view.js'
+import { repository as magpieRepository } from './magpie/source.js'
 import { pendingStops } from './children.js'
 import { PreviewAgent } from './previewAgent.js'
 import { windowSize } from './windowSize.js'
@@ -32,6 +35,9 @@ const ops = new Set(
 )
 let win: BrowserWindow | null = null
 let engine: Engine
+let magpie: MagpieRuntime
+const magpieView = new MagpieView(() => magpie?.status().gateway)
+let magpieEditing = false
 let mobile: MobileService
 let speech: Speech
 let previews: Previews
@@ -98,9 +104,9 @@ function show() {
   win.on('closed', () => { if (!quitting) app.quit() })
   win.once('ready-to-show', () => win?.show())
   win.webContents.on('did-start-navigation', e => {
-    if (e.isMainFrame && !e.isSameDocument) { mobile?.cancelPairing(); previews.dispose(); speech.cancel() }
+    if (e.isMainFrame && !e.isSameDocument) { mobile?.cancelPairing(); previews.dispose(); closeMagpieView(); speech.cancel() }
   })
-  win.webContents.on('render-process-gone', () => { mobile?.cancelPairing(); previews.dispose(); speech.cancel() })
+  win.webContents.on('render-process-gone', () => { mobile?.cancelPairing(); previews.dispose(); closeMagpieView(); speech.cancel() })
   void win.loadFile(index)
 }
 function activateNotification() {
@@ -111,6 +117,10 @@ async function notifyCompletion(task: Task, sound: boolean) {
   const delivered = await sendNotification('任务已完成', body, sound, activateNotification)
   if (!delivered && !task.archived && !quitting && win && !win.isDestroyed() && !win.isFocused() &&
       engine.state.notifications?.enabled !== false) app.dock?.bounce('informational')
+}
+function closeMagpieView() {
+  magpieEditing = false
+  magpieView.close()
 }
 function send(op: string, d?: any) {
   return engine.command(op, d, true)
@@ -126,6 +136,27 @@ ipcMain.handle('relay:call', async (e, op, d = {}) => {
   if (op === 'mobile') {
     if (quitting || !mobile) throw Error('移动端控制仅支持 Mac。')
     return mobile.local(d)
+  }
+  if (op === 'magpie') {
+    if (quitting || !magpie) throw Error('Magpie 不可用。')
+    if (d.action === 'bounds') {
+      const editing = magpieEditing
+      magpieEditing = d.editing === true || !!d.rect
+      if (!d.rect || !magpie.link) {
+        if (editing && !magpieEditing) void engine.refreshMagpie()
+        magpieView.hide()
+      } else if (d.reload === true && magpie.externalPage && magpieView.error) {
+        await magpie.command('reconnect')
+      } else magpieView.show(win, magpie.link, d.rect, d.reload === true)
+      return
+    }
+    if (d.action === 'repository') await shell.openExternal(magpieRepository)
+    else if (d.action === 'native' && magpie.status().nativeManaged) await magpie.openNative(path => shell.openPath(path))
+    else if (d.action === 'native' || d.action === 'folder') {
+      const path = d.action === 'native' ? magpie.native : magpie.folder
+      if (!path || !existsSync(path) || await shell.openPath(path)) throw Error('无法打开 Magpie 应用或数据目录。')
+    } else await magpie.command(d.action, d.enabled)
+    return { ...magpie.status(), viewError: magpieView.error }
   }
   if (op === 'memPalace' && ((d.action === 'mine' && d.op === 'directory') || (d.action === 'graph' && d.op === 'import'))) {
     const result = await dialog.showOpenDialog(win, d.action === 'mine'
@@ -293,6 +324,7 @@ app.on('before-quit', () => {
   mobile?.close()
   speech?.cancel()
   previews?.dispose()
+  magpie?.shutdown()
   engine?.shutdown()
 })
 app.once('will-quit', e => {
@@ -309,7 +341,7 @@ app.whenReady().then(() => {
   if (!app.hasSingleInstanceLock() || quitting) return
   if (!app.isPackaged) app.dock?.setIcon(appIcon)
   const dir = app.getPath('userData')
-  speech = new Speech(dir)
+  speech = new Speech(dir, () => magpie?.channel)
   mkdirSync(dir, { recursive: true })
   // Older versions can still own this database after their window has closed.
   lock = new DatabaseSync(join(dir, 'worker.lock.db'))
@@ -332,6 +364,12 @@ app.whenReady().then(() => {
     previews.sync()
     win.webContents.send('relay:state', state)
   }, browser, notifyCompletion)
+  magpie = new MagpieRuntime(join(dir, 'magpie'), {
+    channel: value => engine.setMagpieChannel(value),
+    inUse: () => engine.magpieInUse() || speech.magpieInUse,
+    editing: () => magpieEditing || magpieView.visible,
+    closeView: closeMagpieView,
+  })
   if (process.platform === 'darwin') {
     let blocker: number | undefined
     mobile = new MobileService(engine, vault(dir, safeStorage), !app.isPackaged, on => {
@@ -353,9 +391,12 @@ app.whenReady().then(() => {
     void pollGitHub(engine).catch(() => {})
     void pollIntake(engine).catch(() => {})
   }
-  schedules()
+  void magpie.startup().then(() => {
+    if (quitting) return
+    schedules()
+    setInterval(schedules, 15000).unref()
+  })
   repositories()
-  setInterval(schedules, 15000).unref()
   setInterval(repositories, 60000).unref()
   setInterval(() => {
     if (!engine.state.gh || quitting) return

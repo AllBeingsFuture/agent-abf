@@ -149,6 +149,64 @@ test('standalone chat uses only the selected main channel', async ctx => {
   assert.equal(e.task(chat).workflow.workerChannel, undefined)
 })
 
+test('Magpie is opt-in per agent, stays pinned offline and starts a fresh Claude session on a route change', async ctx => {
+  const { engine: e, manage, reopen } = setup(ctx)
+  e.pump = () => {}
+  const request = { agent: 'claude', text: 'hello', claudeChannel: 'magpie' }
+  await assert.rejects(e.command('chat', request, true), /未连接/)
+  const endpoint = { id: 'magpie', name: 'Magpie', baseUrl: 'http://127.0.0.1:1/v1', apiKey: crypto.randomUUID() }
+  const custom = await manage(channel('Magpie'))
+  e.setMagpieChannel(endpoint)
+  await assert.rejects(e.command('chat', request), /Claude 渠道/)
+  await assert.rejects(e.command('chat', { ...request, claudeChannel: custom }, true), /Claude 渠道/)
+  assert.deepEqual(e.state.codexChannels.map(c => c.name), ['Magpie（本机）', 'Magpie'])
+  const id = await e.command('chat', request, true)
+  const t = e.task(id)
+  assert.equal(e.taskChannel(t), endpoint)
+  assert.equal(e.taskChannel(t, 'codex'), undefined)
+  assert.equal(e.magpieInUse(), true)
+  t.phase = 'review'
+  t.session = 'isolated-session'
+  t.model = 'group/example'
+  t.messages.push({ role: 'agent', text: 'reply' })
+  const fork = agent => e.command('fork', { id, chat: true, index: 1, agent, text: 'branch' }, true)
+  assert.equal(e.taskChannel(e.task(await fork('claude'))), endpoint)
+  assert.equal(e.taskChannel(e.task(await fork('codex'))), undefined)
+  assert.ok(!JSON.stringify(e.state).includes(endpoint.apiKey))
+  const next = reopen()
+  next.pump = () => {}
+  const task = next.task(id)
+  assert.throws(() => next.taskChannel(task), /未连接/)
+  await assert.rejects(next.command('sidechat', { id, agent: 'claude', action: 'models' }, true), /未连接/)
+  assert.equal(task.session, 'isolated-session')
+  await next.command('switchChannel', { id, channel: '' }, true)
+  assert.equal(task.model, undefined)
+  assert.equal(task.session, undefined)
+  assert.equal(next.taskChannel(task), undefined)
+  assert.match(task.forkContext, /reply/)
+})
+
+test('Magpie worker routing follows the selected provider through nested team members', async ctx => {
+  const { dir, engine: e } = setup(ctx)
+  e.pump = () => {}
+  const project = await e.command('add', { path: dir })
+  const workflow = { planner: 'codex', executor: 'claude', claudeChannel: 'magpie' }
+  const create = () => e.command('create', { project, agent: 'codex', auto: true, text: 'plan', workflow }, true)
+  await assert.rejects(create(), /未连接/)
+  const route = { id: 'magpie', name: 'Magpie', baseUrl: 'http://127.0.0.1:1/v1', apiKey: crypto.randomUUID() }
+  e.setMagpieChannel(route)
+  const root = e.task(await create())
+  assert.equal(e.taskChannel(root), undefined)
+  assert.equal(e.taskChannel(root, 'claude'), undefined)
+  const nested = { ...root, workflow: e.memberWorkflow(root, 'codex') }
+  const worker = { ...root, agent: 'claude', workflow: e.memberWorkflow(nested, 'claude') }
+  assert.equal(e.taskChannel(nested), undefined)
+  assert.equal(e.taskChannel(worker), route)
+  e.setMagpieChannel(undefined)
+  assert.throws(() => e.memberWorkflow(nested, 'claude'), /未连接/)
+  assert.equal(e.memberWorkflow(nested, 'codex').channel, undefined)
+})
+
 test('existing schedules retain their channel and new schedules ignore old project defaults', async ctx => {
   const { dir, engine, manage, reopen } = setup(ctx)
   const a = await manage(channel('a'))

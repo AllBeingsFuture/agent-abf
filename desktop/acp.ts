@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { configureChannel, type ChannelConnection } from './channels.js'
+import { MagpieCodex } from './magpie/codex.js'
+import { MagpieClaude } from './magpie/claude.js'
 import { workspaceEnv } from './workspaceEnv.js'
 import { groupFile, stopGroup, windowsJob } from './children.js'
 import { delimiter, dirname, join } from 'node:path'
@@ -32,6 +34,10 @@ export function deadline<T>(p: Promise<T>, ms: number, label: string): Promise<T
   ]).finally(() => clearTimeout(timer))
 }
 export interface Hooks {
+  sessionTitle?: string
+  magpieHome?: string
+  magpieModel?: string
+  magpieRefresh?: boolean
   team?: TeamHandler
   cursors?: boolean
   turnInstructions?: (model: string) => string | undefined
@@ -108,6 +114,9 @@ export class Link {
   private currentPrompt?: PromptState
   get modelActivity() { return this.closed ? undefined : this.currentPrompt?.activity }
   private team?: TeamBridge
+  private magpie?: MagpieCodex
+  private magpieClaude?: MagpieClaude
+  private gatewayReady = false
   private readonly provider: string
   constructor(
     agent: Agent,
@@ -129,7 +138,8 @@ export class Link {
     for (const k of Object.keys(env))
       if (k.startsWith('RELAY_') || k === 'NODE_OPTIONS' || k.startsWith('ELECTRON_')) delete env[k]
     env.ELECTRON_RUN_AS_NODE = '1'
-    const file = cliPath(agent.id, env.PATH)
+    const claudeGateway = agent.id === 'claude' && channel?.id === 'magpie'
+    const file = claudeGateway ? undefined : cliPath(agent.id, env.PATH)
     if (gemini && !file) throw Error('无法找到 Gemini CLI。')
     if (file && !gemini) {
       env.PATH = dirname(file) + delimiter + env.PATH
@@ -179,8 +189,15 @@ export class Link {
     const cleanup = gemini && geminiWorkerSettings(env)
     const script = gemini && file?.endsWith('.js')
     const args = gemini ? [...(script ? [file!] : []), '--acp'] : [entry]
+    if (agent.id === 'codex' && channel?.id === 'magpie') {
+      this.magpie = new MagpieCodex(channel, env)
+      args.unshift('--import', new URL('./magpie/codexAdapter.js', import.meta.url).href)
+    } else if (claudeGateway) {
+      this.magpieClaude = new MagpieClaude(channel, hooks.magpieHome, env)
+      args.unshift('--import', new URL('./magpie/claude.js?policy', import.meta.url).href)
+    }
     this.child = spawn(groupFile(gemini && !script ? file! : host, env), args, {
-      cwd,
+      cwd: this.magpieClaude?.home ?? cwd,
       env,
       stdio: 'pipe',
       detached: process.platform !== 'win32',
@@ -188,6 +205,8 @@ export class Link {
       shell: false,
     })
     if (cleanup) this.child.once('close', cleanup)
+    if (this.magpie) this.child.once('close', () => this.magpie?.close())
+    if (this.magpieClaude) this.child.once('close', () => this.magpieClaude?.close())
     this.child.stderr.setEncoding('utf8').on('data', (s) => {
       this.diagnostic = (this.diagnostic + s).slice(-2048)
     })
@@ -245,19 +264,31 @@ export class Link {
     this.child.once('exit', (code) => this.conn.close(new Error('ACP 适配器已退出 ' + code)))
   }
   async init(login?: 'chat-gpt'): Promise<Probe> {
+    if (this.magpie) await this.magpie.prepare(this.conn.signal)
+    if (this.magpieClaude) await this.magpieClaude.prepare(this.conn.signal, this.hooks.magpieModel, this.hooks.magpieRefresh)
     const info = await deadline(
       this.conn.agent.request('initialize', {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: this.hooks.question ? {
-          elicitation: { form: {} }, plan: {}, session: { compaction: {}, notices: {}, promptSuggestions: {},
-            ...(this.hooks.cursors ? { cursors: {}, rewind: {} } : {}) },
-        } : {},
+        clientCapabilities: {
+          ...(this.magpieClaude && { auth: { _meta: { gateway: true } } }),
+          ...(this.hooks.question && {
+            elicitation: { form: {} }, plan: {}, session: { compaction: {}, notices: {}, promptSuggestions: {},
+              ...(this.hooks.cursors ? { cursors: {}, rewind: {} } : {}) },
+          }),
+        },
         clientInfo: { name: 'abf', version: '0.1.0' },
       }),
       30000,
       'ACP 握手',
     )
     if (info.protocolVersion !== PROTOCOL_VERSION) throw Error('ACP 协议版本不兼容')
+    const magpie = this.magpie ?? this.magpieClaude
+    if (magpie) magpie.supportsTitle = !!info.agentCapabilities?.sessionCapabilities?.title
+    if (this.magpieClaude) {
+      if (!info.authMethods?.some(m => m.id === 'gateway')) throw Error('Claude 不支持 Magpie 网关。')
+      await deadline(this.conn.agent.request('authenticate', this.magpieClaude.auth), 10000, '连接 Claude 网关')
+      this.gatewayReady = true
+    }
     if (login) {
       if (!info.authMethods?.some(method => method.id === login)) throw Error('当前适配器不支持 ChatGPT 登录。')
       await deadline(this.conn.agent.request('authenticate', { methodId: login }), 180000, '登录')
@@ -279,6 +310,7 @@ export class Link {
     }
   }
   async start(cwd: string, previous?: string, instructions = '', refreshInstructions = false, forkFrom?: string) {
+    if (this.magpieClaude && !this.gatewayReady) throw Error('Claude 尚未连接 Magpie 网关。')
     if (previous && !this.restoreMethod)
       throw Error('此连接无法恢复。请新建会话或从之前的回复创建分支。')
     const server = this.compact?.server
@@ -291,9 +323,9 @@ export class Link {
     const compact = this.compact?.claude
     const p = {
       cwd, mcpServers,
-      ...((this.team || compact) && this.provider === 'claude' && { _meta: { claudeCode: { options: {
+      ...((this.team || compact || this.magpieClaude) && this.provider === 'claude' && { _meta: { claudeCode: { options: {
         ...(this.team && { disallowedTools: ['Agent', 'Task', 'TeamCreate', 'TeamDelete', 'SendMessage'] }),
-        ...(compact && { settings: compact.settings }),
+        ...(this.magpieClaude ? this.magpieClaude.options(compact?.settings) : compact && { settings: compact.settings }),
         allowedTools: [...(this.team ? ['mcp__abf_team__*'] : []), ...(compact ? ['mcp__live_compact__live_compact_context'] : [])],
       } } } }),
       ...(instructions && this.supportsSystemPrompt ? {
@@ -324,7 +356,28 @@ export class Link {
     this.earlyCommands = undefined
     this.modes = info.modes
     this.legacyModel = legacyModels('models' in info ? info.models : undefined)
-    return { session: this.session, ...this.configure(info.configOptions || []) }
+    const state = this.configure(info.configOptions || [])
+    if (this.magpieClaude && (state.model !== this.magpieClaude.model || !state.models.some(m => m.id === state.model))) {
+      this.close()
+      throw Error('Claude 未确认所选 Magpie 模型，已停止连接。')
+    }
+    if (this.magpie) {
+      const fresh = !previous && !this.forked
+      const offered = (id?: string) => state.models.find(m => m.id === id)?.id
+      const model = (fresh && offered(this.magpie.defaultModel)) || offered(state.model) || state.models[0]?.id
+      if (!model) throw Error('Codex 未加载 Magpie 模型目录，请检查 Codex 版本。')
+      if (model !== state.model) {
+        Object.assign(state, await this.setModel(model))
+        if (state.model !== model) throw Error('无法选择可用的 Magpie 模型。')
+      }
+    }
+    // Reuse abf's title over ACP before the first prompt so neither adapter
+    // makes an extra model request to generate one. Preserve resumed titles.
+    if (!previous && !this.forked && (this.magpie ?? this.magpieClaude)?.supportsTitle)
+      await deadline(this.conn.agent.request('session/set_title', {
+        sessionId: this.session, title: this.hooks.sessionTitle?.trim() || 'Magpie',
+      }), 10000, '设置会话标题')
+    return { session: this.session, ...state }
   }
   private modes?: SessionModeState | null
   private modelControl?: SessionControl
@@ -350,6 +403,10 @@ export class Link {
     }
     if (this.modelControl) this.legacyModel = undefined
     else this.modelControl = this.legacyModel
+    // ACP includes the configured or restored model even when the gateway removed it.
+    const allowed = this.magpie?.models ?? this.magpieClaude?.models
+    if (allowed && this.modelControl)
+      this.modelControl.options = this.modelControl.options.filter(m => allowed.has(m.id))
     if (this.modes?.availableModes.length && !controls.some((c) => c.kind === 'mode')) {
       controls.push({
         key: 'mode',
@@ -387,7 +444,21 @@ export class Link {
     return this.configure(result.configOptions)
   }
   setModel(value: string) {
+    if (this.magpieClaude) return this.setMagpieClaudeModel(this.magpieClaude, value)
     return this.setControl(this.modelControl, value)
+  }
+  private async setMagpieClaudeModel(route: MagpieClaude, value: string) {
+    await route.checkModel(this.conn.signal, value)
+    // The CLI validates the requested model with a request before it confirms the switch.
+    route.model = value
+    try {
+      const result = await this.setControl(this.modelControl, value)
+      if (result?.model !== value) throw Error('Claude 未确认所选 Magpie 模型。')
+      return result
+    } catch (error) {
+      this.close()
+      throw error
+    }
   }
   async rewind(cursorId: string) {
     if (!this.session || !this.hooks.cursors || this.closed) throw Error('当前连接无法回退。')
@@ -415,6 +486,7 @@ export class Link {
     return true
   }
   async send(text: string, images: string[] = []) {
+    if (this.magpieClaude) await this.magpieClaude.checkModel(this.conn.signal, this.modelControl?.value)
     const started = performance.now()
     const state: PromptState = { team: this.team && new AbortController(), activity: { kind: 'waiting', at: Date.now() } }
     this.currentPrompt = state
@@ -450,6 +522,7 @@ export class Link {
   close() {
     if (this.closed) return
     this.closed = true
+    this.magpieClaude?.close()
     this.conn.close()
     this.child.stdin.end()
     stopGroup(this.child)

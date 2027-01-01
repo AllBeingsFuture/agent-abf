@@ -1,6 +1,6 @@
 import { useRef, useState, useLayoutEffect } from 'react'
 import { Check, ChevronRight, Infinity as InfinityIcon, LoaderCircle } from 'lucide-react'
-import type { Choice, Task, SessionControl } from '../desktop/shared'
+import { taskChannelId, type Choice, type Task, type SessionControl } from '../desktop/shared'
 import './model-picker.css'
 
 const levels = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'off'])
@@ -12,7 +12,7 @@ function levelName({ id, name }: Choice) {
 }
 
 type Props = {
-  task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session'>
+  task: Pick<Task, 'agent' | 'models' | 'model' | 'controls' | 'session' | 'workflow'>
   disabled: boolean
   pending: boolean
   change: (op: string, data: object) => Promise<unknown>
@@ -27,8 +27,10 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
   const [saving, setSaving] = useState<{ key: string; value: string }>()
   const efforts = task.controls?.filter(c => c.kind === 'reasoning')
     .map(c => saving?.key === c.key ? { ...c, value: saving.value } : c) ?? []
-  const missing = task.agent === 'codex' && task.session && task.controls == null
-  const showModels = list || !efforts.length
+  const magpie = taskChannelId(task) === 'magpie'
+  const missing = !!task.session && ((task.agent === 'codex' && task.controls == null) ||
+    (magpie && (task.models == null || task.controls == null)))
+  const showModels = missing || list || !efforts.length
   function focusPanel() {
     const root = panel.current
     if (!root?.matches(':popover-open')) return
@@ -103,6 +105,8 @@ export function ModelPicker({ task, disabled, pending, change, focusComposer }: 
           : <strong>{pending && missing ? '正在读取模型设置…' : '模型'}</strong>}
         {missing && !models.length && !pending &&
           <button disabled={disabled} onClick={() => void change('loadControls', {})}>重新读取模型设置</button>}
+        {magpie && task.session && !missing &&
+          <button disabled={disabled || pending} onClick={() => void change('loadControls', { refresh: true })}>刷新 Magpie 模型</button>}
         {!!models.length && <div className="modelList">
           {models.map(m => <button key={m.id} aria-pressed={m.id === task.model}
             disabled={disabled || pending} onClick={() => chooseModel(m.id)}>

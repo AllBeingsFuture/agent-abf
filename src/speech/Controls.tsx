@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Check, LoaderCircle, Mic, Square, Volume2, X } from 'lucide-react'
-import { playbackRate, recordingLimit, type SpeechStatus } from '../../desktop/speechTypes'
+import { magpieUnavailable, playbackRate, recordingLimit, type SpeechStatus } from '../../desktop/speechTypes'
 import { createPcmPlayer, startRecording } from './audio'
 import { segmentSpeech } from './segments'
 
@@ -62,9 +62,10 @@ export function useDictation(input: RefObject<HTMLTextAreaElement | null>, set: 
     })
     setPhase('opening')
     try {
-      const status = await window.relay.call<SpeechStatus>('speech', { action: 'status' })
+      const status = await window.relay.call<SpeechStatus>('speech', { action: 'status', checkInput: true })
       if (signal.aborted) return
-      if (!status.configured[status.input]) throw Error('请先在「设置 → 通用 → 语音」中填写语音转文字的 API Key。')
+      if (!status.configured[status.input]) throw Error(status.input === 'magpie' ? magpieUnavailable
+        : '请先在「设置 → 通用 → 语音」中填写语音转文字的 API Key。')
       const finish = await startRecording(signal, () => fail(Error('麦克风已断开或录音被中断。')))
       if (signal.aborted) return
       setPhase('recording')

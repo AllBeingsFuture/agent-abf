@@ -5,6 +5,7 @@ import { CalendarClock, Plus, GitPullRequest, CircleDot, FileText, Play } from '
 import { phases, type State, type Task } from '../desktop/shared'
 import type { Schedule } from '../desktop/schedules'
 import { localZone, nextRun } from '../desktop/scheduleTime'
+import { disconnectedMagpie } from './Channels'
 import './schedules.css'
 
 type Props = {
@@ -12,7 +13,7 @@ type Props = {
   call: (op: string, data: object) => Promise<unknown>
   open?: (task: Task) => void
 }
-type Draft = Pick<Schedule, 'project' | 'agent' | 'day' | 'weekdays' | 'time' | 'title' | 'text' |
+type Draft = Pick<Schedule, 'project' | 'agent' | 'channel' | 'day' | 'weekdays' | 'time' | 'title' | 'text' |
   'fixedZone' | 'zone' | 'continueLast' | 'readOnly'> & { id?: string }
 const days = ['工作日', '每天', '每周日', '每周一', '每周二', '每周三', '每周四', '每周五', '每周六']
 const week = [1, 2, 3, 4, 5, 6, 0]
@@ -43,6 +44,12 @@ export function Schedules({ state, call, open }: Props) {
   const [busy, setBusy] = useState(false)
   const schedules = state.schedules ?? []
   const current = projects.find(p => p.id === draft?.project)
+  const original = draft?.id && schedules.find(s => s.id === draft.id)
+  const pinned = original && original.agent === 'codex' && original.agent === draft?.agent &&
+    original.project === draft.project && original.channel !== 'magpie' && original.channel
+  const magpie = state.codexChannels?.find(c => c.id === 'magpie')
+  const channelName = (id: string) => state.codexChannels?.find(c => c.id === id)?.name ??
+    (id === 'magpie' ? disconnectedMagpie.name : '渠道已删除，请重选')
   function start(item?: Schedule, template?: typeof templates[number]) {
     const selected = projects.find(p => p.id === localStorage.project) ?? projects[0]
     setDeleting('')
@@ -51,6 +58,7 @@ export function Schedules({ state, call, open }: Props) {
       id: item?.id, title: item?.title ?? template?.title ?? '', text: item?.text ?? (template ? reportPrompt(template.goal) : ''),
       project: item?.project ?? selected.id,
       agent: item ? state.agents.find(a => a.id === item.agent)?.id ?? '' : state.agents[0]?.id,
+      channel: item?.channel ?? '',
       time: item?.time ?? template?.time ?? '09:00', day: item?.day ?? template?.day ?? -1,
       weekdays: item?.weekdays ?? [1, 3, 5],
       zone: item?.zone ?? localZone(), fixedZone: item?.fixedZone ?? false,
@@ -93,13 +101,13 @@ export function Schedules({ state, call, open }: Props) {
         </label>
         <div className="scheduleFields">
           <label>项目
-            <select required value={draft.project} onChange={e => setDraft({...draft, project: e.target.value})}>
+            <select required value={draft.project} onChange={e => setDraft({...draft, project: e.target.value, channel: ''})}>
               {!current && <option value="">请选择项目</option>}
               {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
           <label>执行 Agent
-            <select required value={draft.agent} onChange={e => setDraft({...draft, agent: e.target.value})}>
+            <select required value={draft.agent} onChange={e => setDraft({...draft, agent: e.target.value, channel: ''})}>
               {!draft.agent && <option value="">请重新选择 Agent</option>}
               {state.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
@@ -114,6 +122,17 @@ export function Schedules({ state, call, open }: Props) {
             <input type="time" required value={draft.time} onChange={e => setDraft({...draft, time: e.target.value})} />
           </label>
         </div>
+        {(draft.agent === 'codex' || draft.agent === 'claude') && <label>执行渠道
+          <select value={draft.channel} onChange={e => setDraft({ ...draft, channel: e.target.value })}>
+            <option value="">{draft.agent === 'codex' ? 'Codex' : 'Claude'} 默认配置</option>
+            <option value="magpie">{magpie?.name ?? disconnectedMagpie.name}</option>
+            {pinned && <option value={pinned}>{channelName(pinned)}</option>}
+          </select>
+        </label>}
+        {draft.channel === 'magpie' && <span className="hint" role="status">
+          {!magpie && disconnectedMagpie.hint}网关未连接时会跳过本次执行，不会切换到其他渠道。
+          {draft.agent === 'claude' && 'Claude 使用隔离配置，不会自动加载 CLAUDE.md 或额外的 MCP 服务。'}
+        </span>}
         {draft.day === -3 && <div role="group" aria-label="选择执行日期" className="scheduleWeek">
           {week.map(n => {
             const picked = draft.weekdays?.includes(n) ?? false
@@ -177,7 +196,8 @@ export function Schedules({ state, call, open }: Props) {
               <button disabled={busy} onClick={() => { setDeleting(item.id); setRun('') }}>删除</button>
             </>}
           </div>
-          <p>{state.projects.find(p => p.id === item.project)?.name ?? '项目不可用'}{metaGap}{agent?.name ?? '请编辑日程并重新选择 Agent'}{metaGap}{frequency(item)} {item.time} {item.fixedZone ? item.zone : '本地时间'}
+          <p>{state.projects.find(p => p.id === item.project)?.name ?? '项目不可用'}{metaGap}{agent?.name ?? '请编辑日程并重新选择 Agent'}
+            {item.channel && metaGap + channelName(item.channel)}{metaGap}{frequency(item)} {item.time} {item.fixedZone ? item.zone : '本地时间'}
             {item.continueLast && metaGap + '沿用会话'}{item.readOnly && metaGap + '报告模式'}{metaGap}{item.enabled ? '本地下次 ' + when(item.next) : '已暂停'}</p>
           {run === item.id && <div className="row scheduleConfirm">
             <span className="spacer">运行一次可能消耗额度，原定时设置保持不变。</span>

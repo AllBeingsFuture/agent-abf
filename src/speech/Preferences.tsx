@@ -1,12 +1,55 @@
 import { useEffect, useState } from 'react'
-import type { SpeechProvider, SpeechStatus } from '../../desktop/speechTypes'
+import type { MagpieSpeechModels, SpeechStatus } from '../../desktop/speechTypes'
 
 const names = { deepseek: 'DeepSeek', compatible: 'OpenAI 兼容服务' }
+type Call = (op: string, data?: any) => Promise<any>
 
-export function SpeechPreferences({ call }: { call: (op: string, data?: any) => Promise<any> }) {
+function MagpieFields({ call, draft, setDraft }: {
+  call: Call; draft: SpeechStatus; setDraft: (value: SpeechStatus) => void
+}) {
+  const [models, setModels] = useState<MagpieSpeechModels | null>()
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    let active = true
+    setModels(undefined)
+    void call('speech', { action: 'magpieModels' }).then(result => { if (active) setModels(result) })
+    return () => { active = false }
+  }, [call, refresh])
+
+  function model(label: string, kind: keyof MagpieSpeechModels, field: 'magpieInputModel' | 'magpieOutputModel') {
+    const value = draft[field], ids = models?.[kind] ?? []
+    return <label>{label}
+      <select aria-label={label} value={value} disabled={!ids.length} onChange={e => setDraft({ ...draft, [field]: e.target.value })}>
+        <option value="" disabled>{models === undefined ? '正在读取…' : ids.length ? '请选择模型' : '暂无可用模型'}</option>
+        {value && !ids.includes(value) && <option value={value}>{value}{models ? '（目录中未列出）' : ''}</option>}
+        {ids.map(id => <option key={id} value={id}>{id}</option>)}
+      </select>
+    </label>
+  }
+  return <>
+    <div className="row">
+      <p>使用「设置 → Magpie」中的本机网关。断开时不会切换到其他语音服务。</p>
+      <button type="button" className="secondary" disabled={models === undefined} onClick={() => setRefresh(n => n + 1)}>刷新模型</button>
+    </div>
+    {models === null && <p role="alert">无法读取语音模型，请检查 Magpie 连接后刷新。</p>}
+    {models && ((draft.input === 'magpie' && !models.transcription.length) || (draft.output === 'magpie' && !models.speech.length)) &&
+      <p>请在 Magpie 中启用相应的语音模型，再刷新列表。</p>}
+    {draft.input === 'magpie' && model('Magpie 识别模型', 'transcription', 'magpieInputModel')}
+    {draft.output === 'magpie' && <>
+      <div className="speechFields">
+        {model('Magpie 合成模型', 'speech', 'magpieOutputModel')}
+        <label>Magpie 音色<input value={draft.magpieOutputVoice}
+          onChange={e => setDraft({ ...draft, magpieOutputVoice: e.target.value })} /></label>
+      </div>
+      <p>音色由合成模型决定，模型需支持 24 kHz 单声道 PCM 音频。</p>
+    </>}
+  </>
+}
+
+export function SpeechPreferences({ call }: { call: Call }) {
   const [saved, setSaved] = useState<SpeechStatus>()
   const [draft, setDraft] = useState<SpeechStatus>()
-  const [keys, setKeys] = useState<Partial<Record<SpeechProvider, string>>>({})
+  const [keys, setKeys] = useState<Partial<Record<keyof typeof names, string>>>({})
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   useEffect(() => {
@@ -14,16 +57,18 @@ export function SpeechPreferences({ call }: { call: (op: string, data?: any) => 
   }, [call])
   if (!draft || !saved) return null
   const compatible = draft.input === 'compatible' || draft.output === 'compatible'
+  const magpie = draft.input === 'magpie' || draft.output === 'magpie'
   const changedUrl = draft.baseUrl.trim().replace(/\/+$/, '') !== saved.baseUrl
   const provider = (label: string, side: 'input' | 'output') => {
     return <label>{label}
       <select aria-label={label} value={draft[side]} onChange={e => setDraft({ ...draft, [side]: e.target.value })}>
         <option value="deepseek">DeepSeek</option>
         <option value="compatible">OpenAI 兼容服务</option>
+        <option value="magpie">Magpie</option>
       </select>
     </label>
   }
-  const credential = (id: SpeechProvider) => {
+  const credential = (id: keyof typeof names) => {
     const configured = saved.configured[id]
     if (!configured && draft.input !== id && draft.output !== id) return null
     const changed = id === 'compatible' && changedUrl
@@ -59,6 +104,7 @@ export function SpeechPreferences({ call }: { call: (op: string, data?: any) => 
       {provider('语音转文字', 'input')}
       {provider('文字转语音', 'output')}
     </div>
+    {magpie && <MagpieFields call={call} draft={draft} setDraft={setDraft} />}
     {draft.output === 'deepseek' && <label>DeepSeek 音色
       <select aria-label="DeepSeek 音色" value={draft.voice} onChange={e => setDraft({ ...draft, voice: e.target.value as SpeechStatus['voice'] })}>
         <option value="stella">Stella · 女声</option><option value="tide">Tide · 男声</option>
@@ -86,7 +132,7 @@ export function SpeechPreferences({ call }: { call: (op: string, data?: any) => 
       </>}
     </>}
     {credential('compatible')}
-    <p>密钥以明文保存在当前用户的应用数据目录中，保存后不会在界面显示。</p>
+    <p>手动填写的密钥以明文保存在当前用户的应用数据目录中，保存后不会在界面显示。{magpie && '语音设置不会保存 Magpie 密钥。'}</p>
     <div className="row">
       <button className="primary" onClick={save}>保存语音设置</button>
       {done && <span role="status">已保存</span>}
