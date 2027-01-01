@@ -61,6 +61,9 @@ export class AgentActivity {
       return true
     }
     if (u.sessionUpdate === 'notice') {
+      // context-mode tells Codex which tool to retry. Keep policy blocks and hook failures visible.
+      if (t.agent === 'codex' && u.severity === 'warning' && u.title === 'PreToolUse hook blocked the tool call' &&
+          /^context-mode: .+ sends its body into the conversation\.(?:\r?\n|$)/.test(u.description ?? '')) return true
       // The Claude ACP adapter forwards this CLI migration banner on every turn.
       // Keep operational warnings, including actual failures of the safety check.
       if (t.agent === 'claude' && u.severity === 'warning' &&

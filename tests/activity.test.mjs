@@ -56,6 +56,27 @@ test('only the Claude auto mode migration warning is suppressed', () => {
   assert.deepEqual(task.agentNotices.map(n => n.severity), ['warning', 'error', 'warning'])
 })
 
+test('Codex hides context-mode retry instructions but keeps hook failures and policy blocks', () => {
+  const task = { agent: 'codex', messages: [] }, events = new AgentActivity(task)
+  const notice = { sessionUpdate: 'notice', severity: 'warning', title: 'PreToolUse hook blocked the tool call',
+    description: 'context-mode: This curl/wget call sends its body into the conversation.\n' +
+      'Run it here instead; the full output is indexed and only the part that matches your intent comes back.\n' +
+      'Tool: mcp__context_mode__ctx_execute' }
+  assert.equal(events.update(notice), true)
+  events.update({ ...notice, description: 'context-mode: This build command sends its body into the conversation.' })
+  assert.equal(task.agentNotices, undefined)
+  assert.deepEqual(task.messages, [])
+
+  const visible = [
+    { ...notice, description: 'context-mode: the hook failed (policy). Fix: run ctx_doctor.' },
+    { ...notice, description: 'Blocked by security policy: matches deny pattern' },
+    { ...notice, severity: 'error' },
+    { ...notice, title: 'PreToolUse hook stopped the turn' },
+  ]
+  for (const update of visible) events.update(update)
+  assert.deepEqual(task.agentNotices, visible.map(({ title, description, severity }) => ({ title, description, severity })))
+})
+
 test('interleaved compactions are updated in place with patch, clear and bound semantics', () => {
   const task = { messages: [] }, activity = new AgentActivity(task)
   const chunk = (compactionId, text) => activity.update({ sessionUpdate: 'compaction_summary_chunk', compactionId, content: { type: 'text', text } })
